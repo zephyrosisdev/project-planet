@@ -11,6 +11,8 @@ namespace MassiveArmy.Networking {
     // This does not supply a server-side admission bypass or privileged gameplay commands.
     internal sealed partial class SurvivalSessionProbe:MonoBehaviour {
         [Serializable] sealed class Report {
+            public int natureRenderedNodes;public double natureClosestDistance;
+            public bool naturePassed,naturePlant,natureTree,natureHunted,natureHarvested,natureObserved;public int natureStep;public long natureWood,natureMeat,natureAmmo;
             public bool testClockRejected,testClockAccelerated,testClockRestored;
             public string status="STARTING",scope="Standalone authenticated session probe; not full survival, Vivox, capacity, frame-time or army acceptance",error="",profile,relayCode;
             public int presentationBodies,presentationDistantBodies;public bool toolkitPresentation,pilotHudPresentation;
@@ -64,7 +66,7 @@ namespace MassiveArmy.Networking {
             report.chatRequired=Array.IndexOf(Environment.GetCommandLineArgs(),"-survival-probe-chat")>=0;
             if(report.chatRequired)report.scope+=" Includes Vivox text delivery, positional channel membership and muted capture before/after reconnect. Audible voice and physical keyboard input remain unverified.";
             if(report.chatRequired&&report.headlessClient){_ = Finish(false,"Chat probe requires graphics-enabled clients");return;}
-            if(!StartFactoryProbe()||!StartInteriorProbe()||!StartCombatProbe()||!StartDockProbe()||!StartCampProbe())return;
+            if(!StartFactoryProbe()||!StartInteriorProbe()||!StartCombatProbe()||!StartDockProbe()||!StartCampProbe()||!StartNatureProbe())return;
             profile=Argument("-survival-probe-profile");code=Argument("-survival-probe-code");report.profile=profile;
             if(string.IsNullOrWhiteSpace(profile)||!profile.StartsWith("probe_",StringComparison.Ordinal)||string.IsNullOrWhiteSpace(code))_ = Finish(false,"Probe needs a disposable probe_ profile and Relay code");
         }
@@ -95,6 +97,7 @@ namespace MassiveArmy.Networking {
             var snapshot=session.Latest;report.body=snapshot.self.pose.body;if(report.separatedRegions&&report.remotePlayerSeen){_ = Finish(false,"A player from a different planet leaked into local interest");return;}if(report.actor==0){report.actor=snapshot.self.id;report.firstTick=snapshot.tick;phaseStarted=Time.realtimeSinceStartupAsDouble;}
             if(report.chatRequired)ObserveChat();
             foreach(var entity in session.Visible.Values)if(entity.kind=="player")report.remotePlayerSeen=true;
+            if(natureSpec!=null){UpdateNatureProbe();return;}
             if(campSpec!=null){UpdateCampProbe();return;}
             if(PerformanceRequested){UpdatePerformanceProbe();return;}
             if(report.dockRequired){UpdateDockProbe();return;}
@@ -125,6 +128,7 @@ namespace MassiveArmy.Networking {
             catch(Exception e){_ = Finish(false,e.Message);}
         }
         internal SurvivalInput Controls(SurvivalInput input){
+            if(natureSpec!=null)return NatureControls(input);
             if(campSpec!=null)return CampControls(input);
             if(PerformanceRequested){input.x=input.y=input.z=input.roll=input.lookX=input.lookY=0;input.jump=input.boost=false;return input;}
             if(report.dockRequired)return DockControls(input);
@@ -172,7 +176,7 @@ namespace MassiveArmy.Networking {
             if(success&&!report.dedicated&&!report.headlessClient&&(report.presentationBodies<2||report.presentationDistantBodies!=report.presentationBodies-1||!report.toolkitPresentation)){success=false;error="Network solar-system or UI Toolkit presentation was missing";}
             if(success&&report.interiorRequired&&InteriorOwner&&!report.headlessClient&&!report.pilotHudPresentation){success=false;error="Pilot trajectory HUD did not initialize";}
             if(success&&report.interiorRequired&&InteriorOwner&&!report.interiorLandedReboarded){success=false;error="Interior test did not land, disembark and reboard through the ramp";}
-            finishing=true;if(report.factoryRequired&&factoryStartPose.HasValue&&session?.Latest?.self!=null)report.movementMetres=factoryStartPose.Value.Distance(session.Latest.self.pose);StopFactoryProbe();StopInteriorProbe();StopCombatProbe();StopDockProbe();StopCampProbe();report.error=error??"";report.status=success?"PASS":"FAIL";
+            finishing=true;if(report.factoryRequired&&factoryStartPose.HasValue&&session?.Latest?.self!=null)report.movementMetres=factoryStartPose.Value.Distance(session.Latest.self.pose);StopFactoryProbe();StopInteriorProbe();StopCombatProbe();StopDockProbe();StopCampProbe();StopNatureProbe();report.error=error??"";report.status=success?"PASS":"FAIL";
             DisposePerformanceProbe();
             if(!ReferenceEquals(observedChat,null))observedChat.TextReceived-=ChatMessage;
             try{if(session!=null){report.cleanupRequested=true;await session.Disconnect(false);}}

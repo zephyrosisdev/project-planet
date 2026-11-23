@@ -14,7 +14,7 @@ namespace MassiveArmy.Networking {
         void ChangeClientRegion(SurvivalRegion region){
             if(welcome==null||region?.version!=1||!SurvivalServerConfig.Finite(region.simulationSeconds)||region.simulationSeconds<0)throw new InvalidDataException("Invalid region transition");
             var definition=universe.ApplyDefinition(region.definition);universe.Advance(region.simulationSeconds);welcome.definition=region.definition;
-            visible.Clear();ClearEntityViews();DisposeVehicleSimulations();DisposeShipSimulations();ClearLargeSnapshots();unacknowledged.Clear();predictionHistory.Clear();predicted=null;clientAccumulator=0;
+            visible.Clear();ClearEntityViews();DisposeVehicleSimulations();DisposeShipSimulations();ClearLargeSnapshots();unacknowledged.Clear();predictionHistory.Clear();predicted=null;clientAccumulator=0;lastClientStepAt=0;
             if(HeadlessProbeClient){if(headlessDefinition!=null)Destroy(headlessDefinition);headlessDefinition=Instantiate(definition);}else app.StartNetworkSurvival(region.definition,this);
         }
         static void ReframeRoute(System.Collections.Generic.List<FramePose> route,int body){if(route==null)return;for(int i=0;i<route.Count;i++){var pose=route[i];pose.body=body;route[i]=pose;}}

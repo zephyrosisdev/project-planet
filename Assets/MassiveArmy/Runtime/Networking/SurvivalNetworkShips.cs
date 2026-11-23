@@ -21,11 +21,18 @@ namespace MassiveArmy.Networking {
             var feet=SurvivalShipInteriorModel.Local(ship,actor.pose);var model=Interior(ship,authority.World.Ship(ship.owner));bool space=SpaceBoarding(peer,ship,feet);
             if(ship.autoFlight||!ship.landed&&!space)return "Enter the open rear hatch below 8 m/s relative speed, or use the landed boarding ramp";
             if(space){var preferred=feet;preferred.z=-37.5;preferred.y=-4;if(!ChooseInteriorFeet(ship,actor.id,preferred,out feet))return "The airlock entry is obstructed";}
-            else {var clearance=feet;clearance.y=Math.Max(clearance.y,model.RampHeight(feet.z)+.05+.35*Math.Abs((-4-model.rampFootY)/14));if(!model.AtRampFoot(feet)||!ClearInteriorFeet(ship,model,actor.id,clearance))return "Walk onto the foot of the boarding ramp";}
+            else{
+                if(feet.z< -52.02||!model.NearRampSupport(feet))return "Walk onto the foot of the boarding ramp";
+                feet=RampCapsuleFeet(model,feet);
+                if(!ClearInteriorFeet(ship,model,actor.id,feet))return "Walk onto the foot of the boarding ramp";
+            }
             if(ship.owner!=actor.id){if(space){int seat=SurvivalShipAuthority.FreePassengerSeat(authority.World,entity,actor.id,connectedActors);if(seat<0)return "Passenger berths are full";peer.record.shipSeat=seat;}else {string error=SurvivalShipAuthority.BoardPassenger(authority.World,peer.record,entity,actor.pose,connectedActors);if(error!=null)return error;}}
             else peer.record.shipSeat=-1;
-            var heading=Quaternion.Inverse(ShipRotation(ship))*SurvivalMovement.Forward(peer.motion);feet.yaw=Mathf.Atan2(heading.x,heading.z)*Mathf.Rad2Deg;float pitch=peer.motion.pitch;
-            BeginInterior(peer,ship,feet);peer.motion.pitch=pitch;return null;
+            var heading=Quaternion.Inverse(ShipRotation(ship))*SurvivalMovement.Forward(peer.motion);feet.yaw=Mathf.Atan2(heading.x,heading.z)*Mathf.Rad2Deg;
+            float pitch=peer.motion.pitch;
+            BeginInterior(peer,ship,feet,!space);
+            peer.motion.pitch=pitch;
+            return null;
         }
         bool RestorePassengerBerth(SurvivalPlayerRecord record){
             var ship=authority.World.multiplayer.ships.Find(s=>s.entity==record.attachedShip);
@@ -95,15 +102,19 @@ namespace MassiveArmy.Networking {
             state.landed=snapshot.landed;state.autoFlight=snapshot.autoFlight;
             state.recalling=snapshot.recallActive;if(state.recalling||!string.IsNullOrEmpty(state.recallStatus))state.recallStatus=simulation.ship.LandingStatus;
         }
-        void SimulateShip(SurvivalShipState state,ShipAssembly assembly,PlanetDefinition definition,SurvivalInput input,float dt,double? simulationTime=null){
-            if(IsServer&&!shipTickBudget.TryAdvance(simulationStep,state.entity))return;
-            if(state.dockedStation!=0){StepDockedShip(state,simulationTime??StationTime());return;}
+        bool SimulateShip(SurvivalShipState state,ShipAssembly assembly,PlanetDefinition definition,SurvivalInput input,float dt,double? simulationTime=null){
+            if(IsServer&&!shipTickBudget.TryAdvance(simulationStep,state.entity))return false;
+            if(state.dockedStation!=0){StepDockedShip(state,simulationTime??StationTime());return false;}
             var simulation=GetShipSimulation(state,assembly,definition);simulation.queryTime=simulationTime??StationTime();simulation.queryElapsed=dt;var previous=simulation.ship.CaptureSimulation();if(state.landingCamp!=0&&simulation.ship.AutoFlightActive&&!simulation.ship.RecallPowered)simulation.ship.CancelRecall("PAD FLIGHT STOPPED · NO POWER");
             simulation.ship.StepSimulation(dt,new Vector3(input.x,input.z,input.y),new Vector3(Mathf.Clamp(-input.lookY*.035f/.12f,-1,1),Mathf.Clamp(input.lookX*.035f/.12f,-1,1),input.roll),input.brake,input.boost,input.toggleAssist,input.toggleGear,input.jump,input.cruise,input.matchOrbit,input.toggleLock,input.toggleOrbit);
-            var next=simulation.ship.CaptureSimulation();if(!ShipPathClear(state.entity,state.pose.body,previous.pose.position,next.pose.position,state.collisionRadius,simulation.queryTime,dt)){
+            var next=simulation.ship.CaptureSimulation();
+            bool blocked=!ShipPathClear(state.entity,state.pose.body,previous.pose.position,next.pose.position,state.collisionRadius,simulation.queryTime,dt);
+            if(blocked){
+                if(previous.autoFlight&&previous.autoTakeoff&&previous.autoElapsed==0)previous.landed=true;
                 previous.pose.linearVelocity=default;previous.angularVelocity=Vector3.zero;previous.autoFlight=previous.recallActive=false;simulation.ship.RestoreSimulation(previous);if(state.recalling)simulation.ship.CancelRecall("RECALL STOPPED · PATH BLOCKED");
             }
             CaptureShip(state,simulation);
+            return previous.autoFlight&&previous.autoTakeoff&&(blocked||!next.autoFlight&&next.autoElapsed<next.autoDuration);
         }
         static void FollowShip(SurvivalMotion motion,SurvivalShipState state,SurvivalInput input,bool pilot){
             if(motion.interior&&!pilot){motion.ship=state;motion.vehicle=null;motion.pose.body=state.pose.body;motion.pose.frame=state.entity;motion.sequence=input.sequence;return;}
@@ -142,18 +153,52 @@ namespace MassiveArmy.Networking {
             }
             foreach(var peer in peers.Values)if(peer.record.attachedShip!=0){var ship=authority.World.multiplayer.ships.Find(s=>s.entity==peer.record.attachedShip);if(ship!=null){peer.motion.ship=ship;if(peer.motion.vehicle!=null)peer.motion.pose=peer.motion.vehicle.pose;else if(peer.motion.interior){peer.motion.pose.body=ship.pose.body;peer.motion.pose.frame=ship.entity;}else peer.motion.pose=ship.pose;}}
         }
+        string RequestShipTakeoff(Peer peer,long entity){
+            var ship=authority.World.multiplayer.ships.Find(state=>state.entity==entity);
+            if(ship==null||ship.owner!=peer.record.actor||ship.pilot!=peer.record.actor||
+                peer.record.controlledShip!=entity||peer.record.attachedShip!=entity)
+                return "Use your ship's pilot seat to take off";
+            string reason=StartShipTakeoff(ship);
+            peer.motion.notice=reason??"Taking off";
+            peer.takeoffNoticeUntil=clock.Tick+Config.tickRate*4;
+            return reason;
+        }
+        string StartShipTakeoff(SurvivalShipState ship){
+            if(ship.dockedStation!=0)return "Undock the ship before takeoff";
+            if(!ship.landed||ship.autoFlight)return "Takeoff requires a parked ship";
+            if(authority.World.DroidBay(ship.entity)?.Deployed==true)return "Recall both droids from F8 before takeoff";
+            if(!SealForTakeoff(ship,false))return "Clear the rear hatch and ramp before takeoff";
+            var simulation=GetShipSimulation(ship,authority.World.Ship(ship.owner),surfaces[ship.pose.body].Definition);
+            simulation.queryTime=StationTime();
+            simulation.queryElapsed=0;
+            if(!simulation.ship.TakeOff())return simulation.ship.LandingStatus;
+            SealForTakeoff(ship);
+            CaptureShip(ship,simulation);
+            return null;
+        }
         void DriveServerShip(Peer peer,SurvivalInput input,float dt){
             var ship=authority.World.multiplayer.ships.Find(s=>s.entity==peer.record.attachedShip);
             if(ship==null){peer.record.attachedShip=peer.record.controlledShip=0;peer.motion.ship=null;peer.motion.epoch++;peer.input.Clear();return;}
             bool pilot=ship.pilot==peer.record.actor&&peer.record.controlledShip==ship.entity;
             if(!pilot&&peer.motion.interior){StepInterior(peer,ship,input,dt);return;}
-            if(pilot){peer.motion.notice=null;if(ship.landed&&input.jump&&!SealForTakeoff(ship)){input.jump=false;peer.motion.notice="Clear the exterior hatch before takeoff";}SimulateShip(ship,authority.World.Ship(ship.owner),surfaces[ship.pose.body].Definition,input,dt);}
+            if(pilot){
+                if(clock.Tick>=peer.takeoffNoticeUntil)peer.motion.notice=null;
+                if(ship.landed&&input.jump){
+                    // Also handle the fixed-tick input path used by standalone probes.
+                    input.jump=false;
+                    RequestShipTakeoff(peer,ship.entity);
+                }
+                if(SimulateShip(ship,authority.World.Ship(ship.owner),surfaces[ship.pose.body].Definition,input,dt)){
+                    peer.motion.notice="Takeoff stopped · flight path blocked";
+                    peer.takeoffNoticeUntil=clock.Tick+Config.tickRate*4;
+                }
+            }
             FollowShip(peer.motion,ship,input,pilot);
         }
         string EnterPilot(Peer peer,long entity){
             var ship=authority.World.multiplayer.ships.Find(s=>s.entity==entity);if(ship==null)return "Ship unavailable";
             if(ship.owner!=peer.record.actor)return "Only the ship owner can pilot";
-            if(!peer.motion.interior||peer.record.attachedShip!=entity||peer.motion.pose.Distance(new FramePose{body=ship.pose.body,frame=ship.entity,x=SurvivalShipAuthority.SeatFeet(authority.World.Ship(ship.owner),-1).x,y=SurvivalShipAuthority.SeatFeet(authority.World.Ship(ship.owner),-1).y,z=SurvivalShipAuthority.SeatFeet(authority.World.Ship(ship.owner),-1).z})>3.5)return "Approach the pilot seat inside your ship";
+            if(!peer.motion.interior||peer.record.attachedShip!=entity||peer.motion.pose.Distance(PilotSeatPose(ship,authority.World.Ship(ship.owner)))>3.5)return "Approach the pilot seat inside your ship";
             string error=SurvivalShipAuthority.Enter(authority.World,peer.record,entity,ShipEntry(ship));if(error!=null)return error;
             peer.motion.interior=peer.record.interiorWalking=false;FollowShip(peer.motion,ship,default,true);peer.motion.epoch++;peer.input.Clear();authority.World.Actor(peer.record.actor).pose=ActorPose(peer.motion);return null;
         }

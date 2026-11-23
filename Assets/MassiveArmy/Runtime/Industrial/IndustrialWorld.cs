@@ -5,6 +5,7 @@ using System.Xml.Serialization;
 namespace MassiveArmy.Industrial {
     [Serializable] public sealed partial class IndustrialActor {
         [NonSerialized,XmlIgnore] public bool networkAbsent;
+        [NonSerialized,XmlIgnore] public bool GodMode;
         public long id,lastSequence; public FramePose pose; public Inventory inventory=new Inventory{capacity=2000};
         public FramePose vehicleObstacle;public double vehicleObstacleRadius;public double collisionRadius=.35;public double dose,exposure,health=100,protection;public bool wearingProtection; public string lastCommand;
     }
@@ -107,6 +108,8 @@ namespace MassiveArmy.Industrial {
                     if(!creativeMode||c.count<1||c.count>10000||!a.inventory.CanAdd(c.item,c.count))return Fail("Enable creative mode and make room for pay dirt");apply=()=>a.inventory.bulk.Add(new MaterialLot{litres=c.count,iron=c.count/5,copper=c.count/10});break;
                 case "recycle-legacy":
                     if(!IndustrialCatalog.RetiredConstructionRecipe(c.item)||!IndustrialCatalog.Recipes.TryGetValue(c.item,out var oldRecipe))return Fail("Not a legacy construction item");long batch=oldRecipe.output[0].count,legacyStock=a.inventory.Count(c.item);if(legacyStock<batch)return Fail("Collect a complete legacy batch before recovering materials");long copies=legacyStock/batch,returned=IndustrialConstruction.Quantity(oldRecipe.input)*copies;if(a.inventory.Free+copies*batch<returned)return Fail("Make room for recovered materials");var recoveryPlan=a.inventory.CloneSlots();recoveryPlan.Extract(c.item,copies*batch);var recoveryItems=new List<ItemStack>();foreach(var input in oldRecipe.input)recoveryItems.Add(new ItemStack(input.item,input.count*copies));if(!recoveryPlan.CanAddBatch(recoveryItems))return Fail("Make slots available for recovered materials");apply=()=>{double activity=a.inventory.Extract(c.item,copies*batch);var refund=new List<ItemStack>();foreach(var item in oldRecipe.input)refund.Add(new ItemStack(item.item,item.count*copies){activity=refund.Count==0?activity:0});IndustrialConstruction.Return(a.inventory,refund);};break;
+                case "nature-harvest":
+                    var harvestError=PrepareNatureHarvest(a,c,out apply);if(harvestError!=null)return Fail(harvestError);message="Harvested resource";break;
                 case "camp-barter":
                     var barterError=PrepareBarter(a,c,out apply);if(barterError!=null)return Fail(barterError);message="Trade completed";break;
                 case "craft":
@@ -212,7 +215,7 @@ namespace MassiveArmy.Industrial {
         public string PilePlacementError(long owner,FramePose pose,bool legacy=false){var actor=Actor(owner);if(actor==null||!Reach(actor,pose)||(!creativeMode||legacy)&&actor.inventory.Count("stone")<2)return "Pile needs 2 stone and a reachable position";foreach(var m in machines)if(m.pose.Distance(pose)<8+m.Definition.Radius)return "Leave more space between the stockpile footprint and machinery";foreach(var p in piles)if(p.pose.Distance(pose)<16)return "Stockpile overlaps another pile";return null;}
         static CommandResult Fail(string why)=>new CommandResult(false,why);
         public void Step(){
-            tick++;foreach(var owner in actors)AdvanceCraft(owner);foreach(var vehicle in machines)if(vehicle.definition=="truck"||vehicle.definition=="loader"||vehicle.definition=="excavator"){if(vehicle.haul?.active==true)StepHaul(vehicle);else if(vehicle.progress>0)vehicle.progress--;}
+            tick++;RegrowNature();foreach(var owner in actors)AdvanceCraft(owner);foreach(var vehicle in machines)if(vehicle.definition=="truck"||vehicle.definition=="loader"||vehicle.definition=="excavator"){if(vehicle.haul?.active==true)StepHaul(vehicle);else if(vehicle.progress>0)vehicle.progress--;}
             // Stable creation order gives repeatable power allocation and conveyor merge priority.
             BeginPower();var available=powerBudget;
             foreach(var m in machines){
@@ -247,7 +250,7 @@ namespace MassiveArmy.Industrial {
                 foreach(var b in belts){var src=Machine(b.source);var dst=Machine(b.target);if(src==null||dst==null)continue;if(b.constructionActivity>0){var midpoint=src.pose;midpoint.x=(src.pose.x+dst.pose.x)*.5;midpoint.y=(src.pose.y+dst.pose.y)*.5;midpoint.z=(src.pose.z+dst.pose.z)*.5;double distance=InteractionDistance(a.pose,midpoint);if(distance<=50)exposure+=b.constructionActivity/(1+distance*distance);}foreach(var item in b.items){double t=item.distance/b.length;var p=src.pose;p.x+=(dst.pose.x-p.x)*t;p.y+=(dst.pose.y-p.y)*t;p.z+=(dst.pose.z-p.z)*t;double r=InteractionDistance(a.pose,p);if(r<=50)exposure+=item.activity/(1+r*r);}}
                 foreach(var drop in droppedItems){var pose=drop.pose.frame==0?drop.pose:drop.resolvedPose;double distance=InteractionDistance(a.pose,pose);if(distance<=50)exposure+=Activity(drop.inventory,null)/(1+distance*distance);}
                 foreach(var source in constructionSources){double distance=InteractionDistance(a.pose,source.pose);if(distance<=50)exposure+=source.activity/(1+distance*distance);}
-                foreach(var job in a.craftQueue)foreach(var output in job.outputs)exposure+=output.activity;exposure+=Activity(a.inventory,a.craft?.outputs);a.exposure=exposure*(1-Math.Max(0,Math.Min(1,a.protection)));a.dose=Math.Max(0,Math.Min(100,a.dose+(a.exposure>0?a.exposure*.01:-.02)));if(a.dose>=75)a.health=Math.Max(0,a.health-(a.dose-70)*.01);if(a.dose>=100)a.health=0;
+                foreach(var job in a.craftQueue)foreach(var output in job.outputs)exposure+=output.activity;exposure+=Activity(a.inventory,a.craft?.outputs);a.exposure=exposure*(1-Math.Max(0,Math.Min(1,a.protection)));a.dose=Math.Max(0,Math.Min(100,a.dose+(a.exposure>0?a.exposure*.01:-.02)));if(!a.GodMode){if(a.dose>=75)a.health=Math.Max(0,a.health-(a.dose-70)*.01);if(a.dose>=100)a.health=0;}
             }
         }
         static double Activity(Inventory inv,List<ItemStack> reserved){double value=inv.bulk.activity;foreach(var s in inv.items)value+=s.activity;if(reserved!=null)foreach(var s in reserved)value+=s.activity;return value;}

@@ -18,10 +18,27 @@ namespace MassiveArmy.Networking {
                 ship.dockedStation=99;check(session.RecallShip(peer,ship.entity)!=null,"Recall cannot steal a ship from a station berth");ship.dockedStation=0;
                 ship.pose.body=2;check(session.RecallShip(peer,ship.entity)!=null,"Recall rejects cross-planet travel");ship.pose.body=1;
                 actor.pose.y+=20;check(session.RecallShip(peer,ship.entity)!=null,"An airborne owner cannot request a surface landing");actor.pose.y-=20;
+                ship.landed=true;store.EnsureDroids(ship);
+                var droidLaunch=SurvivalDroidFlight.Launch(ship,0);
+                check(store.OrderDroid(1,ship,0,"hunt",droidLaunch)==null,"A remote landed ship can have an active hunting job");
+                check(session.RecallShip(peer,ship.entity)?.Contains("F8")==true&&ship.recallReadyTick==0,
+                    "Droids block ship recall before landing search or recall cooldown");
+                check(session.DroidAction(peer,new SurvivalAction{kind="droid-order",entity=ship.entity,item="return"})==null,
+                    "The owner can recall deployed droids from the ship recall destination");
+                session.UpdateDroids();
+                check(!world.DroidBay(ship.entity).Deployed,"The droid returns and clears the ship recall interlock");
+                ship.landed=false;
                 var start=ship.pose;check(session.RecallShip(peer,ship.entity)==null&&ship.recalling&&ship.autoFlight&&!ship.landed&&ship.pose.Distance(start)==0,"Recall plans a server-selected landing without teleporting the ship");
                 check(session.RecallShip(peer,ship.entity)!=null&&session.CancelShipRecall(crew,ship.entity)!=null,"Repeated recalls and non-owner cancellation are rejected");
                 var planned=JsonUtility.FromJson<PlanetShipSimulationSnapshot>(ship.physics);check(!planned.orbitHold&&!planned.rotationLocked&&planned.recallActive&&planned.recallDestination.Magnitude>10008,"Recall releases orbital hold and persists a supported landing destination");
                 var caller=actor.pose;actor.pose=new FramePose{body=1,x=planned.recallDestination.x,y=planned.recallDestination.y,z=planned.recallDestination.z};check(!session.RecallPathClear(ship,planned.recallDestination,planned.recallDestination,0),"Players entering the landing footprint block recall instead of being crushed");actor.pose=caller;
+                using(var shortcut=new PlanetSpacecraft(definition,layout,(a,b,q)=>true)){
+                    var far=new PlanetShipSimulationSnapshot{pose=new SpacePose{position=new Double3(0,200000,0),rotation=Quaternion.identity},gear=true,assist=true};shortcut.RestoreSimulation(far);
+                    check(!shortcut.BeginRecallShortcut(planned.recallDestination,planned.recallRotation,10000,p=>false)&&(shortcut.Pose.position-far.pose.position).Magnitude<.01,"Recall shortcut preserves the original ship when every nearby approach is occupied");
+                    check(shortcut.BeginRecallShortcut(planned.recallDestination,planned.recallRotation,10000,p=>true)&&(shortcut.Pose.position-planned.recallDestination).Magnitude<601&&shortcut.AutoFlightActive&&!shortcut.Landed,"A distant recall relocates only to a clear nearby approach and retains a real landing phase");
+                    for(int step=0;step<500&&shortcut.AutoFlightActive;step++)shortcut.StepSimulation(1f/30,Vector3.zero,Vector3.zero,false,false,false,false,false);
+                    check(shortcut.Landed&&(shortcut.Pose.position-planned.recallDestination).Magnitude<.01,"Shortened recall completes the validated landing without a long global cruise");
+                }
                 double maxStep=0;bool restarted=false;
                 for(int i=0;i<6000&&ship.recalling;i++){
                     var before=ship.pose;session.simulationStep++;session.StepServerShips(1f/30);maxStep=Math.Max(maxStep,ship.pose.Distance(before));

@@ -72,15 +72,20 @@ namespace MassiveArmy.Networking {
         internal bool ContainsWalking(FramePose local)=>Contains(assembly,local)||rampActive&&Math.Abs(local.x)<6.4&&local.z>=-53&&local.z<=-37.5&&local.y>=Math.Min(rampFootY,-4)-1&&local.y<2;
         internal float RampHeight(double z)=>Mathf.LerpUnclamped(rampFootY,-4,(float)((z+52)/14));
         internal bool NearRampSupport(FramePose local)=>rampActive&&Math.Abs(local.x)<6.4&&local.z>=-53.5&&local.z<=-37.5&&local.y>=RampHeight(local.z)-.36&&local.y<=RampHeight(local.z)+.8;
-        internal bool AtRampFoot(FramePose local)=>NearRampSupport(local);
+        // The exterior probe has a tolerance around the lip. A frame transition
+        // requires actual deck support, leaving clearance before the exit edge.
+        internal bool AtRampFoot(FramePose local)=>NearRampSupport(local)&&local.z>=-51.75;
+        internal bool LeftRamp(FramePose previous,FramePose next)=>
+            rampActive&&previous.z<=-37.5&&previous.z>=-53&&Math.Abs(previous.x)<6.4&&
+            (next.z< -53||Math.Abs(next.x)>=6.4);
         internal FramePose RampEntry(SurvivalShipState ship)=>World(ship,ShipModules.P(0,rampFootY+.05,-52));
         internal bool Pressurized(FramePose local)=>Contains(assembly,local,0)&&(local.z<-31?!rearOpen:!rearOpen||!innerOpen);
         internal static Quaternion Rotation(SurvivalShipState ship)=>new Quaternion(ship.rotationX,ship.rotationY,ship.rotationZ,ship.rotationW).normalized;
         internal static FramePose World(SurvivalShipState ship,FramePose local){var at=new Double3(ship.pose.x,ship.pose.y,ship.pose.z)+Double3.Rotate(Rotation(ship),new Double3(local.x,local.y,local.z));return new FramePose{body=ship.pose.body,x=at.x,y=at.y,z=at.z,yaw=local.yaw};}
         internal static FramePose Local(SurvivalShipState ship,FramePose world){var at=Double3.Rotate(Quaternion.Inverse(Rotation(ship)),new Double3(world.x-ship.pose.x,world.y-ship.pose.y,world.z-ship.pose.z));return new FramePose{body=ship.pose.body,frame=ship.entity,x=at.x,y=at.y,z=at.z,yaw=world.yaw};}
         internal static void Step(SurvivalMotion motion,SurvivalInput input,float dt,double speed,SurvivalShipInteriorModel model,double acceleration=40,double braking=60){
-            var previous=motion.pose;bool grounded=motion.grounded;var forward=Vector3.ProjectOnPlane(SurvivalMovement.Forward(motion),Vector3.up).normalized;if(forward.sqrMagnitude<.1f)forward=Vector3.forward;
-            forward=Quaternion.AngleAxis(input.lookX,Vector3.up)*forward;motion.pitch=Mathf.Clamp(motion.pitch-input.lookY,-85,85);var right=Vector3.Cross(Vector3.up,forward);var movement=Vector2.ClampMagnitude(new Vector2(input.x,input.y),1);
+            var previous=motion.pose;bool grounded=motion.grounded;var forward=SurvivalMovement.WalkForward(motion,input,Vector3.up);
+            motion.pitch=Mathf.Clamp(motion.pitch-input.lookY,-85,85);var right=Vector3.Cross(Vector3.up,forward);var movement=Vector2.ClampMagnitude(new Vector2(input.x,input.y),1);
             if(grounded&&input.jump)motion.verticalSpeed=5;motion.verticalSpeed-=9.81*dt;
             var velocity=SurvivalMovement.WalkingVelocity(motion,(forward*movement.y+right*movement.x)*(float)speed,Vector3.up,dt,acceleration,braking);var delta=velocity*dt+Vector3.up*(float)(motion.verticalSpeed*dt);
             motion.pose.x+=delta.x;motion.pose.y+=delta.y;motion.pose.z+=delta.z;motion.pose.yaw=Mathf.Atan2(forward.x,forward.z)*Mathf.Rad2Deg;

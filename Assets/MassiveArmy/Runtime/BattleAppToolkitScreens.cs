@@ -33,6 +33,10 @@ namespace MassiveArmy
             var render=new Slider("Graphics render scale",.5f,1){value=renderQuality.Scale,showInputField=true};render.AddToClassList("setting-row");render.RegisterValueChangedCallback(e=>renderQuality.Scale=e.newValue);scroll.Add(render);
             var camera=new Slider("Camera sensitivity",.25f,2){value=rig.Sensitivity,showInputField=true};camera.AddToClassList("setting-row");camera.RegisterValueChangedCallback(e=>rig.Sensitivity=e.newValue);scroll.Add(camera);
             MakeSurvivalBindingSettings(scroll);
+            var windowed=new Toggle("Windowed mode"){value=DisplayModeSettings.Windowed};
+            windowed.AddToClassList("setting-row");
+            windowed.RegisterValueChangedCallback(e=>DisplayModeSettings.SetWindowed(e.newValue));
+            scroll.Add(windowed);
             var vsync=new Toggle("VSync"){value=QualitySettings.vSyncCount>0};vsync.AddToClassList("setting-row");vsync.RegisterValueChangedCallback(e=>QualitySettings.vSyncCount=e.newValue?1:0);scroll.Add(vsync);
             var shadows=new Toggle("Realtime shadows"){value=settings.shadows};shadows.AddToClassList("setting-row");shadows.RegisterValueChangedCallback(e=>settings.shadows=e.newValue);scroll.Add(shadows);
             var seedInput=new IntegerField("Single-player terrain seed"){value=settings.seed,isDelayed=true};seedInput.AddToClassList("setting-row");seedInput.RegisterValueChangedCallback(e=>{settings.world.seed=settings.seed=e.newValue;InvalidateWorldPreview();});scroll.Add(seedInput);B(scroll,"NEW SINGLE-PLAYER SEED",()=>{settings.world.seed=settings.seed=unchecked(settings.seed*1664525+1013904223)&int.MaxValue;seedInput.SetValueWithoutNotify(settings.seed);InvalidateWorldPreview();},"repeat");

@@ -17,7 +17,7 @@ namespace MassiveArmy.Industrial {
                 string policy=World.CombatPolicyError(actor);if(policy!=null)return policy;
                 if(victim!=0&&!World.government.CanAttack(actor,victim))return "Friendly-fire protection: same realm or allied tribes";
                 if(!string.IsNullOrEmpty(ammo)&&from.inventory.Count(ammo)<1)return "No ammunition";
-                var attack=new SurvivalWeaponAttack{actor=actor,victim=victim,sequence=sequence,weapon=weapon,ammo=ammo,damage=damage,nextAttackTick=nextAttackTick};
+                var attack=new SurvivalWeaponAttack{actor=actor,victim=to?.GodMode==true?0:victim,sequence=sequence,weapon=weapon,ammo=ammo,damage=damage,nextAttackTick=nextAttackTick};
                 Append(new IndustrialJournalEntry{weaponAttack=attack});ApplySurvivalWeapon(World,attack);return null;
             }
         }

@@ -65,8 +65,7 @@ namespace MassiveArmy.Planetary {
                     var parent=site.modules.Find(m=>m.id==command.parent);if(parent==null||command.socket<0||command.socket>=profiles[(int)parent.kind].outputs.Length||command.input<0||command.input>=profile.inputs.Length)return "Invalid structural socket";
                     if(site.modules.Exists(m=>m.parent==parent.id&&m.parentSocket==command.socket))return "Structural socket already occupied";
                     var output=profiles[(int)parent.kind].outputs[command.socket];var input=profile.inputs[command.input];if(input.kind!=output.kind)return "Incompatible structural socket";
-                    float yaw=parent.yaw+output.yaw-input.yaw+(input.kind==BuildSocketKind.FoundationEdge||input.kind==BuildSocketKind.FloorEdge||input.kind==BuildSocketKind.HabitatPort?180:0);
-                    if(input.kind==BuildSocketKind.StairCenter||input.kind==BuildSocketKind.FloorCenter)yaw+=command.turn*90;else if(profile.Wall||profile.Door)yaw+=(command.turn%2)*180;
+                    float yaw=SocketYaw(parent.yaw,output,input,profile,command.turn);
                     record=new PlayerModuleRecord{kind=command.kind,parent=parent.id,parentSocket=command.socket,yaw=yaw,position=parent.position+Quaternion.Euler(0,parent.yaw,0)*output.point-Quaternion.Euler(0,yaw,0)*input.point};
                 }
                 string error=Validate(storage,site,record,actor,false);if(error!=null)return error;
@@ -77,6 +76,14 @@ namespace MassiveArmy.Planetary {
             PlayerBuildProjection.Commit(authority,identity,body,storage,command.operation=="door"?new List<ItemStack>():refund?Refund(record):record.constructionPaid,refund);
             cache.Remove(body);return null;
         }
+        internal static float SocketYaw(float parentYaw,BuildSocket output,BuildSocket input,PlayerModuleProfile profile,int turn){
+            float yaw=parentYaw+output.yaw-input.yaw;
+            if(input.kind==BuildSocketKind.FoundationEdge||input.kind==BuildSocketKind.FloorEdge||input.kind==BuildSocketKind.HabitatPort)yaw+=180;
+            if(input.kind==BuildSocketKind.StairCenter||input.kind==BuildSocketKind.FloorCenter)yaw+=turn*90;
+            else if(profile.Wall||profile.Door)yaw+=(turn%2)*180;
+            return yaw;
+        }
+
         bool TouchesActor(PlayerBuildSite site,PlayerModuleRecord record,IndustrialActor person){var feet=Double3.Rotate(Quaternion.Inverse(site.rotation),SurvivalPosition(person.pose)-site.anchor).Float;foreach(var shape in profiles[(int)record.kind].Shape(record.open))if(PlayerBuildingProfiles.Overlap(shape,record.position,Quaternion.Euler(0,record.yaw,0),BuildSolid.Box(-.35f,.35f,-.35f,.35f,.02f,1.8f),feet,Quaternion.identity))return true;return false;}
         static Double3 SurvivalPosition(FramePose p)=>new Double3(p.x,p.y,p.z);
         string Validate(PlayerBuildStorage storage,PlayerBuildSite site,PlayerModuleRecord record,IndustrialActor actor,bool door){

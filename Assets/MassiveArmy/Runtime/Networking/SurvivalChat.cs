@@ -57,7 +57,7 @@ namespace MassiveArmy.Networking {
         void Line(string message){history.Enqueue(message.Length>512?message.Substring(0,512):message);while(history.Count>8)history.Dequeue();}
         void Update(){
             if(stopped)return;var keys=Keyboard.current;
-            if(keys!=null&&Application.isFocused&&!session.CraftingTextCaptured){
+            if(keys!=null&&Application.isFocused&&!session.CraftingTextCaptured&&!SurvivalConsole.CapturesInput&&!session.blueprintWheelOpen){
                 if(keys.enterKey.wasPressedThisFrame||keys.numpadEnterKey.wasPressedThisFrame){
                     bool wasTyping=input.Typing;string message=input.Enter(Time.frameCount);
                     if(wasTyping){RestoreInputCursor();if(message!=null)_ = SendText(message);}
@@ -66,7 +66,7 @@ namespace MassiveArmy.Networking {
             }
             TickChat();if(!TextReady)return;
             if(!changingVoice&&session.Latest?.motion!=null&&(!VoiceReady||voiceBody!=session.Latest.motion.pose.body)&&Time.realtimeSinceStartupAsDouble>=nextVoiceAttempt)_ = UpdateVoice();
-            bool speak=input.CanTransmit(Time.frameCount,Application.isFocused&&!session.NetworkMenuOpen,keys!=null&&keys[SurvivalNetworkSession.Bindings.pushToTalk].isPressed,VoiceReady);
+            bool speak=input.CanTransmit(Time.frameCount,Application.isFocused&&!session.NetworkMenuOpen&&!SurvivalConsole.CapturesInput&&!session.blueprintWheelOpen,keys!=null&&keys[SurvivalNetworkSession.Bindings.pushToTalk].isPressed,VoiceReady);
             if(speak!=held){held=speak;if(!speak)try{VivoxService.Instance.MuteInputDevice();}catch(Exception){} _ = UpdateTransmission();}
             if(!VoiceReady||changingVoice||session.Predicted==null||Time.realtimeSinceStartupAsDouble<nextPosition)return;nextPosition=Time.realtimeSinceStartupAsDouble+.1;
             var pose=session.Predicted;var feet=session.ClientWorld?.PlayerForValidation?.PreciseBodyPosition??new MassiveArmy.Planetary.Double3(pose.pose.x,pose.pose.y,pose.pose.z);var position=feet.Float;var camera=session.ClientWorld?.View;
@@ -76,9 +76,9 @@ namespace MassiveArmy.Networking {
             await serviceGate.WaitAsync();
             try{
                 if(stopped||!initialized||!VivoxService.Instance.IsLoggedIn)return;
-                bool speak=input.CanTransmit(Time.frameCount,Application.isFocused&&!session.NetworkMenuOpen,held,VoiceReady);string channel=voiceChannel;
+                bool speak=input.CanTransmit(Time.frameCount,Application.isFocused&&!session.NetworkMenuOpen&&!SurvivalConsole.CapturesInput&&!session.blueprintWheelOpen,held,VoiceReady);string channel=voiceChannel;
                 await VivoxService.Instance.SetChannelTransmissionModeAsync(speak?TransmissionMode.Single:TransmissionMode.None,speak?channel:null);
-                if(speak&&channel==voiceChannel&&input.CanTransmit(Time.frameCount,Application.isFocused&&!session.NetworkMenuOpen,held,VoiceReady)&&!stopped)VivoxService.Instance.UnmuteInputDevice();else VivoxService.Instance.MuteInputDevice();
+                if(speak&&channel==voiceChannel&&input.CanTransmit(Time.frameCount,Application.isFocused&&!session.NetworkMenuOpen&&!SurvivalConsole.CapturesInput&&!session.blueprintWheelOpen,held,VoiceReady)&&!stopped)VivoxService.Instance.UnmuteInputDevice();else VivoxService.Instance.MuteInputDevice();
             }catch(Exception e){MuteImmediate();Line("Voice transmit: "+e.Message);}
             finally{serviceGate.Release();}
         }

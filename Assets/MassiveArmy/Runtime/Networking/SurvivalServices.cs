@@ -17,6 +17,7 @@ namespace MassiveArmy.Networking {
         public const string Product="synthetic-front-survival";
         readonly IUnityServices registry;
         internal SurvivalServices(IUnityServices registry=null){this.registry=registry;}
+        internal string ConsolePlayerId=>Authentication.PlayerId;
         IAuthenticationService Authentication=>registry==null?AuthenticationService.Instance:registry.GetAuthenticationService();
         Unity.Services.Relay.IRelayService Relay=>registry==null?RelayService.Instance:registry.GetRelayService();
         Unity.Services.Lobbies.ILobbyService Lobby=>registry==null?LobbyService.Instance:registry.GetLobbyService();

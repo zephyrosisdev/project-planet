@@ -132,6 +132,9 @@ namespace MassiveArmy.Networking {
                 SurvivalUniverseChecks.Run(Check);
                 SurvivalNetworkSession.RunWorldPresetChecks(Check);
                 SurvivalNetworkSession.RunCombatChecks(Check);
+                SurvivalNetworkSession.RunNatureChecks(Check);
+                SurvivalNetworkSession.RunDroidChecks(Check);
+                SurvivalNetworkSession.RunConsoleChecks(Check);
                 SurvivalNetworkSession.RunClientPresentationChecks(Check);
                 SurvivalNetworkSession.RunCraftingPresentationChecks(Check);
                 SurvivalNetworkSession.RunCampEvaChecks(Check);

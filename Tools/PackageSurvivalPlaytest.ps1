@@ -22,6 +22,13 @@ foreach($target in $targets){
     foreach($name in (@($target.exe,'UnityCrashHandler64.exe','MonoBleedingEdge','D3D12','survival-only','world-preset.example.json',$dataName)+$runtimeDlls)){$source=Join-Path $target.source $name;if(Test-Path -LiteralPath $source){Copy-Item -LiteralPath $source -Destination $destination -Recurse}}
     Copy-Item -LiteralPath (Join-Path $taskRoot 'Documentation/MULTIPLAYER_PLAYTEST.md') -Destination (Join-Path $destination 'README.md')
     Copy-Item -LiteralPath (Join-Path $taskRoot 'Documentation/SHARED_WORLD_PRESETS.md') -Destination $destination
+    $validation=Join-Path $taskRoot 'Documentation/SURVIVAL_NATURE_VALIDATION.md'
+    if(Test-Path -LiteralPath $validation){
+        $validationText=Get-Content -LiteralPath $validation -Raw
+        $preview=[regex]::Match($validationText,'!\[Rendered forest benchmark\]\(([^)]+)\)')
+        if($preview.Success){$previewPath=Join-Path (Split-Path -Parent $validation) $preview.Groups[1].Value;if(Test-Path -LiteralPath $previewPath){Copy-Item -LiteralPath $previewPath -Destination (Join-Path $destination 'forest-preview.png');$validationText=$validationText.Replace($preview.Groups[1].Value,'forest-preview.png')}}
+        $validationText|Set-Content -LiteralPath (Join-Path $destination 'SURVIVAL_NATURE_VALIDATION.md') -Encoding utf8
+    }
     if($target.name -eq 'Client' -and $IncludeWeatherTrace){Copy-Item -LiteralPath (Join-Path $taskRoot 'Tools/MultiplayerChecks/RunWeatherTrace.bat') -Destination (Join-Path $destination 'RunWeatherTrace.bat')}
     if($target.name -eq 'Client'){Copy-Item -LiteralPath (Join-Path $taskRoot 'Tools/MultiplayerChecks/RunSinglePlayer-LargeWorld.bat') -Destination $destination;if($WorldScale -gt 0){$launcher=(Get-Content -LiteralPath (Join-Path $taskRoot 'Tools/MultiplayerChecks/RunSinglePlayer-LargeWorld.bat') -Raw).Replace('large-test-100',"large-test-$WorldScale").Replace('-planet-size-multiplier 100',"-planet-size-multiplier $WorldScale");Set-Content -LiteralPath (Join-Path $destination 'RunSinglePlayer.bat') -Value $launcher -Encoding ascii}}
     if($target.name -eq 'Server'){
@@ -33,20 +40,11 @@ foreach($target in $targets){
         @'
 @echo off
 setlocal
-set "SERVER_CONFIG=%~1"
-if not defined SERVER_CONFIG set "SERVER_CONFIG=%~dp0server.json"
-"%~dp0SyntheticFrontServer.exe" -batchmode -nographics -server-config "%SERVER_CONFIG%" -logFile -
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0RunServerLargeWorld.ps1" %*
 exit /b %errorlevel%
 '@|Set-Content -LiteralPath (Join-Path $destination 'RunServer.bat') -Encoding ascii
-        if($IncludeTestClock){
-            Copy-Item -LiteralPath (Join-Path $taskRoot 'Tools/MultiplayerChecks/RunServerTestClock.ps1') -Destination (Join-Path $destination 'RunServerTestClock.ps1')
-            @'
-@echo off
-setlocal
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0RunServerTestClock.ps1" %*
-exit /b %errorlevel%
-'@|Set-Content -LiteralPath (Join-Path $destination 'RunServer-TestClock.bat') -Encoding ascii
-        }
+        # Large-world testing includes the test clock in its single launcher.
+        # IncludeTestClock remains accepted for existing packaging commands.
     }
     $assembly=Join-Path $destination ($dataName+'/Managed/Assembly-CSharp.dll')
     $manifest.artifacts+=@{name=$target.name;executable=$target.exe;assemblySha256=(Get-FileHash -LiteralPath $assembly -Algorithm SHA256).Hash;executableSha256=(Get-FileHash -LiteralPath (Join-Path $destination $target.exe) -Algorithm SHA256).Hash}
@@ -61,5 +59,20 @@ if($Zip){
         $hash=(Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
         "$hash  $($target.name).zip"|Set-Content -LiteralPath ($archive+'.sha256') -Encoding ascii
     }
+    # Overlay updates preserve the host's existing world identity and settings.
+    $serverRoot=Join-Path $output 'Server';$prefix=$serverRoot.TrimEnd('\')+'\'
+    $update=Join-Path $output 'ServerUpdate.zip'
+    $bundle=[IO.Compression.ZipFile]::Open($update,[IO.Compression.ZipArchiveMode]::Create)
+    try{
+        foreach($file in Get-ChildItem -LiteralPath $serverRoot -Recurse -File){
+            $relative=$file.FullName.Substring($prefix.Length).Replace('\','/')
+            if($relative -ieq 'server.json' -or $relative -imatch '^server\.large-.*\.json$' -or $relative -ieq 'world-preset.example.json'){continue}
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($bundle,$file.FullName,$relative,[IO.Compression.CompressionLevel]::Optimal)|Out-Null
+        }
+        $entry=$bundle.CreateEntry('UPDATE_SERVER.txt');$instructions=[IO.StreamWriter]::new($entry.Open())
+        try{$instructions.WriteLine('Stop the server, then extract this archive directly into your existing Server folder. It contains no server.json or world-preset.example.json. Keep your existing server.large-100.json and other configuration files. Run RunServer.bat after updating. New installations should use Server.zip.')}finally{$instructions.Dispose()}
+    }finally{$bundle.Dispose()}
+    $hash=(Get-FileHash -LiteralPath $update -Algorithm SHA256).Hash
+    "$hash  ServerUpdate.zip"|Set-Content -LiteralPath ($update+'.sha256') -Encoding ascii
 }
 Write-Output $output

@@ -3,9 +3,9 @@
 Run one dedicated server and one client per person. The server can run on either
 player's PC alongside their client. Both PCs need the same protocol-13 build.
 
-The shared-world/crafting update uses content `survival-5`; update both clients and the server.
-They load existing server saves (versions 1 and 2) and save version 3 to preserve
-in-flight recall jobs. Back up your server save before first starting this build;
+The EVA/camps update uses content `survival-6`; update both clients and the server.
+It loads server save versions 1–4 and writes version 4 to preserve
+EVA movement as well as in-flight recall jobs. Back up your server save before first starting this build;
 older servers refuse the upgraded save.
 
 **N** can engage orbit hold at **30 km** on the home planet. Terrain clearance
@@ -35,14 +35,15 @@ already within 250 m do not need recall. Recall continues outside visibility
 range and survives checkpoints/restarts. **CANCEL RECALL** stops the flight;
 obstacles or loss of power also stop it. Move to open ground and retry if the
 route or landing area is blocked. After arrival, board using the ramp as usual.
+Ships farther than `shipRecallShortcutDistance` (default 10 km) first move to a checked approach 300-600 m above the landing site, then fly the final landing normally. Occupants, ownership, same-planet and landing-clearance checks still apply.
 Default recall cruise speed is 1000 m/s, configurable with `shipRecallSpeed`
 (10â€“10000 m/s); this uses simulation time, including enabled test acceleration.
 Site searches are throttled to one per ship per ten wall-clock seconds.
 
-For orbital/weather testing, launch the packaged `RunServer-TestClock.bat`.
-It generates `server.test-clock.json` from your original `server.json`, retaining
-its world identity and save path and enabling test controls at 1x. It leaves the
-original configuration intact. Alternatively, set `allowTestTimeControls` to
+The default `RunServer.bat` now starts the large-planet test world with time controls; `RunServer-LargeWorld.bat` remains an alias.
+This single launcher starts the separate 100x test world and enables time controls
+at 1x. It reuses `server.large-100.json` and the same large-world IDs/save as
+before; no separate TestClock BAT is needed. The original `server.json` is unchanged. Alternatively, set `allowTestTimeControls` to
 `true` in the server's JSON configuration. Numpad **+ / -** changes the shared server speed
 through **1x, 2x, 4x, 8x**. The pilot HUD and online status show
 the current test speed. Chat/menu input suppresses these shortcuts. Any connected
@@ -79,10 +80,28 @@ With an empty `savePath`, server saves are separate from offline saves under
 The checkpoint and journal belong together. Each client retains its character
 through its local Unity Authentication profile; keep that application data.
 
+### Movement correction
+
+Players can move freely inside the positional error allowed by their movement
+mode. Outside that zone, the client eases back toward its edge. A routine hard
+snap requires two nearby snapshots to confirm the error. Respawns and severe
+same-tick errors can still snap immediately.
+
+| Mode | Free error | Hard snap | Config keys |
+|---|---:|---:|---|
+| Walking | 1.25 m | 3 m | `walkFreeError`, `walkSnap` |
+| Ground vehicles | 4 m | 10 m | `vehicleFreeError`, `vehicleSnap` |
+| Spaceships | 20 m | 50 m | `shipFreeError`, `shipSnap` |
+
+Tune these values in the server JSON and restart the server. With the default
+100x launcher, edit the generated `server.large-100.json`. An omitted or zero
+free-error value selects the automatic default. Clients using the updated
+build apply the server settings when they join.
+
 ## World settings
 
 New worlds share the authored planet/system/galaxy preset with Single Player.
-Use `RunServer-LargeWorld.bat` for a separate 100x test world; your existing
+Use `RunServer-LargeWorld.bat` for a separate 100x test world with time controls enabled; your existing
 friends save retains its recorded scale. `RunSinglePlayer-LargeWorld.bat` uses a
 separate offline slot. See SHARED_WORLD_PRESETS.md for authoring/export details.
 
@@ -215,4 +234,103 @@ Protocol remains 12 and the existing server can stay in place. Please retry the
 previously affected L-locked orbit on the same saved world; atmosphere/cloud
 settings and world state are unchanged.
 
+
+
+
+## EVA and neutral camps
+
+Open the rear airlock in space and walk out to enter EVA. WASD controls suit
+thrust, R/C moves up/down and Shift boosts. You inherit the ship’s orbital
+velocity; releasing controls brakes suit movement without stopping your orbit.
+Return through the open rear hatch below 8 m/s relative speed. Ship ownership
+and invitations still apply, and suit oxygen is consumed outside breathable air.
+
+F7 opens the camp directory, landing/launch controls and barter shops. Generated
+neutral camps have two pads and three kiosks. To auto-land, pilot your own ship
+within 1 km of a free pad, below 600 m clearance and 180 m/s. Select AUTO LAND;
+the server reserves the pad and checks its approach. LAUNCH FROM PAD rises and
+moves clear before releasing the berth. CANCEL PAD APPROACH stops an approach.
+
+For barter, disembark and stand within 6 m of the kiosk. Choose quantity 1–20
+and an offer. Shops have finite persistent stocks and accept actual items; there
+is no credits balance or automatic restocking in this playtest. Camp markers
+appear on the compass for the current planet. New camps are generated on first
+occupation of a body when a suitable dry landing area can be found.
+
+## Respawn cursor hotfix (2026-11-20)
+
+The client now restores menu cursor ownership after player/ship presentation
+updates and while a replacement world is loading. This prevents a visible death
+menu from keeping the mouse locked or hidden. Update the client; protocol,
+server configuration and save format are unchanged by this hotfix.
+
+
+## Harvesting and wildlife (survival-7)
+
+Update both clients and server together. Server save content 5 reads previous content 1-4 worlds and preserves existing world and character IDs; older servers must not reopen the updated checkpoint. Keep the existing generated `server.large-100.json` beside the new server package to continue that same test world.
+
+Dry, breathable biomes generate different trees, stumps, food plants and wildlife. Airless locations have mineral nodes instead. Explore outside camp exclusion areas and ship landing footprints. Regions are generated progressively near on-foot players and retained in the existing world store; visibility does not own resources or wildlife.
+
+- Aim at pebbles or kindling bushes and press **F** to bootstrap stone and wood.
+- **F4 / Tools** crafts the stone axe, stone pickaxe and hunting knife. Move them to an action-bar slot and equip with **1-0**.
+- **Left mouse** uses the equipped tool. Trees leave stumps; rocks/ore need a pickaxe. **F** also collects aimed plants within reach.
+- Craft the hunting rifle and hunting ammunition under **Munitions**. Deer and rabbits flee; wolves and bears can attack nearby on-foot players. Animals do not attack ship occupants.
+- Kill wildlife, equip the knife and harvest the carcass for finite meat/hide/bone. **Survival / Cook Meat** uses raw meat and kindling. Eating raw meat damages health.
+- Food can be equipped and eaten with **left mouse** through the existing inventory. Regrowth uses simulation time and waits when its location is occupied.
+
+The 26 Blender models are flat-shaded low-poly assets. Resource rendering is instanced; terrain remains GPU-rendered and server contact/terrain queries remain CPU-only. Two-player and performance validation results for this update are recorded separately when measured.
+
+## Display, hunger and console
+
+Use **Settings / Windowed mode** on the main menu or **Display** on the
+multiplayer Escape menu. The client remembers the choice.
+
+The large-world launchers default to `"hungerEnabled": false` and
+`"thirstEnabled": false`, which keep both meters full. Edit either setting in
+`server.large-100.json` and restart to change it. Oxygen and other damage continue.
+`-EnableHunger` overrides the hunger setting for one launch. For a server started
+directly, set the same keys in `server.json`. Omitted settings default to `true`.
+
+Press the backtick key to open the in-game console, Enter to run a command, and
+backtick or Escape to close it. Commands are case-insensitive.
+
+- `god` toggles invulnerability and heals the character when enabled.
+- `give item "stone axe" "1"` adds a known item to your own inventory. Item IDs
+  such as `stone-axe` are also accepted. Inventory capacity still applies.
+- `whoami` shows your authenticated player ID in multiplayer.
+
+Single Player permits both cheats. To enable them for selected multiplayer
+players, copy their IDs from `whoami` and start the server from the same
+PowerShell window where you set the environment variable:
+
+```powershell
+$env:SURVIVAL_CONSOLE_ADMINS = 'your-player-id,second-player-id'
+.\RunServer.bat
+```
+
+Multiplayer god mode ends on disconnect. Single Player god mode ends when
+the save is closed. It protects health while the survival meters continue
+to change.
+
+## Ship droids and cargo
+
+Press **F8** to open Ship Droids and Hold. Issue orders remotely, even from
+another planet in multiplayer. While your ship is landed, assign **Harvest Wood**,
+**Mine**, or **Hunt**. Each droid searches within 320 m and gathers until its
+cargo is full. After unloading, it repeats the same job. If resources run out, it keeps the partial load and waits for
+more. If the hold fills up, it waits aboard for space.
+
+The droids dock at the stern. Walk to the hold in the hangar to move items
+between your backpack and the ship. Select **Stop and Recall** to cancel the
+job and bring the droid back with its current load. Wait for both droids to
+return before taking off or calling your ship. Only the ship owner can issue
+orders or transfer cargo.
+
+## Building blueprint
+
+Equip the **Building Blueprint** from the action bar and stand outside on the
+planet. Hold **right mouse** to open the radial menu, move the mouse to select
+a part, and scroll for more categories. Release to select. Press **R** to
+rotate and **left-click** to place the preview. Placement consumes materials
+in Survival. You can craft a replacement blueprint for two stone.
 

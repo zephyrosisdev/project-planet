@@ -22,6 +22,7 @@ namespace MassiveArmy.Networking {
             var surface=surfaces[actor.pose.body];var feet=SurvivalVehicleSimulation.Position(actor.pose);var ground=surface.ProjectToSurface(feet,.05);
             if((feet-ground).Magnitude>3||surface.SampleHeight(feet)<=surface.Definition.oceanHeight+.2)return "Call your ship from dry ground";
             if(ship.landed&&actor.pose.Distance(ship.pose)<250)return "Your ship is already landed nearby";
+            if(world.DroidBay(ship.entity)?.Deployed==true)return "Stop and recall your droids from the F8 menu before calling your ship";
             var assembly=world.Ship(ship.owner);assembly?.UpdatePower();
             var simulation=GetShipSimulation(ship,assembly,surface.Definition);Double3 landing=default;UnityEngine.Quaternion rotation=default;bool found=false;
             if(!simulation.ship.RecallPowered)return "Ship recall needs a powered cockpit and engines";
@@ -31,8 +32,9 @@ namespace MassiveArmy.Networking {
             for(int i=0;i<128;i++)if(simulation.ship.FindRecallLanding(feet,i,out landing,out rotation)&&RecallPathClear(ship,landing,landing,0)){found=true;break;}
             if(!found)return "No clear, dry, level landing area nearby; move to more open ground";
             if(!SealForTakeoff(ship))return "Clear the exterior hatch before recalling the ship";
-            if(!simulation.ship.BeginRecall(landing,rotation,Config.shipRecallSpeed))return "Ship recall needs a powered cockpit and engines";
-            ClearCampReservation(ship);ship.rearOpen=ship.innerOpen=false;interiorModels.Remove(ship.entity);ship.recallReadyTick=clock.Tick+Config.tickRate*10;CaptureShip(ship,simulation);return null;
+            bool shortcut=simulation.ship.BeginRecallShortcut(landing,rotation,Config.shipRecallShortcutDistance,p=>RecallPathClear(ship,p,p,0));
+            if(!shortcut&&!simulation.ship.BeginRecall(landing,rotation,Config.shipRecallSpeed))return "Ship recall needs a powered cockpit and engines";
+            ClearCampReservation(ship);ship.rearOpen=ship.innerOpen=false;interiorModels.Remove(ship.entity);ship.recallReadyTick=clock.Tick+Config.tickRate*10;CaptureShip(ship,simulation);if(shortcut)ResetShipPrediction(ship);return null;
         }
         string CancelShipRecall(Peer peer,long entity){
             var ship=authority.World.multiplayer.ships.Find(s=>s.entity==entity);if(ship==null||ship.owner!=peer.record.actor)return "Only the ship owner can cancel recall";

@@ -66,7 +66,9 @@ namespace MassiveArmy.Industrial {
     [Serializable] public sealed class SurvivalRegistration {public SurvivalPlayerRecord player;public string worldId,instanceId;public int seed;}
     [Serializable] public sealed class SurvivalServerConfig {
         public string AuthenticationProfile(){using(var hash=System.Security.Cryptography.SHA256.Create())return "server_"+BitConverter.ToString(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(instanceId))).Replace("-","").Substring(0,23);}
-        public const int Protocol=13;public const string Content="survival-6";
+        public const int Protocol=13;public const string Content="survival-10";
+        public bool hungerEnabled=true;
+        public bool thirstEnabled=true;
         public bool allowTestTimeControls=false;public int testTimeScale=1;
         public static bool ValidTestTimeScale(long value)=>value==1||value==2||value==4||value==8;
         public static int AdjacentTestTimeScale(int value,int direction)=>direction>0?Math.Min(8,value*2):Math.Max(1,value/2);
@@ -75,12 +77,16 @@ namespace MassiveArmy.Industrial {
         public float systemSizeMultiplier=0;public string worldPresetPath="";
         public double surfaceRadius=500,shipRadius=5000,proxyRadius=100000,hysteresis=100;
         public double walkSnap=3,vehicleSnap=10,shipSnap=50,walkSpeed=7;
+        // Zero selects the built-in tolerance, including for older configs and servers.
+        public double walkFreeError,vehicleFreeError,shipFreeError;
         public double evaSpeed=10,evaBoostSpeed=30,evaAcceleration=8;
         public double walkAcceleration=40,walkBraking=60,vehicleSpeed=10,workVehicleSpeed=5,vehicleAcceleration=3,vehicleBraking=7;
         public double shipAssistSpeed=120,shipBoostSpeed=360,shipAcceleration=40,shipBoostAcceleration=160,shipAssistAcceleration=80,shipAssistBraking=160,warpSpeed=100000000;
         public float shipRecallSpeed=1000;
+        public double shipRecallShortcutDistance=10000;
         public void Validate(){
             if(!Finite(shipRecallSpeed)||shipRecallSpeed<10||shipRecallSpeed>10000)throw new ArgumentException("Ship recall speed must be between 10 and 10000 m/s");
+            if(!Finite(shipRecallShortcutDistance)||shipRecallShortcutDistance<1000||shipRecallShortcutDistance>1000000)throw new ArgumentException("Ship recall shortcut distance must be between 1 and 1000 km");
             if(!ValidTestTimeScale(testTimeScale)||!allowTestTimeControls&&testTimeScale!=1)throw new ArgumentException("Test time scale must be 1, 2, 4 or 8; enable allowTestTimeControls for accelerated time");
             if(string.IsNullOrWhiteSpace(worldId)||string.IsNullOrWhiteSpace(instanceId)||worldId.Length>64||instanceId.Length>64)throw new ArgumentException("World and instance IDs are required (maximum 64 characters)");
             if(!Finite(systemSizeMultiplier)||systemSizeMultiplier!=0&&(systemSizeMultiplier<1||systemSizeMultiplier>1000))throw new ArgumentException("System scale must be 1–1000, or 0 to inherit the shared preset");
@@ -88,35 +94,62 @@ namespace MassiveArmy.Industrial {
             if(maxPlayers<1||maxPlayers>149)throw new ArgumentOutOfRangeException(nameof(maxPlayers),"Relay capacity must leave room for the allocating server (1–149 clients)");
             if(tickRate<10||tickRate>60||snapshotRate<1||snapshotRate>tickRate)throw new ArgumentException("Invalid tick/snapshot rates");
             foreach(double n in new[]{surfaceRadius,shipRadius,proxyRadius,walkSnap,vehicleSnap,shipSnap,walkSpeed,evaSpeed,evaBoostSpeed,evaAcceleration})if(!Finite(n)||n<=0)throw new ArgumentException("Distances and speeds must be finite and positive");
+            ValidateFreeError(walkFreeError,walkSnap,nameof(walkFreeError));
+            ValidateFreeError(vehicleFreeError,vehicleSnap,nameof(vehicleFreeError));
+            ValidateFreeError(shipFreeError,shipSnap,nameof(shipFreeError));
             if(evaSpeed>100||evaBoostSpeed<evaSpeed||evaBoostSpeed>200||evaAcceleration>100)throw new ArgumentException("EVA limits exceed bounded suit ranges");
             foreach(double n in new[]{walkAcceleration,walkBraking,vehicleSpeed,workVehicleSpeed,vehicleAcceleration,vehicleBraking,shipAssistSpeed,shipBoostSpeed,shipAcceleration,shipBoostAcceleration,shipAssistAcceleration,shipAssistBraking,warpSpeed})if(!Finite(n)||n<=0)throw new ArgumentException("Movement limits must be finite and positive");
             if(walkSpeed>100||walkAcceleration>10000||walkBraking>10000||vehicleSpeed>1000||workVehicleSpeed>1000||vehicleAcceleration>10000||vehicleBraking>10000||shipAssistSpeed>100000||shipBoostSpeed>100000||shipAcceleration>10000||shipBoostAcceleration>10000||shipAssistAcceleration>10000||shipAssistBraking>10000||warpSpeed>10000000000)throw new ArgumentException("Movement limits exceed bounded simulation ranges");
             if(!Finite(hysteresis)||hysteresis<0||surfaceRadius>shipRadius||shipRadius>proxyRadius||packetBytesPerSecond<4096||packetBytesPerSecond>1048576)throw new ArgumentException("Invalid interest or packet budget");
         }
+        static void ValidateFreeError(double free,double snap,string field){
+            if(!Finite(free)||free<0||free>=snap)throw new ArgumentOutOfRangeException(field,"Free movement error must be nonnegative and below the hard snap distance");
+        }
         public static bool Finite(double n)=>!double.IsNaN(n)&&!double.IsInfinity(n);
     }
     [Serializable] public struct SurvivalInput {
-        public uint sequence;public long epoch;public float x,y,z,roll,lookX,lookY;public bool jump,brake,boost,toggleAssist,toggleGear,toggleLock,toggleOrbit,cruise,matchOrbit;
-        public bool Valid=>sequence!=0&&SurvivalServerConfig.Finite(x)&&SurvivalServerConfig.Finite(y)&&SurvivalServerConfig.Finite(z)&&SurvivalServerConfig.Finite(roll)&&SurvivalServerConfig.Finite(lookX)&&SurvivalServerConfig.Finite(lookY)&&Math.Abs(x)<=1&&Math.Abs(y)<=1&&Math.Abs(z)<=1&&Math.Abs(roll)<=1&&Math.Abs(lookX)<=180&&Math.Abs(lookY)<=180;
+        public uint sequence;public long epoch;public float x,y,z,roll,lookX,lookY;
+        public uint walkHeading; // Optional quantized body-space camera heading. Zero uses relative look.
+        public bool cumulativeLook;public double totalLookX,totalLookY;public bool jump,brake,boost,toggleAssist,toggleGear,toggleLock,toggleOrbit,cruise,matchOrbit;
+        public bool Valid=>sequence!=0&&SurvivalServerConfig.Finite(x)&&SurvivalServerConfig.Finite(y)&&SurvivalServerConfig.Finite(z)&&SurvivalServerConfig.Finite(roll)&&SurvivalServerConfig.Finite(lookX)&&SurvivalServerConfig.Finite(lookY)&&Math.Abs(x)<=1&&Math.Abs(y)<=1&&Math.Abs(z)<=1&&Math.Abs(roll)<=1&&Math.Abs(lookX)<=180&&Math.Abs(lookY)<=180&&
+            (!cumulativeLook||Math.Abs(totalLookX)<=1e10&&Math.Abs(totalLookY)<=1e10)&&(walkHeading==0||walkHeading>>30==1);
         public SurvivalInput Substep(int index){var input=this;if(index>0){input.lookX=input.lookY=0;input.jump=input.toggleAssist=input.toggleGear=input.toggleLock=input.toggleOrbit=input.matchOrbit=false;}return input;}
+        public void MergeEdges(SurvivalInput earlier){
+            jump|=earlier.jump;matchOrbit|=earlier.matchOrbit;
+            toggleAssist^=earlier.toggleAssist;toggleGear^=earlier.toggleGear;
+            toggleLock^=earlier.toggleLock;toggleOrbit^=earlier.toggleOrbit;
+        }
     }
     /// <summary>Admission and tick budget only. Packet arrival never advances simulation.</summary>
     public sealed class SurvivalInputQueue {
-        readonly Queue<SurvivalInput> pending=new Queue<SurvivalInput>();
-        uint newest;long rateTick=-1;int received;SurvivalInput held;int stale;
+        SurvivalInput pending;
+        bool hasPending;
+        uint newest;long rateTick=-1;int received;SurvivalInput held;int stale;double lookX,lookY;
         public bool Enqueue(SurvivalInput input,long tick,int tickRate,long? expectedEpoch=null){
             if(!input.Valid||expectedEpoch.HasValue&&input.epoch!=expectedEpoch.Value||input.sequence<=newest||input.sequence-newest>4096)return false;
             long window=tick/tickRate;if(window!=rateTick){received=0;rateTick=window;}
-            if(++received>tickRate*3||pending.Count>=tickRate*2)return false;
-            newest=input.sequence;pending.Enqueue(input);return true;
+            if(++received>tickRate*3)return false;
+            // Multiple arrivals during one tick represent the latest control state,
+            // plus any one-shot actions that have yet to reach the simulation.
+            if(hasPending)input.MergeEdges(pending);
+            newest=input.sequence;pending=input;hasPending=true;return true;
         }
         public SurvivalInput Next(bool brakeOnLoss=true){
-            if(pending.Count>0){held=pending.Dequeue();stale=0;return held;}
+            if(hasPending){
+                held=pending;hasPending=false;stale=0;
+                if(held.cumulativeLook){
+                    // Recover lost mouse deltas once, on the fixed simulation clock.
+                    held.lookX=(float)Math.Max(-180,Math.Min(180,held.totalLookX-lookX));
+                    held.lookY=(float)Math.Max(-180,Math.Min(180,held.totalLookY-lookY));
+                    lookX=held.totalLookX;lookY=held.totalLookY;
+                }
+                return held;
+            }
             // Lost packets must not leave jump/look edges or a stuck movement key.
-            held.jump=held.toggleAssist=held.toggleGear=held.toggleLock=held.toggleOrbit=false;held.lookX=held.lookY=0;
+            held.jump=held.toggleAssist=held.toggleGear=held.toggleLock=held.toggleOrbit=held.matchOrbit=false;held.lookX=held.lookY=0;
             if(++stale>6){held.x=held.y=held.z=held.roll=0;held.boost=held.cruise=held.matchOrbit=false;held.brake=brakeOnLoss;}return held;
         }
-        public void Clear(){pending.Clear();held=default;stale=0;}
+        public void Clear(){hasPending=false;pending=held=default;stale=0;lookX=lookY=0;}
     }
     public sealed class SurvivalTickClock {
         double remaining;public long Tick {get;private set;} public double Backlog=>remaining;

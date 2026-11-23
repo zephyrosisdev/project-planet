@@ -25,7 +25,7 @@ namespace MassiveArmy.Networking {
                 check(peer.motion.interior&&peer.motion.pose.frame==ship.entity&&owner.pose.frame==0&&owner.pose.Distance(Actor(session,peer.motion))<1e-7,"Controlled walking uses a stable ship frame while industrial authority retains canonical body coordinates");
                 SurvivalShipAuthority.Invite(world,1,ship.entity,2,true);
                 check(session.BoardPassenger(crew,ship.entity)==null&&crew.motion.interior&&guest.pose.Distance(owner.pose)>=.75&&session.EnterPilot(crew,ship.entity)!=null,"An invited passenger receives clear walking space and cannot obtain pilot authority");
-                check(owner.pose.Distance(beforeBoard)<1e-7&&peer.motion.pose.z<-50,"Walk-on boarding preserves canonical feet at the physical ramp instead of teleporting into the airlock");
+                check(owner.pose.Distance(beforeBoard)<.5&&peer.motion.pose.z<-50,"Walk-on boarding settles canonical feet onto the physical ramp instead of teleporting into the airlock");
                 check(session.RestoreInterior(peer,ship)&&owner.pose.Distance(beforeBoard)<.5,"Reconnect at the sloped boarding ramp restores supported feet without an airlock teleport or disconnect");
                 check(!session.SealForTakeoff(ship),"Takeoff cannot retract a ramp beneath an attached walking passenger, even with the rear hatch closed");
                 var onRamp=peer.motion.Copy();for(int i=0;i<80;i++)SurvivalShipInteriorModel.Step(onRamp,new SurvivalInput{sequence=(uint)(i+1),y=1},1f/30,7,ramp);
@@ -87,18 +87,22 @@ namespace MassiveArmy.Networking {
                 session.authority=store;session.Config=new SurvivalServerConfig();session.surfaces.Add(1,surface);
                 var layout=ShipModules.Starter(1);world.ships.Add(layout);var ship=new SurvivalShipState{entity=layout.id,owner=1,landed=true,pose=new FramePose{body=1,y=10018}};world.multiplayer.ships.Add(ship);
                 var actor=world.Register(1,new FramePose{body=1,y=10000});var record=new SurvivalPlayerRecord{actor=1};world.multiplayer.players.Add(record);
-                var peer=new Peer{record=record,motion=new SurvivalMotion{actor=1,grounded=true,forwardZ=1}};session.peers.Add(1,peer);session.clientShips.Add(ship.entity,ship);session.clientShipAssemblies.Add(ship.entity,layout);
+                var peer=new Peer{record=record,motion=new SurvivalMotion{actor=1,epoch=3,grounded=true,forwardZ=1,pitch=16}};session.peers.Add(1,peer);session.clientShips.Add(ship.entity,ship);session.clientShipAssemblies.Add(ship.entity,layout);
                 var before=session.Interior(ship,layout);var q=Quaternion.Euler(4,35,0);ship.rotationX=q.x;ship.rotationY=q.y;ship.rotationZ=q.z;ship.rotationW=q.w;
                 var model=session.Interior(ship,layout);check(!ReferenceEquals(before,model)&&Math.Abs(before.rampFootY-model.rampFootY)>1,"Landing attitude changes invalidate ramp collision even when ship position is unchanged");
                 var start=SurvivalShipInteriorModel.World(ship,ShipModules.P(5.7,0,-59));var foot=surface.ProjectToSurface(SurvivalVehicleSimulation.Position(start),.05);peer.motion.pose=actor.pose=new FramePose{body=1,x=foot.x,y=foot.y,z=foot.z};
                 var forward=SurvivalMovement.Tangent(q*Vector3.forward,PlanetPrecisionPolicy.Direction(foot));peer.motion.forwardX=forward.x;peer.motion.forwardY=forward.y;peer.motion.forwardZ=forward.z;
                 var prediction=peer.motion.Copy();bool boarded=false;double predictionError=0;uint sequence=0;
+                int transitions=0;float slowestTransition=float.PositiveInfinity;bool matchedFrame=true;
+                var lip=ShipModules.P(0,model.RampHeight(-52.8)+.06,-52.8);
+                check(model.NearRampSupport(lip)&&!model.AtRampFoot(lip)&&model.ContainsWalking(lip),"Ramp probe, board and exit thresholds leave room for a continuous handoff");
                 void Walk(float control){
-                    var input=new SurvivalInput{sequence=++sequence,y=control};
+                    bool wasAboard=peer.motion.interior;var input=new SurvivalInput{sequence=++sequence,y=control,epoch=3};
                     if(peer.record.attachedShip==0)session.StepWalking(peer.motion,input,surface,1f/30,7,true);else session.StepInterior(peer,ship,input,1f/30);
                     actor.pose=session.ActorPose(peer.motion);if(record.attachedShip==0)session.TryWalkAboard(peer);
-                    if(prediction.interior)session.PredictInterior(prediction,input,1f/30);else session.StepWalking(prediction,input,surface,1f/30,7,false);
-                    if(prediction.epoch!=peer.motion.epoch)prediction=peer.motion.Copy();
+                    if(prediction.interior)session.PredictInterior(prediction,input,1f/30);else {session.StepWalking(prediction,input,surface,1f/30,7,false);session.PredictRampBoarding(prediction);}
+                    matchedFrame &= prediction.pose.frame==peer.motion.pose.frame;
+                    if(wasAboard!=peer.motion.interior){transitions++;slowestTransition=Math.Min(slowestTransition,WalkingVelocityOf(peer.motion).magnitude);}
                     var predictedWorld=prediction.interior?SurvivalShipInteriorModel.World(ship,prediction.pose):prediction.pose;predictionError=Math.Max(predictionError,predictedWorld.Distance(actor.pose));
                 }
                 for(int i=0;i<200;i++){Walk(1);boarded|=record.attachedShip==ship.entity;var local=SurvivalShipInteriorModel.Local(ship,actor.pose);if(boarded&&local.z> -40)break;}
@@ -108,6 +112,82 @@ namespace MassiveArmy.Networking {
                 check(record.attachedShip==0&&peer.motion.ship==null,"Walking down the landed ramp releases the ship frame onto terrain");
                 for(int i=0;i<220;i++){Walk(1);if(record.attachedShip==ship.entity&&peer.motion.pose.z> -40)break;}
                 check(record.attachedShip==ship.entity&&peer.motion.interior&&peer.motion.pose.z> -40,"The same survivor can turn around and reboard through the physical ramp after disembarking");
+                check(matchedFrame&&predictionError<.02&&transitions==3&&slowestTransition>4&&peer.motion.epoch==3&&Math.Abs(peer.motion.pitch-16)<.01,
+                    "Predicting a tilted ramp crossing keeps the camera pitch, movement speed and input epoch without reattachment oscillation");
+                var rampView=peer.motion.Copy();
+                rampView.pose.z=-53.1;rampView.forwardX=rampView.forwardY=0;rampView.forwardZ=-1;
+                var reconciled=rampView.Copy();LeaveRampMotion(reconciled,ship,surface);SurvivalMovement.ResetWalkingVelocity(reconciled);
+                var up=PlanetPrecisionPolicy.Direction(SurvivalVehicleSimulation.Position(reconciled.pose));
+                var cameraForward=SurvivalMovement.Tangent(SurvivalShipInteriorModel.Rotation(ship)*Vector3.back,up);
+                var staleForward=Vector3.Cross(up,cameraForward);
+                reconciled.forwardX=staleForward.x;reconciled.forwardY=staleForward.y;reconciled.forwardZ=staleForward.z;
+                var exteriorView=reconciled.Copy();
+                SurvivalClientPresentation.ApplyOwnerLook(rampView,exteriorView,Vector2.zero);
+                check(Vector3.Dot(SurvivalMovement.Forward(exteriorView),cameraForward)>.9999&&exteriorView.pitch==rampView.pitch,
+                    "A delayed exit snapshot cannot rotate an owner camera away from its view down the tilted ramp");
+                var pressedForward=new SurvivalInput{sequence=++sequence,y=1,walkHeading=SurvivalMovement.EncodeWalkHeading(exteriorView)};
+                var beforeForward=SurvivalVehicleSimulation.Position(reconciled.pose);
+                for(int i=0;i<8;i++)SurvivalMovement.Step(reconciled,pressedForward,surface,1f/30,7);
+                var walked=Vector3.ProjectOnPlane((SurvivalVehicleSimulation.Position(reconciled.pose)-beforeForward).Float,up).normalized;
+                check(pressedForward.Valid&&Vector3.Dot(walked,cameraForward)>.9999&&
+                    Vector3.Dot(SurvivalMovement.WalkForward(rampView,pressedForward,Vector3.up),Vector3.back)>.9999,
+                    "W follows the displayed heading despite a stale right-angle movement heading, even when the two peers disagree on the ramp frame");
+
+                ship.rearOpen=ship.innerOpen=true;
+                model=session.Interior(ship,layout);
+                var side=RampCapsuleFeet(model,ShipModules.P(5.65,model.RampHeight(-46),-46));
+                session.BeginInterior(peer,ship,side);
+                prediction=peer.motion.Copy();
+                double minimumClearance=double.PositiveInfinity;
+                bool leftDuringJump=false;
+                void Advance(SurvivalInput input){
+                    if(peer.record.attachedShip==0)session.StepWalking(peer.motion,input,surface,1f/30,7,true);else session.StepInterior(peer,ship,input,1f/30);
+                    actor.pose=session.ActorPose(peer.motion);
+                    if(record.attachedShip==0)session.TryWalkAboard(peer);
+                    if(prediction.interior)session.PredictInterior(prediction,input,1f/30);
+                    else{session.StepWalking(prediction,input,surface,1f/30,7,false);session.PredictRampBoarding(prediction);}
+                    foreach(var motion in new[]{peer.motion,prediction})if(!motion.interior){
+                        var position=SurvivalVehicleSimulation.Position(motion.pose);
+                        minimumClearance=Math.Min(minimumClearance,position.Magnitude-surface.ProjectToSurface(position).Magnitude);
+                    }
+                }
+                for(int i=0;i<95;i++){
+                    Advance(new SurvivalInput{sequence=++sequence,x=i<27?1:0,jump=i==0});
+                    leftDuringJump|=!peer.motion.interior&&!peer.motion.grounded;
+                }
+                check(leftDuringJump&&peer.motion.grounded&&prediction.grounded&&!peer.motion.interior&&!prediction.interior&&minimumClearance>=.049,
+                    "Jumping off the tilted ramp detaches while airborne and lands both authoritative and predicted feet above terrain");
+
+                var reboardTrace="";
+                var route=new[]{ShipModules.P(11,0,-60),ShipModules.P(0,0,-59),ShipModules.P(0,-4,-40),ShipModules.P(1.8,-3.95,28)};
+                for(int leg=0;leg<route.Length;leg++){
+                    var local=route[leg];
+                    var worldTarget=SurvivalShipInteriorModel.World(ship,local);
+                    for(int i=0;i<500;i++){
+                        var motion=peer.motion;
+                        var point=SurvivalVehicleSimulation.Position(motion.pose);
+                        var goal=SurvivalVehicleSimulation.Position(motion.interior?local:worldTarget);
+                        var normal=motion.interior?Vector3.up:PlanetPrecisionPolicy.Direction(point);
+                        var offset=Vector3.ProjectOnPlane((goal-point).Float,normal);
+                        if(offset.magnitude<.3f)break;
+                        var heading=SurvivalMovement.Tangent(SurvivalMovement.Forward(motion),normal);
+                        var right=Vector3.Cross(normal,heading);
+                        var direction=offset.normalized;
+                        Advance(new SurvivalInput{sequence=++sequence,x=Vector3.Dot(direction,right),y=Vector3.Dot(direction,heading)});
+                    }
+                    var at=SurvivalShipInteriorModel.Local(ship,session.ActorPose(peer.motion));
+                    reboardTrace+=$" leg {leg}: {at.x:F2}, {at.y:F2}, {at.z:F2} interior={peer.motion.interior}";
+                }
+                var deckFeet=SurvivalVehicleSimulation.Position(peer.motion.pose);
+                bool onDeck=model.contacts.ProbeGround(ship.pose.body,deckFeet,Vector3.up,.1f,.3f,out var deckSupport);
+                check(peer.motion.interior&&prediction.interior&&peer.motion.grounded&&onDeck&&
+                    Math.Abs(deckFeet.y-deckSupport.position.y-.05)<.15&&peer.motion.pose.Distance(prediction.pose)<.02,
+                    $"Reboarding after the side jump recovers the same deck height in authority and prediction ({reboardTrace}; support {onDeck}; ground {peer.motion.grounded}; predicted {prediction.interior})");
+                check(session.EnterPilot(peer,ship.entity)==null&&peer.record.controlledShip==ship.entity,
+                    "The owner can take the pilot seat after jumping off, landing and walking back aboard");
+                var correction=SurvivalClientPresentation.WalkingCorrection(exteriorView,new Double3(up)*-.9);
+                check(correction.Magnitude<.00001&&SurvivalClientPresentation.WalkingCorrection(rampView,new Double3(0,1.1,0)).Magnitude<.00001,
+                    "Walking reconciliation never preserves a sunk or elevated eye-height offset in either frame");
             }finally{session.authority=null;store.Dispose();DestroyImmediate(terrain);DestroyImmediate(go);}
         }
         static FramePose Actor(SurvivalNetworkSession session,SurvivalMotion motion)=>session.ActorPose(motion);

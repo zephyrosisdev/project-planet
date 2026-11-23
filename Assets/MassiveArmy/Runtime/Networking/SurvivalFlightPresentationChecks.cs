@@ -35,6 +35,15 @@ namespace MassiveArmy.Networking {
                     var shown=SurvivalClientPresentation.Sample(session.previousRenderState,after,.5f,Vector2.zero,session.visualCorrection,session.visualShipCorrection,session.visualShipRotationCorrection);
                     check(shown.pose.Distance(expected.pose)<.0001&&shown.ship.pose.Distance(expected.ship.pose)<.0001&&Quaternion.Angle(SurvivalShipInteriorModel.Rotation(shown.ship),SurvivalShipInteriorModel.Rotation(expected.ship))<.01,"Reconciliation preserves the displayed "+(interior?"walking interior and parent":"pilot camera and hull")+" across acknowledged server-clock changes");
                 }
+                session.ResetPresentation();
+                session.predicted=State(43,53,123,12,false);
+                session.ReconcilePresentation(State(41,51,120,10,false));
+                check(Math.Abs(session.visualCorrection.x+3)<.001&&Math.Abs(session.visualShipCorrection.x+3)<.001,
+                    "A same-frame correction blends even when the newest replay and displayed input sequences differ");
+                session.predicted=State(44,54,900,12,false);
+                session.ReconcilePresentation(State(43,53,123,12,false));
+                check(session.visualCorrection.Magnitude>session.Config.shipSnap&&session.visualShipCorrection.Magnitude>session.Config.shipSnap,
+                    "A visual correction burst alone does not bypass the ship snap confirmation policy");
                 var a=State(50,100,0,0,false);var b=State(51,104,100,0,false);check(Math.Abs(SurvivalClientPresentation.Sample(a,b,.5f,Vector2.zero,default).pose.x-50)<.001,"Adjacent input samples interpolate even when server tick alignment changes");
                 session.ResetPresentation();check(session.previousRenderState==null&&session.visualCorrection.Magnitude==0&&session.visualShipCorrection.Magnitude==0&&Quaternion.Angle(session.visualShipRotationCorrection,Quaternion.identity)<.001,"Authorized frame changes clear all camera and ship correction offsets");
                 var confirmed=new SurvivalMotion{actor=1,tick=100,sequence=50,epoch=4,pose=new FramePose{body=1,y=150000},ship=new SurvivalShipState{entity=10,owner=1,pilot=1,landed=false,pose=new FramePose{body=1,y=150000},physics=JsonUtility.ToJson(initial)}};var authoritative=confirmed.Copy();var future=confirmed.Copy();future.tick++;future.sequence++;

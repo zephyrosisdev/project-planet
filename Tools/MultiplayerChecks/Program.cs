@@ -55,7 +55,7 @@ static class Program {
         Check(oneShot.Substep(0).jump&&oneShot.Substep(0).lookX==9,"First accelerated substep retains one-shot input");var heldSubstep=oneShot.Substep(63);
         Check(heldSubstep.lookX==0&&heldSubstep.lookY==0&&!heldSubstep.jump&&!heldSubstep.toggleAssist&&!heldSubstep.toggleGear&&!heldSubstep.toggleLock&&!heldSubstep.toggleOrbit&&!heldSubstep.matchOrbit&&heldSubstep.x==1&&heldSubstep.roll==1&&heldSubstep.boost&&heldSubstep.brake&&heldSubstep.cruise,"Extra simulation steps repeat continuous controls without repeating mouse deltas or toggles");
         StationChecks();
-        CampChecks.Run(Check);
+        CampChecks.Run(Check);NatureChecks.Run(Check);DroidChecks.Run(Check);
         RespawnShipOwnershipChecks();
         var chatInput=new MassiveArmy.Networking.SurvivalChatInput();
         Check(!chatInput.Escape(0)&&!chatInput.Blocks(0),"Escape outside chat remains available to the game menu");
@@ -134,6 +134,26 @@ static class Program {
         }
         restored=IndustrialAuthority.Load(save);Check(restored.Actor(first).inventory.activeSlot==3&&restored.multiplayer.players[0].lastActionSequence==11,"Durable mutation carries its network receipt even before the final checkpoint");
         using(var authority=new IndustrialAuthority(restored,save))Check(authority.ExecuteSurvivalAction(first,11,()=>throw new Exception("Crash replay executed"))=="Stale network action","Crash/reconnect cannot repeat an applied action");
+        var lookQueue=new SurvivalInputQueue();
+        lookQueue.Enqueue(new SurvivalInput{sequence=1,epoch=3,cumulativeLook=true,totalLookX=4,totalLookY=-1},0,30,3);
+        var firstLook=lookQueue.Next();
+        Check(firstLook.lookX==4&&firstLook.lookY==-1&&lookQueue.Next().lookX==0,"Held input does not repeat mouse movement during packet loss");
+        lookQueue.Enqueue(new SurvivalInput{sequence=3,epoch=3,cumulativeLook=true,totalLookX=14,totalLookY=3},2,30,3);
+        var recoveredLook=lookQueue.Next();
+        Check(recoveredLook.lookX==10&&recoveredLook.lookY==4,"The next packet restores look from the missing packet exactly once");
+        lookQueue.Clear();
+        lookQueue.Enqueue(new SurvivalInput{sequence=4,epoch=4,cumulativeLook=true,totalLookX=-2,totalLookY=1},3,30,4);
+        Check(lookQueue.Next().lookX==-2&&!lookQueue.Enqueue(new SurvivalInput{sequence=5,cumulativeLook=true,totalLookX=double.NaN},4,30),"Control epochs reset look totals and reject nonfinite values");
+        var burst=new SurvivalInputQueue();
+        for(uint i=1;i<=30;i++)burst.Enqueue(new SurvivalInput{sequence=i,y=1,cumulativeLook=true,totalLookX=i,
+            jump=i==1,toggleLock=i==1||i==2,matchOrbit=i==1},100,30);
+        burst.Enqueue(new SurvivalInput{sequence=31,cumulativeLook=true,totalLookX=0},100,30);
+        var newestInput=burst.Next();
+        Check(newestInput.sequence==31&&newestInput.y==0&&newestInput.lookX==0&&newestInput.jump&&!newestInput.toggleLock&&newestInput.matchOrbit,
+            "A second of queued turns and movement is replaced by the latest stop on the next fixed tick, preserving pending edges once");
+        var afterBurst=burst.Next();
+        Check(afterBurst.sequence==31&&afterBurst.y==0&&afterBurst.lookX==0&&!afterBurst.jump&&!afterBurst.matchOrbit,
+            "Older controls cannot resume after the latest stop and one-shot flight commands are consumed once");
         var flightQueue=new SurvivalInputQueue();flightQueue.Enqueue(new SurvivalInput{sequence=1,y=1,z=1,roll=1,boost=true,brake=true},0,30);flightQueue.Next(false);var releasedFlight=flightQueue.Next(false);for(int i=0;i<8;i++)releasedFlight=flightQueue.Next(false);Check(releasedFlight.x==0&&releasedFlight.y==0&&releasedFlight.z==0&&releasedFlight.roll==0&&!releasedFlight.boost&&!releasedFlight.brake,"Flight input loss releases controls without destroying orbital velocity with an automatic brake");
         flightQueue.Clear();for(int i=0;i<8;i++)releasedFlight=flightQueue.Next(false);Check(!releasedFlight.brake,"An epoch reset stays neutral while delayed clients receive their new control frame");
         queue.Clear();Check(!queue.Enqueue(new SurvivalInput{sequence=101,epoch=1,y=1},60,30,2),"Old walking epoch cannot feed a driver seat");Check(queue.Enqueue(new SurvivalInput{sequence=101,epoch=2,y=1,z=1,roll=1,boost=true,toggleGear=true},60,30,2),"Rejected epoch does not consume the sequence number");queue.Next();held=queue.Next();Check(!held.toggleGear,"Lost packets cannot repeat gear-toggle edges");for(int i=0;i<10;i++)held=queue.Next();Check(held.z==0&&held.roll==0&&!held.boost&&held.brake,"Ground-vehicle fail-safe clears stale controls and applies the requested parking brake");

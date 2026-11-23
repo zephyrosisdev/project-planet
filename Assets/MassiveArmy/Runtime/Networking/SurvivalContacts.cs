@@ -156,8 +156,30 @@ namespace MassiveArmy.Networking {
             foreach(long id in new List<long>(contactMachineSignatures.Keys))if(!alive.Contains(id)){serverContacts.Remove(id*8+2);contactMachineSignatures.Remove(id);}
         }
         void PutMachineContact(SurvivalContacts contacts,IndustrialMachine machine){var data=FactoryCollisionData(machine);var solids=new BuildSolid[data.solids.Length];for(int i=0;i<solids.Length;i++)solids[i]=data.solids[i].Shape();var position=SurvivalVehicleSimulation.Position(machine.pose);contacts.Put(new SurvivalContacts.Shape{id=machine.id*8+2,body=machine.pose.body,origin=position,rotation=(machine.pose.frame==0?Quaternion.FromToRotation(Vector3.up,PlanetPrecisionPolicy.Direction(position)):Quaternion.identity)*Quaternion.Euler(0,machine.pose.yaw,0),solids=solids,radius=data.bound});}
-        void ReceiveContacts(SurvivalSnapshot snapshot){ReceiveCamps(snapshot);foreach(long id in snapshot.removed)clientContacts.Remove(id);foreach(var entity in snapshot.changed){if(entity.kind=="building"&&clientBuildings.TryGetValue(entity.id,out var part))clientContacts.Put(BuildingShape(entity.pose.body,part.Site(),part.Record(),BuildingProfiles[(int)part.kind]));else if(entity.kind=="machine"&&clientMachines.TryGetValue(entity.id/8,out var machine)){if(machine.pose.frame==0&&!machine.integratedLogistics)PutMachineContact(clientContacts,machine);else clientContacts.Remove(entity.id);}}}
-        void StepWalking(SurvivalMotion motion,SurvivalInput input,PlanetSurface surface,float dt,double speed,bool server){var previous=motion.pose;bool grounded=motion.grounded;if(motion.eva)StepEva(motion,input,surface,dt);else SurvivalMovement.Step(motion,input,surface,dt,speed,Config.walkAcceleration,Config.walkBraking);(server?serverContacts:clientContacts).Resolve(motion,previous,grounded);ResolveExteriorRamps(motion,previous,grounded,server);if(motion.eva&&!server)ResolvePredictedEvaContacts(motion,previous,surface,dt);if(motion.eva&&motion.grounded)ClearEva(motion);}
+        void ReceiveContacts(SurvivalSnapshot snapshot){ReceiveCamps(snapshot);ReceiveNature(snapshot);foreach(long id in snapshot.removed)clientContacts.Remove(id);foreach(var entity in snapshot.changed){if(entity.kind=="building"&&clientBuildings.TryGetValue(entity.id,out var part))clientContacts.Put(BuildingShape(entity.pose.body,part.Site(),part.Record(),BuildingProfiles[(int)part.kind]));else if(entity.kind=="machine"&&clientMachines.TryGetValue(entity.id/8,out var machine)){if(machine.pose.frame==0&&!machine.integratedLogistics)PutMachineContact(clientContacts,machine);else clientContacts.Remove(entity.id);}}}
+        static void KeepFeetAboveTerrain(SurvivalMotion motion,PlanetSurface surface){
+            var point=SurvivalVehicleSimulation.Position(motion.pose);
+            var floor=surface.ProjectToSurface(point,.05);
+            if(point.Magnitude>=floor.Magnitude-1e-7)return;
+            motion.pose.x=floor.x;motion.pose.y=floor.y;motion.pose.z=floor.z;
+            motion.grounded=true;
+            motion.verticalSpeed=0;
+        }
+        void StepWalking(SurvivalMotion motion,SurvivalInput input,PlanetSurface surface,float dt,double speed,bool server){
+            var previous=motion.pose;
+            bool grounded=motion.grounded;
+            if(motion.eva)StepEva(motion,input,surface,dt);
+            else SurvivalMovement.Step(motion,input,surface,dt,speed,Config.walkAcceleration,Config.walkBraking);
+            var terrainPose=motion.pose;
+            (server?serverContacts:clientContacts).Resolve(motion,previous,grounded);
+            ResolveExteriorRamps(motion,previous,grounded,server);
+            if(motion.eva&&!server)ResolvePredictedEvaContacts(motion,previous,surface,dt);
+            // Contact slides and ramp overlap recovery can move feet after the
+            // terrain integrator sampled its original endpoint.
+            if(motion.pose.x!=terrainPose.x||motion.pose.y!=terrainPose.y||motion.pose.z!=terrainPose.z)
+                KeepFeetAboveTerrain(motion,surface);
+            if(motion.eva&&motion.grounded)ClearEva(motion);
+        }
         void ClearContacts(){serverContacts.Clear();clientContacts.Clear();contactBuildJson.Clear();contactBuildIds.Clear();contactMachineSignatures.Clear();}
     }
 }

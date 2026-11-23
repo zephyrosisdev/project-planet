@@ -22,7 +22,8 @@ namespace MassiveArmy.Networking {
     public sealed partial class SurvivalNetworkSession {
         double nextWeaponInput;
         static readonly Key[] WeaponSlots={Key.Digit1,Key.Digit2,Key.Digit3,Key.Digit4,Key.Digit5,Key.Digit6,Key.Digit7,Key.Digit8,Key.Digit9,Key.Digit0};
-        string FireWeapon(Peer peer,long sequence){
+        string FireWeapon(Peer peer,long sequence,long viewTick=0){
+            if(viewTick!=0&&(viewTick>clock.Tick||viewTick<clock.Tick-Math.Max(1,Config.tickRate)))return "Shot view is outside the bounded rewind window";
             if(peer.motion.vehicle!=null||peer.motion.ship!=null&&!peer.motion.interior)return "Leave the control seat before using a personal weapon";
             var actor=authority.World.Actor(peer.record.actor);var equipped=actor.inventory.AtSlot(actor.inventory.activeSlot);
             serverItems??=PersonalItemCatalogue.Load();var definition=serverItems.Find(equipped?.item);
@@ -36,6 +37,7 @@ namespace MassiveArmy.Networking {
                 var feet=SurvivalVehicleSimulation.Position(target.pose);double hit=SurvivalWeaponGeometry.Capsule(origin,direction,feet,PlanetPrecisionPolicy.Direction(feet),definition.kind==PersonalItemKind.Melee?.7:.35);
                 if(hit<nearest){nearest=hit;victim=target.id;}
             }
+            string natureError=NatureShot(peer,sequence,definition,origin,direction,nearest,out bool natureHandled,viewTick);if(natureHandled)return natureError;
             if(victim!=0){var end=origin+direction*nearest;
                 if(serverContacts.RayBlocked(actor.pose.body,origin,end)||SurvivalWeaponGeometry.TerrainBlocked(surfaces[actor.pose.body],origin,end))victim=0;
                 if(victim!=0)foreach(var ship in authority.World.multiplayer.ships)if(ship.pose.body==actor.pose.body&&SegmentDistance(origin,end,SurvivalVehicleSimulation.Position(ship.pose))<ship.collisionRadius){
@@ -52,10 +54,10 @@ namespace MassiveArmy.Networking {
             var keys=Keyboard.current;if(keys!=null)for(int i=0;i<10;i++)if(keys[WeaponSlots[i]].wasPressedThisFrame)Submit(new SurvivalAction{kind="slot",slot=i});
             if(Mouse.current?.leftButton.isPressed!=true||Time.realtimeSinceStartupAsDouble<nextWeaponInput)return;
             serverItems??=PersonalItemCatalogue.Load();var stack=latest.self.inventory.AtSlot(latest.self.inventory.activeSlot);var definition=serverItems.Find(stack?.item);
-            if(stack?.item=="building-blueprint"&&Mouse.current.leftButton.wasPressedThisFrame){industryOpen=true;UpdateNetworkCursor();return;}
+            if(stack?.item=="building-blueprint")return;
             if(definition?.kind==PersonalItemKind.Consumable){nextWeaponInput=Time.realtimeSinceStartupAsDouble+Math.Max(.25,definition.useSeconds);Submit(new SurvivalAction{kind="use-equipped"});return;}
             if(definition==null||definition.kind==PersonalItemKind.Tool)return;
-            nextWeaponInput=Time.realtimeSinceStartupAsDouble+Math.Max(.05,definition.useSeconds);Submit(new SurvivalAction{kind="shoot"});
+            nextWeaponInput=Time.realtimeSinceStartupAsDouble+Math.Max(.05,definition.useSeconds);Submit(new SurvivalAction{kind="shoot",viewTick=latest.tick});
         }
     }
 }

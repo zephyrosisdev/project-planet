@@ -18,6 +18,7 @@ namespace MassiveArmy.EditorTools {
         public static void Server()=>Build(true);
         public static void GraphicsProbeClient()=>Build(false,true);
         public static void WeatherTraceClient()=>Build(false,false,true);
+        public static void NaturePresentationClients(){GraphicsProbeClient();WeatherTraceClient();}
         public static void PresentationClients(){GraphicsProbeClient();Client();}
         public static void MultiplayerPresentationValidation(){Server();GraphicsProbeClient();Client();}
         public static void TestClockValidation(){Server();GraphicsProbeClient();Client();WeatherTraceClient();}

@@ -34,6 +34,7 @@ namespace MassiveArmy.Planetary {
             EndCruise();StopOrbitalVelocityHold();BeginAutoFlight(target,rotation,false);return null;
         }
         internal string BeginPadLaunch(){
+            if(world?.OfflineDroidsDeployed==true)return "Recall both droids before launch";
             if(!Landed||AutoFlightActive||!RecallPowered)return "Use a powered landed ship to launch";
             var up=Direction;var rotation=Quaternion.FromToRotation(pose.rotation*Vector3.up,up)*pose.rotation;var end=pose.position+new Double3(up)*100-Double3.Rotate(rotation,new Double3(0,0,220));
             if(!HullSweep(pose.position,end,pose.rotation)||OverlapsHull(end,rotation))return "Launch corridor is obstructed";

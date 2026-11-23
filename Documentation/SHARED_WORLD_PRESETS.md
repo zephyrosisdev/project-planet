@@ -30,7 +30,8 @@ The server sends those resolved definitions to clients.
 
 ## Safe larger-world testing
 
-In the packaged server, run `RunServer-LargeWorld.bat`. This defaults to 100x and
+In the packaged server, run `RunServer.bat` (`RunServer-LargeWorld.bat` is an alias). This combines 100x planets
+with test time controls (numpad + / -, starting at 1x) and
 creates `server.large-100.json` with distinct world/instance IDs and an automatic
 separate save directory. It leaves `server.json` and its save alone. For example:
 

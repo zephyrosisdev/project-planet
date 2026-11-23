@@ -4,6 +4,7 @@ using MassiveArmy.Industrial;
 using MassiveArmy.Planetary;
 using UnityEngine;
 using UnityEngine.UIElements;
+using Cursor=UnityEngine.Cursor;
 namespace MassiveArmy.Networking {
     public sealed partial class SurvivalNetworkSession {
         internal static void RunCraftingPresentationChecks(Action<bool,string> check){
@@ -25,6 +26,18 @@ namespace MassiveArmy.Networking {
                 session.craftingSelection="plate";session.BuildCraftingDetails();check(session.craftingAmount.value==1,"Selecting a recipe starts a fresh bounded batch quantity");
                 actor.craft=new IndustrialCraftJob{id=7,recipe="plate",progress=4};actor.craftQueue.Add(new IndustrialCraftJob{id=8,recipe="plate"});session.RefreshCraftingQueue();check(root.Q<Button>("online-craft-cancel-7")!=null&&root.Q<Button>("online-craft-cancel-8")!=null&&session.craftingProgress.value>0,"Active and waiting jobs have stable cancellation targets and authoritative progress");
                 actor.craft=null;actor.craftQueue.Clear();session.RefreshCraftingQueue();check(root.Q<Button>("online-craft-cancel-7")==null&&session.craftingProgress==null,"Completed queue entries are removed without stale cancellation targets");
+                var cursorLock=Cursor.lockState;bool cursorVisible=Cursor.visible;
+                try{
+                    session.welcome=new SurvivalWelcome();actor.health=0;
+                    Cursor.lockState=CursorLockMode.Locked;Cursor.visible=false;session.LateUpdate();
+                    check(Cursor.lockState==CursorLockMode.None&&Cursor.visible,"Death UI recovers the cursor after ship presentation captures it");
+                    session.clientWorld=null;session.predicted=null;session.latest=new SurvivalSnapshot{self=new IndustrialActor{health=0}};
+                    Cursor.visible=false;session.LateUpdate();
+                    check(Cursor.lockState==CursorLockMode.None&&Cursor.visible,"Death cursor ownership survives a replacement snapshot while the world and prediction are unavailable");
+                    session.latest.self.health=100;check(!session.NetworkCursorReleased,"Successful respawn returns cursor ownership to gameplay");
+                    session.inventoryOpen=true;session.LateUpdate();check(Cursor.visible&&Cursor.lockState==CursorLockMode.None,"Inventory remains usable after the cursor recovery change");
+                    session.HeadlessProbeClient=true;Cursor.visible=false;session.LateUpdate();check(!Cursor.visible,"Headless clients do not modify the desktop cursor");
+                }finally{Cursor.lockState=cursorLock;Cursor.visible=cursorVisible;}
             }finally{DiagnosticMultipleSessions=previous;UnityEngine.Object.DestroyImmediate(host);}
         }
     }

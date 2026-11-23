@@ -1,6 +1,10 @@
 # Survival networking implementation checkpoint
 
-## Current delivery — protocol 10 ramp reboarding correction
+## Current delivery — survival-7 ecology and recall
+
+Default server launch now combines the existing 100x world and test clock. Distant empty-ship recall uses a validated nearby approach. Biome resources, tools, hunting, food and predator wildlife share the existing authority and persistent industrial journal. See [Survival nature validation](SURVIVAL_NATURE_VALIDATION.md) for controls, standalone/Relay checks, measured frame/server/network/memory costs and unvalidated gates. Update client and server together; retain existing server configurations and world IDs.
+
+## Archived checkpoint — protocol 10 ramp reboarding correction
 
 Package: `Builds/Playtest-20261114-152650`. This supersedes protocol 9; both clients
 and the server must update. Existing worlds and character identity mappings remain
@@ -415,6 +419,28 @@ Each instance needs a distinct ID and save file; concurrent writers to one save
 are rejected by the journal file lock. This does not implement shared-world shards.
 The default requested capacity is 100 clients; the transport config conservatively
 allows at most 149 clients plus the allocating server.
+
+### Owner movement correction
+
+The client predicts movement immediately and replays inputs against the
+authoritative state. Inside the free-error distance, the displayed position
+keeps its offset without being pulled back. Between the free and hard limits,
+the displayed offset eases toward the edge of the free zone. Routine hard snaps
+require two nearby authoritative snapshots with comparable errors at or above
+the hard limit. A same-tick error at twice that limit or an authority change such
+as respawning can still reset immediately. A landed ramp crossing preserves the
+walking heading in body coordinates while its local reference frame changes.
+
+| Movement | Free error | Hard snap | Server config |
+|---|---:|---:|---|
+| Walking, including ship interiors | 1.25 m | 3 m | `walkFreeError`, `walkSnap` |
+| Ground vehicles | 4 m | 10 m | `vehicleFreeError`, `vehicleSnap` |
+| Spaceships | 20 m | 50 m | `shipFreeError`, `shipSnap` |
+
+An omitted or zero free-error setting uses the built-in distance, capped at
+half the configured hard limit. An explicit free distance must be positive
+and smaller than the hard limit. These settings control presentation and
+leave movement validation and interaction reach under server authority.
 
 ### Discovery recovery
 
@@ -1086,3 +1112,102 @@ before and 1130.8/2770.8 MiB after; server 302.6/402.6 versus 302.7/400.1 MiB.
 Full raw results and limitations: `TestResults/Multiplayer/flight-navigation-validation.json`.
 Native final result: `flight-navigation-verified-native.log` (308 passing checks).
 Five conditional compilation configurations and 282 production domain checks pass.
+
+## EVA and neutral camps — validation in progress
+
+Spacewalking uses inherited ship velocity plus predicted suit thrust: WASD,
+R/C vertically, Shift boost. Releasing thrust brakes suit-relative movement,
+not orbital velocity. Return through an open rear hatch below 8 m/s relative
+speed; existing owner/invitation rules apply. Oxygen still matters.
+
+Generated neutral camps have two terrain-contact landing pads and three barter
+kiosks. F7 opens the camp directory, pad requests, launch and barter controls.
+Approach within 1 km, below 600 m clearance and 180 m/s for automatic landing.
+Launch moves clear of the pad. Reservations, approach clearance and trades are
+server validated. Shops have finite persistent stock; trading transfers actual
+items in both directions through the existing authority journal.
+
+Content compatibility is survival-6; multiplayer save content is 4. Back up saves
+before upgrading; older servers cannot read the upgraded multiplayer content.
+The existing 100x world configuration remains unchanged.
+
+295 production domain checks pass. Standalone EVA/camp checks, graphical Relay
+scenarios, equivalent performance measurements and the distributable package are
+still pending; this entry does not claim a completed playtest or performance pass.
+
+Package-cache recovery (2026-11-20): preserved the old generated Library at
+TestResults/CacheRecovery/20261120-210808/Library and regenerated it after Unity
+closed. The project now passes compile-only checks for Editor, Client, Server,
+GraphicsProbe and WeatherTrace with the existing pinned dependency versions.
+No package version, scene or save changes were required. Evidence:
+TestResults/Multiplayer/editor-cache-recovery.json. The dedicated-server build
+continues separately in editor-cache-recovery-build.log; player and live gameplay
+validation are not implied by the compile-only pass.
+
+EVA/camp validation checkpoint (2026-11-20): 360 standalone headless simulation
+checks pass (`TestResults/Multiplayer/camps-native-result.json`). The corrected
+pad fixture keeps the other test ship outside the approach corridor. Two real
+headless Relay clients passed movement, acknowledged prediction and reconnect
+(`TestResults/Multiplayer/Live/85df759500c9/result.json`). These passes do not
+cover graphical barter, EVA re-entry over Relay, rendered performance or capacity.
+Live graphical fixtures and the package remain pending in
+`TestResults/Multiplayer/camps-validation.json`.
+
+## Completed EVA/camp two-player playtest delivery — 2026-11-20
+
+The latest checkpoint supersedes the earlier pending entries above. Generated
+neutral camps, finite persistent barter, automatic pad landing/launch, open space
+airlocks and predicted EVA/re-entry are ready for friend playtesting. See
+[validation and measured limits](CAMPS_EVA_VALIDATION.md).
+
+Final validation: 295 domain checks, 360 standalone server checks, five runtime
+compilation configurations, graphical two-client barter/landing/launch/EVA,
+and EVA under 80 ms injected one-way latency plus 20 ms jitter all pass.
+Archive contents, manifest hashes and checksums pass verification.
+
+Delivery: `Builds/Playtest-20261120-224837/Client.zip` and `Server.zip`.
+Both clients and the server must update. Protocol 13, content survival-6,
+multiplayer save content 4; existing 100x world IDs are retained. Back up saves
+before upgrading. Controls and launchers are in MULTIPLAYER_PLAYTEST.md.
+
+Equivalent orbital client frame median/p95: 7.790/10.326 ms before, 7.429/9.801 ms
+current. Server tick median/p95: 12.104/18.132 versus 13.311/18.697 ms, with
+29.945/29.931 wall ticks/s and 239.560/239.452 physics steps/s at the authorized
+8x test clock. Snapshot p95 2.044/2.203 ms. Server send/receive 68.65/7.89 versus
+85.88/9.63 KiB/s, across unequal mean populations 1.141/1.352. Server peak working
+set/private memory 304.3/400.9 versus 393.6/524.6 MiB; client 1136.8/2787.3 versus
+1126.6/2768.0 MiB. These short co-hosted windows do not establish steady-state
+bandwidth, long-duration memory stability, general 60 FPS, or capacity acceptance.
+100-player validation and sharding remain deferred. Raw results and limitations
+are recorded in TestResults/Multiplayer/camps-validation.json.
+
+## Respawn cursor hotfix — 2026-11-20
+
+Ship/player presentation could recapture the cursor after the death snapshot
+released it. Network cursor ownership is now reapplied in LateUpdate, including
+while the replacement world/prediction is unavailable, and respects chat and
+personal menus. Headless clients remain excluded.
+
+Nineteen retained UI/cursor checks passed in the real Editor, including five
+cursor regressions; all five runtime compilation configurations pass. The
+standalone WeatherTrace client built successfully. Every ZIP entry/checksum was
+verified; the packaged server assembly is unchanged from the prior delivery.
+Report: TestResults/Multiplayer/respawn-cursor-checks.json.
+Client hotfix: Builds/Playtest-20261120-231940/Client.zip.
+Protocol/content/save compatibility remains 13 / survival-6 / 4.
+
+## Combined large-world/test-clock launcher — 2026-11-20
+
+RunServer-LargeWorld.bat now prepares the same large-world config/IDs as before
+and enables test controls, starting at 1x with numpad + / - through 8x. Existing
+large-world custom settings are retained, and the source server.json is unchanged.
+New packages omit the separate RunServer-TestClock.bat and its helper. Normal
+RunServer.bat remains available for the base configuration.
+
+Windows PowerShell prepare-only checks verify default scale/clock, existing IDs,
+custom-setting retention, unchanged source config and safe rejection of conflicting
+configs. Full server ZIP hashes/entries and the small launcher patch are verified.
+No Unity binary or live-server change was needed.
+Patch: Builds/Playtest-20261120-234223/ServerLauncherUpdate.zip.
+Full server package: Builds/Playtest-20261120-234223/Server.zip.
+Evidence: TestResults/Multiplayer/combined-launcher-checks.json.

@@ -39,7 +39,7 @@ namespace MassiveArmy.Networking {
             var ship=peer.motion.ship;if(ship==null||ship.owner!=peer.record.actor||ship.pilot!=peer.record.actor||peer.record.controlledShip!=ship.entity)return "Pilot your own ship first";
             if(ship.landingCamp==0)return "Your ship has no active pad landing or launch berth";
             var simulation=GetShipSimulation(ship,authority.World.Ship(ship.owner),surfaces[ship.pose.body].Definition);
-            if(launch){if(!ship.landed||ship.autoFlight)return "Land before requesting launch";if(!SealForTakeoff(ship))return "Clear the hatch and ramp before launch";string launchError=simulation.ship.BeginPadLaunch();if(launchError!=null)return launchError;}
+            if(launch){if(authority.World.DroidBay(ship.entity)?.Deployed==true)return "Recall both droids before launch";if(!ship.landed||ship.autoFlight)return "Land before requesting launch";if(!SealForTakeoff(ship))return "Clear the hatch and ramp before launch";string launchError=simulation.ship.BeginPadLaunch();if(launchError!=null)return launchError;}
             else {if(!ship.autoFlight||ship.landed)return "There is no active automatic pad approach";simulation.ship.CancelRecall("PAD APPROACH CANCELLED");ClearCampReservation(ship);}
             CaptureShip(ship,simulation);ResetShipPrediction(ship);return null;
         }

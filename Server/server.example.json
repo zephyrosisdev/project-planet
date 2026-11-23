@@ -7,6 +7,8 @@
   "savePath": "",
   "maxPlayers": 100,
   "tickRate": 30,
+  "hungerEnabled": true,
+  "thirstEnabled": true,
   "allowTestTimeControls": false,
   "testTimeScale": 1,
   "snapshotRate": 10,
@@ -18,8 +20,11 @@
   "shipRadius": 5000,
   "proxyRadius": 100000,
   "hysteresis": 100,
+  "walkFreeError": 1.25,
   "walkSnap": 3,
+  "vehicleFreeError": 4,
   "vehicleSnap": 10,
+  "shipFreeError": 20,
   "shipSnap": 50,
   "walkSpeed": 7,
   "walkAcceleration": 40,
@@ -38,5 +43,6 @@
   "shipRecallSpeed": 1000,
   "evaSpeed": 10,
   "evaBoostSpeed": 30,
-  "evaAcceleration": 8
+  "evaAcceleration": 8,
+  "shipRecallShortcutDistance": 10000
 }

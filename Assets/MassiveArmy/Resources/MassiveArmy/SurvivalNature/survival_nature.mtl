@@ -1,0 +1,90 @@
+newmtl SurvivalNature_20261120_bark
+Kd 0.25 0.12 0.055
+Ka 0 0 0
+Ks 0 0 0
+
+newmtl SurvivalNature_20261120_wood
+Kd 0.57 0.34 0.14
+Ka 0 0 0
+Ks 0 0 0
+
+newmtl SurvivalNature_20261120_leaf
+Kd 0.19 0.42 0.12
+Ka 0 0 0
+Ks 0 0 0
+
+newmtl SurvivalNature_20261120_pine
+Kd 0.08 0.27 0.16
+Ka 0 0 0
+Ks 0 0 0
+
+newmtl SurvivalNature_20261120_dry
+Kd 0.58 0.46 0.19
+Ka 0 0 0
+Ks 0 0 0
+
+newmtl SurvivalNature_20261120_stone
+Kd 0.39 0.43 0.46
+Ka 0 0 0
+Ks 0 0 0
+
+newmtl SurvivalNature_20261120_iron
+Kd 0.53 0.26 0.16
+Ka 0 0 0
+Ks 0 0 0
+
+newmtl SurvivalNature_20261120_copper
+Kd 0.64 0.39 0.17
+Ka 0 0 0
+Ks 0 0 0
+
+newmtl SurvivalNature_20261120_sulfur
+Kd 0.72 0.69 0.18
+Ka 0 0 0
+Ks 0 0 0
+
+newmtl SurvivalNature_20261120_berry
+Kd 0.38 0.07 0.19
+Ka 0 0 0
+Ks 0 0 0
+
+newmtl SurvivalNature_20261120_fruit
+Kd 0.78 0.12 0.055
+Ka 0 0 0
+Ks 0 0 0
+
+newmtl SurvivalNature_20261120_carrot
+Kd 0.95 0.37 0.06
+Ka 0 0 0
+Ks 0 0 0
+
+newmtl SurvivalNature_20261120_vegetable
+Kd 0.38 0.6 0.16
+Ka 0 0 0
+Ks 0 0 0
+
+newmtl SurvivalNature_20261120_steel
+Kd 0.34 0.39 0.43
+Ka 0 0 0
+Ks 0 0 0
+
+newmtl SurvivalNature_20261120_fur
+Kd 0.48 0.29 0.15
+Ka 0 0 0
+Ks 0 0 0
+
+newmtl SurvivalNature_20261120_white
+Kd 0.8 0.76 0.64
+Ka 0 0 0
+Ks 0 0 0
+
+newmtl SurvivalNature_20261120_wolf
+Kd 0.31 0.34 0.36
+Ka 0 0 0
+Ks 0 0 0
+
+newmtl SurvivalNature_20261120_dark
+Kd 0.07 0.06 0.045
+Ka 0 0 0
+Ks 0 0 0
+

@@ -4,6 +4,23 @@ namespace MassiveArmy.Planetary {
     public sealed partial class PlanetSpacecraft {
         bool recallActive;int recallStage;Double3 recallDestination;Quaternion recallRotation;double recallCruiseRadius;float recallSpeed,recallMaxSpeed;
         internal bool RecallPowered {get{assembly?.UpdatePower();return CockpitPowered&&EnginePower>0;}}
+        internal bool BeginRecallShortcut(Double3 destination,Quaternion rotation,double threshold,Func<Double3,bool> clearApproach=null){
+            if(!simulationOnly||!RecallPowered||AutoFlightActive||(pose.position-destination).Magnitude<=threshold)return false;
+            var before=CaptureSimulation();var up=PlanetPrecisionPolicy.Direction(destination);
+            // Only relocate to a checked local approach, never straight onto the caller.
+            for(int i=0;i<4;i++){
+                var approach=destination+new Double3(up)*(300+i*100);
+                if(clearApproach!=null&&!clearApproach(approach))continue;
+                if(!HullSweep(approach,approach,rotation)||OverlapsHull(approach,rotation))continue;
+                bool clear=true;for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)if(FootClearance(approach+Double3.Rotate(rotation,new Double3(x*26,-8,z*50)))<100)clear=false;
+                if(!clear)continue;
+                pose=new SpacePose{position=approach,rotation=rotation};shipFrame.Pose=pose;Landed=false;
+                if(!CheckApproach(destination,rotation)){RestoreSimulation(before);continue;}
+                EndCruise();StopOrbitalVelocityHold();recallDestination=destination;recallRotation=rotation;recallStage=3;recallSpeed=0;recallActive=true;
+                BeginAutoFlight(destination,rotation,false);LandingStatus="RECALL · SHORT-RANGE LANDING";return true;
+            }
+            RestoreSimulation(before);return false;
+        }
         internal bool FindRecallLanding(Double3 near,int candidate,out Double3 destination,out Quaternion rotation){
             var saved=CaptureSimulation();destination=default;rotation=default;
             try{

@@ -35,7 +35,10 @@ namespace MassiveArmy.Planetary
     }
     public sealed class PlayerEnvironmentState
     {
-        public float Health=100,Oxygen=100,Hunger=100,Thirst=100,ConsumptionPerSecond=.5f;
+        float health=100;
+        internal bool GodMode;
+        public float Health {get=>health;set=>health=GodMode?100:value;}
+        public float Oxygen=100,Hunger=100,Thirst=100,ConsumptionPerSecond=.5f;
         public bool Pressurized;
         public void Step(PlanetDefinition body,float altitude,float dt)
         {

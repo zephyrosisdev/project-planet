@@ -60,6 +60,6 @@ namespace MassiveArmy.Networking {
             int mode=(inventoryOpen?1:0)|(industryOpen?2:0)|(networkMenu?4:0)|(ChatInputCaptured?8:0)|(latest.self.health<=0?16:0);
             if(ClientBaseline||mode!=toolkitMode||Time.unscaledTimeAsDouble>=nextToolkitRefresh){toolkitMode=mode;nextToolkitRefresh=Time.unscaledTimeAsDouble+.1;networkToolkit.Tick();}TickOnlineInventory();
         }
-        void DisposeNetworkToolkit(){DisposeOnlineInventory();networkUi?.Dispose();networkUi=null;networkToolkit?.Dispose();networkToolkit=null;}
+        void DisposeNetworkToolkit(){droidMenuOpen=false;nextDroidTick=0;DisposeBlueprint();networkConsole?.Dispose();networkConsole=null;consoleRequests.Clear();DisposeOnlineInventory();networkUi?.Dispose();networkUi=null;networkToolkit?.Dispose();networkToolkit=null;}
     }
 }

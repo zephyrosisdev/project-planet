@@ -7,6 +7,7 @@ namespace MassiveArmy.Planetary {
         internal static readonly string[] Categories={"All","Starter","Building","Machines","Vehicles","Tools","Logistics","Components","Survival","Munitions","Refining","Colony rooms"};
         internal static string Name(string id)=>string.IsNullOrEmpty(id)?"None":CultureInfo.InvariantCulture.TextInfo.ToTitleCase(IndustrialCatalog.DisplayItem(id));
         internal static string Category(string id){
+            if(SurvivalNatureCatalogue.Tool(id)!=null)return "Tools";if(id=="hunting-rifle"||id=="hunting-ammo")return "Munitions";if(id=="cook-meat")return "Survival";
             if(IndustrialCatalog.MachineForItem(id,out var machine))return IndustrialCatalog.Machines[machine].Vehicle?"Vehicles":"Machines";
             if(IndustrialCatalog.ModuleForItem(id,out _))return "Building";
             if(id=="conveyor-planner"||id=="wire-tool"||id=="pipe-tool"||id=="stockpile-marker")return "Tools";

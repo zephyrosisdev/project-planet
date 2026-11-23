@@ -20,7 +20,7 @@ namespace MassiveArmy.Networking {
         public SurvivalMotion Copy(){var copy=(SurvivalMotion)MemberwiseClone();if(vehicle!=null)copy.vehicle=vehicle.Copy();if(ship!=null)copy.ship=ship.Copy();return copy;}
     }
     [Serializable] internal sealed class SurvivalAction {
-        public int version=1;public long sequence,tick,epoch;public uint inputSequence;public string kind;public IndustrialCommand command;public Planetary.PlayerBuildCommand building;
+        public int version=1;public long sequence,tick,epoch,viewTick;public uint inputSequence;public string kind;public IndustrialCommand command;public Planetary.PlayerBuildCommand building;
         public InventoryAddress from,to;public long count,entity;public int slot;public string item;
     }
     [Serializable] internal sealed class SurvivalPlayerProxy {
@@ -59,6 +59,10 @@ namespace MassiveArmy.Networking {
         public bool privateDetails=true;public SurvivalChunk chunk;public long cancelTransfer;
         public long tick;public double simulationSeconds;public SurvivalMotion motion;public IndustrialActor self;public SurvivalPlayerRecord vitals;
         public ShipAssembly pilotedShip;
+        // An empty wire list stays empty. Unity JSON expands absent inline classes
+        // into zero-valued objects, which take space in every lean snapshot.
+        public List<SurvivalDroidBay> droidDetails=new List<SurvivalDroidBay>();
+        internal SurvivalDroidBay DroidBay=>droidDetails.Count==1?droidDetails[0]:null;
         public long industryTick;public List<RespawnPoint> respawnPoints=new List<RespawnPoint>();
         public long ownedShip;public List<SurvivalShipInvite> shipInvites=new List<SurvivalShipInvite>();
         public SurvivalShipNavigation shipNavigation;
@@ -72,12 +76,57 @@ namespace MassiveArmy.Networking {
     [Serializable] internal sealed class SurvivalIncomingInvitation {public long ship;public string ownerName;}
     [Serializable] internal sealed class SurvivalActionReply {public long sequence,tick;public bool accepted;public string message;}
     internal static class SurvivalPrediction {
-        internal static double MatchingError(Dictionary<uint,SurvivalMotion> history,SurvivalMotion authoritative)=>history.TryGetValue(authoritative.sequence,out var sample)&&sample.epoch==authoritative.epoch&&sample.tick==authoritative.tick&&sample.pose.body==authoritative.pose.body&&sample.pose.frame==authoritative.pose.frame?sample.pose.Distance(authoritative.pose):double.NaN;
+        internal static double MatchingError(Dictionary<uint,SurvivalMotion> history,SurvivalMotion authoritative)=>history.TryGetValue(authoritative.sequence,out var sample)&&sample.tick==authoritative.tick&&SurvivalClientPresentation.SameFrame(sample,authoritative)?sample.pose.Distance(authoritative.pose):double.NaN;
+        internal static bool IsWalking(SurvivalMotion motion)=>motion!=null&&motion.vehicle==null&&!motion.eva&&(motion.ship==null||motion.interior);
+        internal static SurvivalMotion ReplayRecent(SurvivalMotion state,long previousPredictedTick,IReadOnlyList<SurvivalInput> pending,
+            Dictionary<uint,SurvivalMotion> history,float dt,Action<SurvivalMotion,SurvivalInput,float> step){
+            // Acknowledgements may stall while the server advances on held controls.
+            // Replay only the ticks that still lie ahead of the authoritative clock.
+            int skipped=pending.Count-(int)Math.Min(pending.Count,Math.Max(1,previousPredictedTick-state.tick));
+            float lookX=0,lookY=0;
+            SurvivalInput edges=default;
+            for(int i=0;i<skipped;i++){
+                var input=pending[i];
+                lookX+=input.lookX;lookY+=input.lookY;edges.MergeEdges(input);
+                history.Remove(input.sequence);
+            }
+            SurvivalMotion previous=null;
+            for(int i=skipped;i<pending.Count;i++){
+                var input=pending[i];
+                if(i==skipped){
+                    if(input.cumulativeLook){
+                        input.lookX=Mathf.Clamp(input.lookX+lookX,-180,180);
+                        input.lookY=Mathf.Clamp(input.lookY+lookY,-180,180);
+                    }
+                    input.MergeEdges(edges);
+                }
+                if(i==pending.Count-1)previous=state.Copy();
+                step(state,input,dt);
+                history[input.sequence]=state.Copy();
+            }
+            return previous;
+        }
         internal static void Replay(SurvivalMotion state,IEnumerable<SurvivalInput> pending,Dictionary<uint,SurvivalMotion> history,float dt,Action<SurvivalMotion,SurvivalInput,float> step){foreach(var input in pending){step(state,input,dt);history[input.sequence]=state.Copy();}}
     }
     internal static class SurvivalMovement {
         public static Vector3 Forward(SurvivalMotion state){var v=new Vector3(state.forwardX,state.forwardY,state.forwardZ);return v.sqrMagnitude>.5f?v.normalized:Vector3.forward;}
         public static Vector3 Tangent(Vector3 preferred,Vector3 up){var forward=Vector3.ProjectOnPlane(preferred,up);if(forward.sqrMagnitude<.1f)forward=Vector3.ProjectOnPlane(Mathf.Abs(up.z)<.8f?Vector3.forward:Vector3.right,up);return forward.normalized;}
+        internal static uint EncodeWalkHeading(SurvivalMotion view){
+            var forward=Forward(view);
+            if(view.interior&&view.ship!=null)forward=SurvivalShipInteriorModel.Rotation(view.ship)*forward;
+            uint Pack(float axis)=>(uint)(Mathf.RoundToInt(Mathf.Clamp(axis,-1,1)*511)+511);
+            return (1u<<30)|Pack(forward.x)|(Pack(forward.y)<<10)|(Pack(forward.z)<<20);
+        }
+        internal static Vector3 WalkForward(SurvivalMotion state,SurvivalInput input,Vector3 up){
+            if(input.walkHeading!=0){
+                float Axis(int shift)=>((int)((input.walkHeading>>shift)&1023)-511)/511f;
+                var heading=new Vector3(Axis(0),Axis(10),Axis(20));
+                if(state.interior&&state.ship!=null)heading=Quaternion.Inverse(SurvivalShipInteriorModel.Rotation(state.ship))*heading;
+                heading=Vector3.ProjectOnPlane(heading,up);
+                if(heading.sqrMagnitude>.1f)return heading.normalized;
+            }
+            return Quaternion.AngleAxis(input.lookX,up)*Tangent(Forward(state),up);
+        }
         internal static Vector3 WalkingVelocity(SurvivalMotion state,Vector3 desired,Vector3 up,float dt,double acceleration,double braking){
             var previous=Vector3.ProjectOnPlane(new Vector3((float)state.walkVelocityX,(float)state.walkVelocityY,(float)state.walkVelocityZ),up);var velocity=Vector3.MoveTowards(previous,desired,(float)((desired.sqrMagnitude<previous.sqrMagnitude?braking:acceleration)*dt));state.walkVelocityX=velocity.x;state.walkVelocityY=velocity.y;state.walkVelocityZ=velocity.z;return velocity;
         }
@@ -85,8 +134,7 @@ namespace MassiveArmy.Networking {
         public static void Step(SurvivalMotion state,SurvivalInput input,Planetary.PlanetSurface surface,float dt,double speed,double acceleration=40,double braking=60){
             if(dt<=0||dt>.101f||surface==null)return;
             var position=new Planetary.Double3(state.pose.x,state.pose.y,state.pose.z);var up=Planetary.PlanetPrecisionPolicy.Direction(position);
-            var forward=Tangent(Forward(state),up);
-            forward=Quaternion.AngleAxis(input.lookX,up)*forward;state.pitch=Mathf.Clamp(state.pitch-input.lookY,-85,85);
+            var forward=WalkForward(state,input,up);state.pitch=Mathf.Clamp(state.pitch-input.lookY,-85,85);
             var right=Vector3.Cross(up,forward).normalized;var move=Vector2.ClampMagnitude(new Vector2(input.x,input.y),1);
             if(state.grounded&&input.jump)state.verticalSpeed=5;
             state.verticalSpeed-=surface.Definition.gravitationalParameter/Math.Max(1,position.Magnitude*position.Magnitude)*dt;

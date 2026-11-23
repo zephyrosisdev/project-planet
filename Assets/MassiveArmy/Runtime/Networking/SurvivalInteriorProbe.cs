@@ -26,6 +26,11 @@ namespace MassiveArmy.Networking {
             input.x=input.y=0;
             if(InteriorOwner&&interiorStep==6&&!interiorTakeoffSent&&session?.Latest?.vitals.controlledShip==interiorSpec.ship&&session.Predicted?.interior==false){input.jump=true;interiorTakeoffSent=true;return input;}
             if(InteriorOwner&&interiorStep==6&&interiorTakeoffSent&&!interiorLandSent&&session?.Latest?.motion.ship is SurvivalShipState airborne&&!airborne.landed&&!airborne.autoFlight){input.jump=true;interiorLandSent=true;return input;}
+            if(interiorStep==0&&session?.Predicted?.interior==false&&session.PrivateStateReady&&session.VisibleShipForProbe(interiorSpec.ship)!=null){
+                // The fixture starts at the terrain lip. Walk onto the ramp instead of
+                // expecting a stationary character to change frames outside the deck.
+                InteriorWalk(InteriorOwner?-2:2,-46);
+            }
             if(!interiorGoal.HasValue||session?.Predicted==null)return input;
             if(!session.Predicted.interior){var control=session.ProbeWalkingControls(InteriorGroundGoal(interiorGoal.Value));input.x=control.x;input.y=control.y;return input;}
             var motion=session.Predicted;var direction=new Vector3((float)(interiorGoal.Value.x-motion.pose.x),0,(float)(interiorGoal.Value.z-motion.pose.z)).normalized;var forward=SurvivalMovement.Tangent(SurvivalMovement.Forward(motion),Vector3.up);var right=Vector3.Cross(Vector3.up,forward);input.x=Vector3.Dot(direction,right);input.y=Vector3.Dot(direction,forward);return input;
@@ -61,7 +66,7 @@ namespace MassiveArmy.Networking {
         }
         void InteriorPassengerTick(SurvivalMotion motion){
             switch(interiorStep){
-                case 0:if(!report.remotePlayerSeen||!motion.interior)return;report.interiorBoarded=true;InteriorSend("enter-pilot");interiorStep=2;break;
+                case 0:if(!report.remotePlayerSeen||!motion.interior)return;interiorGoal=null;report.interiorBoarded=true;InteriorSend("enter-pilot");interiorStep=2;break;
                 case 2:if(!InteriorReplied(false))return;report.interiorPilotDenied=true;interiorStep=3;break;
                 case 3:if(motion.ship?.innerOpen!=true)return;if(!interiorGoal.HasValue)InteriorWalk(3.5,-20);if(!InteriorAtGoal())return;report.interiorWalked=true;File.WriteAllText(InteriorMarker("passenger-ready"),"invited walking passed");interiorStep=4;break;
                 case 4:if(motion.ship!=null&&!motion.ship.landed&&motion.interior)report.interiorParentMoved=true;if(!File.Exists(InteriorMarker("owner-done")))return;if(!report.interiorParentMoved){_ = Finish(false,"Passenger did not remain in the moving ship frame");return;}File.WriteAllText(InteriorMarker("passenger-done"),"moving parent stayed canonical");report.movementMetres=startPose.Distance(session.Latest.self.pose);_ = Finish(true,null);break;
