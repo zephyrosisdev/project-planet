@@ -7,21 +7,22 @@ namespace MassiveArmy.Planetary
     {
         GalaxyPrediction galaxyPrediction;int predictionFrame=-1;
         internal GalaxyPrediction PredictionForValidation=>galaxyPrediction;
-        Double3 HudVelocity(){var model=world.SystemRuntime?.Galaxy;return model!=null&&galaxyPrediction!=null&&galaxyPrediction.Count>0?pose.linearVelocity+world.definition.velocity-model.Current[galaxyPrediction.FrameNode].velocity:pose.linearVelocity;}
         GalaxyPrediction Prediction(){var model=world.SystemRuntime?.Galaxy;if(model==null)return null;
             if(galaxyPrediction==null)galaxyPrediction=new GalaxyPrediction(model);
-            if(predictionFrame!=Time.frameCount){predictionFrame=Time.frameCount;galaxyPrediction.Tick(world.definition,pose,Landed,OrbitHoldPrediction);}
+            if(predictionFrame!=Time.frameCount){predictionFrame=Time.frameCount;galaxyPrediction.Tick(world.definition,FlightReadoutPose,Landed,OrbitHoldPrediction);}
             return galaxyPrediction;
         }
         bool RefreshGalaxyOrbit(){var model=world.SystemRuntime?.Galaxy;if(model==null)return false;var path=Prediction();
-            var absolute=model.Current[model.NodeFor(world.definition)].position+pose.position;
+            var flight=FlightReadoutPose;
+            var absolute=model.Current[model.NodeFor(world.definition)].position+flight.position;
             int primary=model.Strongest(absolute,model.Current,out double share,out int second);var a=model.Nodes[primary];var b=model.Nodes[second];
             bool stale=path.Count>0&&model.Time-path.Timestamp>Math.Max(30,path.Horizon*.15);
             orbitStatus=CruiseActive?$"K · WARP {CruiseSpeedReadout} · RELEASE TO RETURN":Landed?"LANDED":stale?"PREDICTION AGING · RECALCULATING":path.Status;
             if(!CruiseActive&&!Landed&&FlightAssistEnabled)orbitStatus="ASSISTED · COAST PREVIEW";
             orbitColor=Landed?Color.gray:path.Impact?new Color(1,.4f,.2f):new Color(.25f,1,.75f);
-            var r=absolute-model.Current[primary].position;var v=pose.linearVelocity+world.definition.velocity-model.Current[primary].velocity;
-            orbitReadout=$"PRIMARY   {a.name} ({share*100:0}% influence)\nSECONDARY {b.name}\nALTITUDE  {Distance(pose.position.Magnitude-world.definition.radius)}\nSPEED     {SpeedReadout} (planet frame)\nL · ATTITUDE HOLD {(RotationLocked?"ON":"OFF")}\nFORECAST  {Duration(path.Horizon)}\nSummed gravity · moving bodies\nFinite forecast; long-term stability unproven.";
+            var r=absolute-model.Current[primary].position;
+            FlightReference(out var radial,out var velocity,out double radius,out _);
+            orbitReadout=$"PRIMARY   {a.name} ({share*100:0}% influence)\nSECONDARY {b.name}\nALTITUDE  {Distance(radial.Magnitude-radius)}\nSPEED     {FormatFlightSpeed(velocity.Magnitude)} (planet frame)\nL · ATTITUDE HOLD {(RotationLocked?"ON":"OFF")}\nFORECAST  {Duration(path.Horizon)}\nSummed gravity · moving bodies\nFinite forecast; long-term stability unproven.";
             if(path.Count==0)orbitReadout+="\nBuilding numerical prediction…";
             // The numerical track is plotted in the current camera's orbital-plane projection.
             mapExtent=Math.Max(a.radius*2,r.Magnitude*1.3);
@@ -31,9 +32,10 @@ namespace MassiveArmy.Planetary
         }
         bool DrawGalaxyOrbitMap(){var model=world.SystemRuntime?.Galaxy;if(model==null)return false;var path=Prediction();
             mapDrawing.Lines.Clear();peLabel.style.display=apLabel.style.display=DisplayStyle.None;
-            var absolute=model.Current[model.NodeFor(world.definition)].position+pose.position;int primary=model.Strongest(absolute,model.Current,out _,out int second);
+            var flight=FlightReadoutPose;
+            var absolute=model.Current[model.NodeFor(world.definition)].position+flight.position;int primary=model.Strongest(absolute,model.Current,out _,out int second);
             var centerBody=model.Current[path.Count>0?path.FrameNode:primary].position;var r=absolute-centerBody;
-            var x=r.Float.normalized;var relativeVelocity=pose.linearVelocity+world.definition.velocity-model.Current[primary].velocity;
+            var x=r.Float.normalized;var relativeVelocity=flight.linearVelocity+(world.definition.velocity-model.Current[primary].velocity);
             var normal=Double3.Cross(r,relativeVelocity).Float.normalized;if(normal.sqrMagnitude<.5f)normal=camera.transform.up;
             var y=Vector3.Cross(normal,x).normalized;var center=new Vector2(167,140);const float size=126;
             Vector2 Project(Double3 p){p=p-centerBody;return center+new Vector2(Vector3.Dot(p.Float,x),-Vector3.Dot(p.Float,y))*(float)(size/Math.Max(1,mapExtent));}

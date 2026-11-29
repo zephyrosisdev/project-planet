@@ -19,6 +19,7 @@ namespace MassiveArmy.Planetary {
         readonly List<Chunk> chunks=new List<Chunk>(),nearChunks=new List<Chunk>();readonly List<ColliderSlot> colliderSlots=new List<ColliderSlot>();readonly Plane[] planes=new Plane[6];readonly ModularGeometry geometry=new ModularGeometry();readonly MaterialPropertyBlock ghostProperties=new MaterialPropertyBlock();
 
         Mesh fallbackCube;Material material,ghost;GameObject collisionRoot;double nextColliders;bool released;int menuIndex,menuPage;
+        BlueprintWheel survivalWheel;
         int PageStart=>menuPage==0?0:menuPage==1?10:15;
         int PageCount=>menuPage==0?10:menuPage==1?5:11;PlayerModuleKind promptKind;string prompt="",lastReason="",hudPrompt="";
 
@@ -74,13 +75,13 @@ namespace MassiveArmy.Planetary {
 
         }
 
-        void CloseRadial(){if(!RadialOpen)return;RadialOpen=false;world.SetPersonalCursor(world.PersonalMenuOpen||world.Paused);}
+        void CloseRadial(){if(!RadialOpen)return;RadialOpen=false;survivalWheel?.Hide();world.SetPersonalCursor(world.PersonalMenuOpen||world.Paused);}
 
-        internal void Update(){released=false;bool carriedModule=world.EquippedBuildingModule(out var equippedKind);if(carriedModule&&selected!=equippedKind){selected=equippedKind;turn=0;nextPreview=0;}bool equipped=world.IsFirstPerson&&!world.LocalPlayerDead&&!world.RespawnPlacementActive&&!world.IndustrialPlacementActive&&!world.PersonalMenuOpen&&(carriedModule||!world.EquipmentInventory&&world.PersonalItems.Find(world.PersonalInventory.Equipped)?.useAction=="blueprint");if(!equipped||world.Paused||!Application.isFocused){active=false;CloseRadial();}else {active=true;var mouse=Mouse.current;var keyboard=Keyboard.current;
+        internal void Update(){released=false;bool carriedModule=world.EquippedBuildingModule(out var equippedKind);if(carriedModule&&selected!=equippedKind){selected=equippedKind;turn=0;nextPreview=0;}bool equipped=world.IsFirstPerson&&!world.LocalPlayerDead&&!world.RespawnPlacementActive&&!world.IndustrialPlacementActive&&!world.PersonalMenuOpen&&(carriedModule||world.PersonalItems.Find(world.PersonalInventory.Equipped)?.useAction=="blueprint");if(!equipped||world.Paused||!Application.isFocused){active=false;CloseRadial();}else {active=true;var mouse=Mouse.current;var keyboard=Keyboard.current;
 
                 if(!carriedModule&&mouse!=null&&mouse.rightButton.wasPressedThisFrame){RadialOpen=true;menuIndex=(int)selected;menuPage=menuIndex<10?0:menuIndex<15?1:2;world.SetPersonalCursor(true);}
 
-                if(RadialOpen&&mouse!=null){var direction=mouse.position.ReadValue()-new Vector2(Screen.width*.5f,Screen.height*.5f);if(mouse.scroll.ReadValue().y!=0){menuPage=(menuPage+(mouse.scroll.ReadValue().y>0?1:2))%3;menuIndex=PageStart;}if(direction.magnitude>45)menuIndex=PageStart+PlayerBuildingProfiles.Radial(direction,PageCount);if(mouse.rightButton.wasReleasedThisFrame){selected=(PlayerModuleKind)menuIndex;turn=0;CloseRadial();nextPreview=0;}}
+                if(RadialOpen&&mouse!=null){var direction=mouse.position.ReadValue()-new Vector2(Screen.width*.5f,Screen.height*.5f);if(mouse.scroll.ReadValue().y!=0){menuPage=(menuPage+(mouse.scroll.ReadValue().y>0?1:2))%3;menuIndex=PageStart;}if(direction.magnitude>45)menuIndex=PageStart+PlayerBuildingProfiles.Radial(direction,PageCount);if(world.IsSurvival){survivalWheel??=new BlueprintWheel(world.transform,profiles);survivalWheel.Show(menuPage,menuIndex);}if(mouse.rightButton.wasReleasedThisFrame){selected=(PlayerModuleKind)menuIndex;turn=0;CloseRadial();nextPreview=0;}}
 
                 if(keyboard!=null&&keyboard.zKey.wasPressedThisFrame&&!RadialOpen)UndoLastPlacement();if(keyboard!=null&&keyboard.rKey.wasPressedThisFrame&&!RadialOpen){turn=(turn+1)%12;nextPreview=0;}if(keyboard!=null&&keyboard.escapeKey.wasPressedThisFrame){CloseRadial();active=false;}
 
@@ -102,7 +103,7 @@ namespace MassiveArmy.Planetary {
 
         }
 
-        internal void DrawHud(){if(!active&&!RadialOpen)return;if(!RadialOpen){if(world.IsSurvival)return;GUI.Box(new Rect(Screen.width*.5f-300,Screen.height-150,600,95),hudPrompt);return;}
+        internal void DrawHud(){if(world.IsSurvival)return;if(!active&&!RadialOpen)return;if(!RadialOpen){if(world.IsSurvival)return;GUI.Box(new Rect(Screen.width*.5f-300,Screen.height-150,600,95),hudPrompt);return;}
 
             var center=new Vector2(Screen.width*.5f,Screen.height*.5f);float radius=Mathf.Min(250,Screen.height*.3f),width=Mathf.Min(95,radius*.36f);GUI.Box(new Rect(center.x-120,center.y-30,240,60),(menuPage==0?"STRUCTURES":menuPage==1?"FLOORS & STAIRS":"COLONY ROOMS")+"\nScroll: category · release RMB: select");var previous=GUI.color;for(int n=0;n<PageCount;n++){int i=PageStart+n;float angle=n*Mathf.PI*2/PageCount;var point=center+new Vector2(Mathf.Cos(angle),-Mathf.Sin(angle))*radius;GUI.color=i==menuIndex?new Color(.2f,1,.65f):Color.white;GUI.Box(new Rect(point.x-width*.5f,point.y-25,width,50),profiles[i].name);}GUI.color=previous;
 
@@ -110,7 +111,7 @@ namespace MassiveArmy.Planetary {
 
         internal void ReleaseViewResources(){if(released)return;released=true;CloseRadial();foreach(var site in sites){ArmyLifetime.Destroy(site.coarse);site.coarse=null;site.coarseDirty=true;}foreach(var slot in colliderSlots)ReleaseSlot(slot);foreach(var chunk in chunks){ArmyLifetime.Destroy(chunk.mesh);ArmyLifetime.Destroy(chunk.coarse);ArmyLifetime.Destroy(chunk.collision);chunk.mesh=chunk.coarse=chunk.collision=null;chunk.dirty=true;}}
 
-        public void Dispose(){CloseRadial();ArmyLifetime.Destroy(fallbackCube);foreach(var site in sites)ArmyLifetime.Destroy(site.coarse);foreach(var chunk in chunks){ArmyLifetime.Destroy(chunk.mesh);ArmyLifetime.Destroy(chunk.coarse);ArmyLifetime.Destroy(chunk.collision);}foreach(var profile in profiles){ArmyLifetime.Destroy(profile.mesh);ArmyLifetime.Destroy(profile.openMesh);}ArmyLifetime.Destroy(material);ArmyLifetime.Destroy(ghost);ArmyLifetime.Destroy(collisionRoot);}
+        public void Dispose(){CloseRadial();survivalWheel?.Dispose();ArmyLifetime.Destroy(fallbackCube);foreach(var site in sites)ArmyLifetime.Destroy(site.coarse);foreach(var chunk in chunks){ArmyLifetime.Destroy(chunk.mesh);ArmyLifetime.Destroy(chunk.coarse);ArmyLifetime.Destroy(chunk.collision);}foreach(var profile in profiles){ArmyLifetime.Destroy(profile.mesh);ArmyLifetime.Destroy(profile.openMesh);}ArmyLifetime.Destroy(material);ArmyLifetime.Destroy(ghost);ArmyLifetime.Destroy(collisionRoot);}
 
     }
 

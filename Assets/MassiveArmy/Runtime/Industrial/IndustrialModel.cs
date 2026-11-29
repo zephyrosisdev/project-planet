@@ -106,7 +106,7 @@ namespace MassiveArmy.Industrial {
             M("wind-turbine",null,100,new[]{S("iron-bar",4),S("gear",2)},24);
             M("battery",null,100,new[]{S("iron-bar",4),S("wire",4)},30);
             M("water-reservoir",null,100,new[]{S("iron-bar",8),S("plate",4)});
-            Fabrication();RespawnRecipes();EquipmentRecipes();
+            Fabrication();RespawnRecipes();EquipmentRecipes();NatureRecipes();
         }
         static void R(string id,int ticks,double power,int water,ItemStack[] a,ItemStack[] b)=>Recipes.Add(id,new RecipeDefinition(id,ticks,power,water,a,b));
         static void M(string id,string recipe,long cap,ItemStack[] cost,double generation=0,double shielding=1,bool storage=false)=>Machines.Add(id,new MachineDefinition(id,recipe,cap,cost,generation,shielding,storage));

@@ -15,7 +15,7 @@ namespace MassiveArmy.Planetary
             protected override void Execute(CustomPassContext ctx){
                 if(planet==null||!planet.Ready||ctx.hdCamera.camera!=planet.View)return;
                 CoreUtils.SetRenderTarget(ctx.cmd,ctx.cameraColorBuffer,ctx.cameraDepthBuffer,ClearFlag.None);
-                planet.RenderTerrain(ctx.cmd);planet.RenderWeather(ctx);
+                planet.RenderTerrain(ctx.cmd);planet.DrawNature?.Invoke(ctx.cmd);planet.RenderWeather(ctx);
             }
         }
         public PlanetTerrainRenderer(PlanetDevelopment owner){

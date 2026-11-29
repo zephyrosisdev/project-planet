@@ -23,7 +23,7 @@ namespace MassiveArmy.Planetary
             orbitColor=Landed?Color.gray:!orbit.Valid||impact?new Color(1,.45f,.25f):!orbit.Bound?new Color(1,.8f,.3f):new Color(.25f,1,.75f);
             orbitReadout=$"L · ORBIT ATTITUDE HOLD {(RotationLocked?"ON":"OFF")}\nALTITUDE       {Distance(pose.position.Magnitude-world.definition.radius)}\nSPEED          {SpeedReadout}\nRADIAL         {FormatFlightSpeed(orbit.RadialSpeed)}\nTANGENTIAL     {FormatFlightSpeed(orbit.TangentialSpeed)}\nCIRCULAR / ESC {FormatFlightSpeed(orbit.CircularSpeed)} / {FormatFlightSpeed(orbit.EscapeSpeed)}";
             if(orbit.Valid)orbitReadout+=$"\nPERIAPSIS ALT  {Distance(orbit.Periapsis-world.definition.radius)}\nAPOAPSIS ALT   {(orbit.Bound?Distance(orbit.Apoapsis-world.definition.radius):"UNBOUNDED")}\nECCENTRICITY   {orbit.Eccentricity:0.0000}\nPERIOD         {(orbit.Bound?Duration(orbit.Period):"—")}";
-            else orbitReadout+=FlightAssistEnabled?"\nV disables assist for orbital flight.":"\nNo orbital plane: build tangential velocity.";
+            else orbitReadout+=FlightAssistEnabled?$"\n{Networking.SurvivalNetworkSession.Bindings.pilotAssist} disables assist for orbital flight.":"\nNo orbital plane: build tangential velocity.";
             mapExtent=Math.Max(world.definition.radius*1.3,pose.position.Magnitude*1.15);
             // Keep the planet legible on escape and near-parabolic paths; clipped arcs are labelled.
             double cap=Math.Max(world.definition.radius*4,pose.position.Magnitude*2);
@@ -32,7 +32,7 @@ namespace MassiveArmy.Planetary
                 for(int i=0;i<OrbitSamples;i++){double theta=-limit+2*limit*i/(OrbitSamples-1);double r=orbit.Parameter/(1+orbit.Eccentricity*Math.Cos(theta));orbitMap[i]=new Vector2((float)(r*Math.Cos(theta)/mapExtent),(float)(-r*Math.Sin(theta)/mapExtent));}}
         }
         PlanetNavigationCompass pilotCompass;RtsUiController pilotUi;VisualElement flightPanel,landingPanel;Label orbitalDockLabel,statusLabel,readoutLabel,progradeLabel,peLabel,apLabel,weaponLabel,landingLabel,landingInfo;
-        RtsUiDrawing mapDrawing,progradeDrawing,landingDrawing;bool pilotVisible;
+        RtsUiDrawing mapDrawing,progradeDrawing,landingDrawing;bool pilotVisible;Label controlsHelpLabel;UnityEngine.InputSystem.Key controlsHelpKey;
         internal void SetPilotRenderTarget(RenderTexture target)=>pilotUi.SetRenderTarget(target);
         internal VisualElement PilotRootForValidation=>pilotUi.Root;
         void InitializePilotHud(){pilotUi=new RtsUiController(hull.transform,BuildPilotHud,UpdatePilotHud,()=>active);pilotUi.Attach();}
@@ -46,7 +46,7 @@ namespace MassiveArmy.Planetary
             peLabel=PilotLabel(mapDrawing,"Pe",12);apLabel=PilotLabel(mapDrawing,"Ap",12);peLabel.style.position=apLabel.style.position=UnityEngine.UIElements.Position.Absolute;
             PilotLabel(flightPanel,"Orbit-plane map · white = ship · clipped at edge",12);
             orbitalDockLabel=PilotLabel(flightPanel,"",12);orbitalDockLabel.style.color=new Color(.2f,1,.7f);readoutLabel=PilotLabel(flightPanel,"");readoutLabel.style.marginTop=12;readoutLabel.style.whiteSpace=WhiteSpace.NoWrap;
-            var note=PilotLabel(flightPanel,$"Left mouse: rockets (45 s fail-safe).\nSpace: land / take off · R/C: climb.\nHold K: {CruiseSpeedReadout} in space · J: dock.\nV: flight assist · L: orbital coast.\nGreen outline: valid assisted landing site.\nBlue: local two-body orbit reference.\nGreen: gravity forecast (coast only).",12);note.style.marginTop=14;
+            controlsHelpLabel=PilotLabel(flightPanel,"",12);controlsHelpLabel.style.marginTop=14;controlsHelpKey=UnityEngine.InputSystem.Key.None;RefreshPilotHelp();
             landingPanel=new VisualElement{pickingMode=PickingMode.Ignore};landingPanel.style.position=UnityEngine.UIElements.Position.Absolute;landingPanel.style.left=16;landingPanel.style.bottom=90;landingPanel.style.width=340;landingPanel.style.paddingLeft=14;landingPanel.style.paddingRight=14;landingPanel.style.paddingTop=12;landingPanel.style.paddingBottom=12;landingPanel.style.backgroundColor=new Color(.025f,.06f,.08f,.9f);root.Add(landingPanel);
             landingLabel=PilotLabel(landingPanel,"",15);landingInfo=PilotLabel(landingPanel,"",12);landingDrawing=new RtsUiDrawing();landingDrawing.style.height=90;landingDrawing.style.width=300;landingPanel.Add(landingDrawing);PilotLabel(landingPanel,"Landing approach · side view",11);
             progradeDrawing=new RtsUiDrawing();progradeDrawing.style.position=UnityEngine.UIElements.Position.Absolute;progradeDrawing.StretchToParentSize();root.Add(progradeDrawing);progradeLabel=PilotLabel(root,"PROGRADE",12);progradeLabel.style.position=UnityEngine.UIElements.Position.Absolute;
@@ -68,20 +68,52 @@ namespace MassiveArmy.Planetary
             else MapDot(center+Vector2.right*(float)(pose.position.Magnitude/mapExtent)*size,Color.white);
             mapDrawing.MarkDirtyRepaint();
         }
+        void RefreshPilotHelp(){
+            var key=Networking.SurvivalNetworkSession.Bindings.pilotAssist;if(controlsHelpLabel==null||controlsHelpKey==key)return;controlsHelpKey=key;
+            controlsHelpLabel.text=(world.NetworkPresentation?"": "Left mouse: rockets (45 s fail-safe).\n")+$"\nSpace: land / take off · R/C: climb.\nHold K: {CruiseSpeedReadout} in space · J: dock.\n{key}: flight assist · L: orbital coast.\nGreen outline: valid assisted landing site.\nBlue: local two-body orbit reference.\nGreen: gravity forecast (coast only).";
+        }
         void UpdatePilotHud()
         {
             if(flightPanel==null)return;
             if(pilotVisible!=active){pilotVisible=active;pilotUi.Root.style.display=active?DisplayStyle.Flex:DisplayStyle.None;nextOrbitRefresh=0;}
-            if(!active)return;pilotCompass?.Refresh();
+            if(!active)return;pilotCompass?.Refresh();RefreshPilotHelp();
             Prediction();
-            if(FlightAssistEnabled)RefreshLandingPreview();landingPanel.style.display=(Landed||AutoFlightActive||LandingPreviewVisible||LandingStatus.Contains("BLOCKED"))?DisplayStyle.Flex:DisplayStyle.None;var landingColor=(LandingAvailable||AutoFlightActive)?Color.green:Landed&&!LandingStatus.StartsWith("TAKEOFF BLOCKED")?new Color(.65f,.85f,1):new Color(1,.25f,.15f);landingLabel.text=LandingStatus;landingLabel.style.color=landingColor;landingInfo.text=$"CLEARANCE {GroundClearance:0} m · SPEED {SpeedReadout}\nV · FLIGHT ASSIST {(FlightAssistEnabled?"ON":"OFF")}";
+            if(FlightAssistEnabled||Landed)RefreshLandingPreview();
+            landingPanel.style.display=(Landed||AutoFlightActive||LandingPreviewVisible||LandingStatus.Contains("BLOCKED"))?DisplayStyle.Flex:DisplayStyle.None;
+            var landingColor=(LandingAvailable||AutoFlightActive)?Color.green:Landed&&!LandingStatus.StartsWith("TAKEOFF BLOCKED")?new Color(.65f,.85f,1):new Color(1,.25f,.15f);
+            landingLabel.text=AutoFlightActive?$"{(autoTakeoff?"TAKING OFF":"LANDING")} · {AutoFlightProgress*100:0}%":LandingStatus;
+            landingLabel.style.color=landingColor;
+            landingInfo.text=$"CLEARANCE {GroundClearance:0} m · SPEED {SpeedReadout}\n{Networking.SurvivalNetworkSession.Bindings.pilotAssist} · FLIGHT ASSIST {(FlightAssistEnabled?"ON":"OFF")}";
             landingDrawing.Lines.Clear();if(LandingPreviewVisible){var from=pose.position;var delta=LandingPosition-from;var up=LandingPosition.Float.normalized;var flat=Vector3.ProjectOnPlane(delta.Float,up);float run=Mathf.Max(100,flat.magnitude),drop=Mathf.Max(10,-Vector3.Dot(delta.Float,up));var forward=flat.sqrMagnitude>.01f?flat.normalized:Vector3.ProjectOnPlane(pose.rotation*Vector3.forward,up).normalized;Vector2 previous=Vector2.zero;
                 for(int i=0;i<=16;i++){var d=((AutoFlightActive?AutoPoint(Mathf.Lerp(AutoFlightProgress,1,i/16f)):LandingCurve(from,LandingPosition,i/16f))-from).Float;var point=new Vector2(30+Vector3.Dot(d,forward)/run*220,10-Vector3.Dot(d,up)/drop*60);if(i>0)landingDrawing.Lines.Add((previous,point,landingColor));previous=point;}landingDrawing.Lines.Add((previous+new Vector2(-18,5),previous+new Vector2(18,5),landingColor));}landingDrawing.MarkDirtyRepaint();
-            orbitalDockLabel.text=DockingStatus;weaponLabel.text=$"ROCKETS {ActiveRockets}/{RocketCapacity} AIRBORNE · {(ActiveRockets>=RocketCapacity?"WAIT FOR DETONATION":fireDelay>0?"RELOADING":"READY")}"+ReentryReadout+ShipPowerReadout;
-            if(orbitReadout==null||Time.unscaledTime>=nextOrbitRefresh){RefreshOrbit();nextOrbitRefresh=Time.unscaledTime+.2f;statusLabel.text=orbitStatus;statusLabel.style.color=FlightAssistEnabled&&!Landed?new Color(.25f,1,.75f):orbitColor;readoutLabel.text=$"TIME {world.SimulationSpeedLabel} · NUMPAD + / -\n"+(OrbitalVelocityHoldEnabled?"ORBIT HOLD ON\n":"")+orbitReadout+"\nN · TOGGLE ORBIT HOLD · SHIFT BOOST"+(string.IsNullOrEmpty(OrbitalVelocityAssistStatus)?"":"\n"+OrbitalVelocityAssistStatus);UpdateOrbitMap();}
-            progradeDrawing.Lines.Clear();var sight=new Vector2(pilotUi.Root.resolvedStyle.width*.5f,pilotUi.Root.resolvedStyle.height*.5f);progradeDrawing.Lines.Add((sight+Vector2.left*5,sight+Vector2.right*5,Color.green));progradeDrawing.Lines.Add((sight+Vector2.up*5,sight+Vector2.down*5,Color.green));var hudVelocity=HudVelocity();progradeLabel.style.display=hudVelocity.Magnitude>1?DisplayStyle.Flex:DisplayStyle.None;
-            if(hudVelocity.Magnitude>1&&pilotUi.Root.resolvedStyle.width>0&&pilotUi.Root.resolvedStyle.height>0){var v=camera.transform.InverseTransformDirection(hudVelocity.Float.normalized);var c=new Vector2(pilotUi.Root.resolvedStyle.width*.5f,pilotUi.Root.resolvedStyle.height*.5f);float focal=c.y/Mathf.Tan(camera.fieldOfView*Mathf.Deg2Rad*.5f);var offset=new Vector2(v.x,-v.y)*(focal/Mathf.Max(.01f,Mathf.Abs(v.z)));if(v.z<0&&offset.sqrMagnitude<1)offset=Vector2.down*c.y;float limitX=Mathf.Max(80,c.x-420),limitY=Mathf.Max(80,c.y-140);float edge=Mathf.Max(1,Mathf.Max(Mathf.Abs(offset.x)/limitX,Mathf.Abs(offset.y)/limitY));Vector2 marker=c+offset/edge;var color=v.z>=0?Color.green:new Color(1,.6f,.2f);progradeDrawing.Lines.Add((marker+Vector2.left*9,marker+Vector2.right*9,color));progradeDrawing.Lines.Add((marker+Vector2.up*9,marker+Vector2.down*9,color));progradeLabel.style.left=marker.x+12;progradeLabel.style.top=marker.y-12;progradeLabel.text=v.z>=0?"PROGRADE":"PROGRADE AFT";progradeLabel.style.color=color;}
-            UpdateFlightInstruments(sight);UpdateCelestialNavigation();progradeDrawing.MarkDirtyRepaint();
+            orbitalDockLabel.text=DockingStatus;weaponLabel.text=world.NetworkPresentation?ReentryReadout+ShipPowerReadout:$"ROCKETS {ActiveRockets}/{RocketCapacity} AIRBORNE · {(ActiveRockets>=RocketCapacity?"WAIT FOR DETONATION":fireDelay>0?"RELOADING":"READY")}"+ReentryReadout+ShipPowerReadout;
+            if(orbitReadout==null||Time.unscaledTime>=nextOrbitRefresh){RefreshOrbit();nextOrbitRefresh=Time.unscaledTime+.2f;statusLabel.text=orbitStatus;statusLabel.style.color=FlightAssistEnabled&&!Landed?new Color(.25f,1,.75f):orbitColor;readoutLabel.text=(world.NetworkPresentation?(MassiveArmy.Networking.SurvivalNetworkSession.Active?.TestTimeLabel??"TIME 1x · SERVER CLOCK")+"\n":$"TIME {world.SimulationSpeedLabel} · NUMPAD + / -\n")+(OrbitalVelocityHoldEnabled?"ORBIT HOLD ON\n":"")+orbitReadout+"\nN · TOGGLE ORBIT HOLD · SHIFT BOOST"+(string.IsNullOrEmpty(OrbitalVelocityAssistStatus)?"":"\n"+OrbitalVelocityAssistStatus);UpdateOrbitMap();}
+            progradeDrawing.Lines.Clear();
+            var sight=new Vector2(pilotUi.Root.resolvedStyle.width*.5f,pilotUi.Root.resolvedStyle.height*.5f);
+            progradeDrawing.Lines.Add((sight+Vector2.left*5,sight+Vector2.right*5,Color.green));
+            progradeDrawing.Lines.Add((sight+Vector2.up*5,sight+Vector2.down*5,Color.green));
+            FlightReference(out var radial,out var velocity,out double radius,out string name);
+            DrawPrograde(sight,velocity);
+            UpdateFlightInstruments(sight,radial,velocity,radius,name);UpdateCelestialNavigation();progradeDrawing.MarkDirtyRepaint();
+        }
+        void DrawPrograde(Vector2 centre,Double3 velocity){
+            bool hasDirection=PlanetFlightInstrumentMath.TryProgradeDirection(velocity,camera.transform.rotation,out var direction);
+            bool visible=hasDirection&&centre.x>0&&centre.y>0;
+            progradeLabel.style.display=visible?DisplayStyle.Flex:DisplayStyle.None;
+            if(!visible)return;
+
+            bool aft=direction.z<0;
+            float focal=centre.y/Mathf.Tan(camera.fieldOfView*Mathf.Deg2Rad*.5f);
+            var offset=new Vector2(direction.x,-direction.y)*(focal/Mathf.Max(.01f,Mathf.Abs(direction.z)));
+            if(aft&&offset.sqrMagnitude<1)offset=Vector2.down*centre.y;
+            float limitX=Mathf.Max(80,centre.x-420),limitY=Mathf.Max(80,centre.y-140);
+            float edge=Mathf.Max(1,Mathf.Max(Mathf.Abs(offset.x)/limitX,Mathf.Abs(offset.y)/limitY));
+            var marker=centre+offset/edge;
+            var color=aft?new Color(1,.6f,.2f):Color.green;
+            progradeDrawing.Lines.Add((marker+Vector2.left*9,marker+Vector2.right*9,color));
+            progradeDrawing.Lines.Add((marker+Vector2.up*9,marker+Vector2.down*9,color));
+            progradeLabel.style.left=marker.x+12;progradeLabel.style.top=marker.y-12;
+            progradeLabel.text=aft?"PROGRADE AFT":"PROGRADE";progradeLabel.style.color=color;
         }
     }
 }

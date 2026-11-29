@@ -1,0 +1,135 @@
+{
+  "style": "flat shaded low poly",
+  "assets": [
+    {
+      "id": "stone-node",
+      "triangles": 64,
+      "parts": 1
+    },
+    {
+      "id": "iron-node",
+      "triangles": 384,
+      "parts": 6
+    },
+    {
+      "id": "copper-node",
+      "triangles": 384,
+      "parts": 6
+    },
+    {
+      "id": "sulfur-node",
+      "triangles": 384,
+      "parts": 6
+    },
+    {
+      "id": "oak-tree",
+      "triangles": 280,
+      "parts": 5
+    },
+    {
+      "id": "pine-tree",
+      "triangles": 120,
+      "parts": 5
+    },
+    {
+      "id": "palm-tree",
+      "triangles": 31,
+      "parts": 8
+    },
+    {
+      "id": "stump",
+      "triangles": 48,
+      "parts": 2
+    },
+    {
+      "id": "bush",
+      "triangles": 216,
+      "parts": 4
+    },
+    {
+      "id": "kindling-bush",
+      "triangles": 216,
+      "parts": 4
+    },
+    {
+      "id": "berry-bush",
+      "triangles": 536,
+      "parts": 9
+    },
+    {
+      "id": "fruit-bush",
+      "triangles": 536,
+      "parts": 9
+    },
+    {
+      "id": "vegetable-plant",
+      "triangles": 536,
+      "parts": 9
+    },
+    {
+      "id": "apple",
+      "triangles": 64,
+      "parts": 1
+    },
+    {
+      "id": "berries",
+      "triangles": 64,
+      "parts": 1
+    },
+    {
+      "id": "potato",
+      "triangles": 64,
+      "parts": 1
+    },
+    {
+      "id": "cabbage",
+      "triangles": 64,
+      "parts": 1
+    },
+    {
+      "id": "carrot",
+      "triangles": 48,
+      "parts": 2
+    },
+    {
+      "id": "axe",
+      "triangles": 36,
+      "parts": 2
+    },
+    {
+      "id": "pickaxe",
+      "triangles": 30,
+      "parts": 2
+    },
+    {
+      "id": "hunting-knife",
+      "triangles": 20,
+      "parts": 2
+    },
+    {
+      "id": "hunting-rifle",
+      "triangles": 48,
+      "parts": 4
+    },
+    {
+      "id": "deer",
+      "triangles": 400,
+      "parts": 12
+    },
+    {
+      "id": "rabbit",
+      "triangles": 352,
+      "parts": 10
+    },
+    {
+      "id": "wolf",
+      "triangles": 352,
+      "parts": 10
+    },
+    {
+      "id": "bear",
+      "triangles": 352,
+      "parts": 10
+    }
+  ]
+}

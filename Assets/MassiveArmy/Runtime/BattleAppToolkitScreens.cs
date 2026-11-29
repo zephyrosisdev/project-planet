@@ -32,13 +32,14 @@ namespace MassiveArmy
             var scale=new Slider("UI scale",.85f,1.25f){value=ui.Scale,showInputField=true};scale.AddToClassList("setting-row");scale.RegisterValueChangedCallback(e=>ui.SetScale(e.newValue));scroll.Add(scale);
             var render=new Slider("Graphics render scale",.5f,1){value=renderQuality.Scale,showInputField=true};render.AddToClassList("setting-row");render.RegisterValueChangedCallback(e=>renderQuality.Scale=e.newValue);scroll.Add(render);
             var camera=new Slider("Camera sensitivity",.25f,2){value=rig.Sensitivity,showInputField=true};camera.AddToClassList("setting-row");camera.RegisterValueChangedCallback(e=>rig.Sensitivity=e.newValue);scroll.Add(camera);
+            MakeSurvivalBindingSettings(scroll);
+            var windowed=new Toggle("Windowed mode"){value=DisplayModeSettings.Windowed};
+            windowed.AddToClassList("setting-row");
+            windowed.RegisterValueChangedCallback(e=>DisplayModeSettings.SetWindowed(e.newValue));
+            scroll.Add(windowed);
             var vsync=new Toggle("VSync"){value=QualitySettings.vSyncCount>0};vsync.AddToClassList("setting-row");vsync.RegisterValueChangedCallback(e=>QualitySettings.vSyncCount=e.newValue?1:0);scroll.Add(vsync);
             var shadows=new Toggle("Realtime shadows"){value=settings.shadows};shadows.AddToClassList("setting-row");shadows.RegisterValueChangedCallback(e=>settings.shadows=e.newValue);scroll.Add(shadows);
-            L(scroll,"SIMULATION & STRESS ISOLATION","subheading");
-            string[] names={"movement","navigation","spatialGrid","targeting","combat","projectiles","selection","terrain","trees","vfx","meshes","impostors","crowdPressure","enemyAI","simulationLod"};
-            string[] captions={"Movement","Shared navigation","Spatial grid (off disables avoidance and new targeting)","Target acquisition","Weapon firing","Gameplay shells (off uses direct damage)","GPU selection","Terrain, freshwater and ocean","Biome vegetation and rocks","Combat effects and remains","3D tank tiers","Far impostors","Crowd density pressure","Enemy army strategy","Distant peaceful movement LOD"};
-            for(int i=0;i<names.Length;i++){var field=typeof(BattleSettings).GetField(names[i]);var toggle=new Toggle(captions[i]){value=(bool)field.GetValue(settings)};if(settings.spectatorMode&&names[i]=="enemyAI"){toggle.SetValueWithoutNotify(true);toggle.SetEnabled(false);toggle.tooltip="Both AI controllers run in Test mode";}toggle.AddToClassList("setting-row");toggle.RegisterValueChangedCallback(e=>field.SetValue(settings,e.newValue));scroll.Add(toggle);}
-            var seedInput=new IntegerField("Terrain seed (next battle)"){value=settings.seed,isDelayed=true};seedInput.AddToClassList("setting-row");seedInput.RegisterValueChangedCallback(e=>{settings.world.seed=settings.seed=e.newValue;InvalidateWorldPreview();});scroll.Add(seedInput);B(scroll,"NEW SEED (NEXT BATTLE)",()=>{settings.world.seed=settings.seed=unchecked(settings.seed*1664525+1013904223)&int.MaxValue;seedInput.SetValueWithoutNotify(settings.seed);InvalidateWorldPreview();},"repeat");
+            var seedInput=new IntegerField("Single-player terrain seed"){value=settings.seed,isDelayed=true};seedInput.AddToClassList("setting-row");seedInput.RegisterValueChangedCallback(e=>{settings.world.seed=settings.seed=e.newValue;InvalidateWorldPreview();});scroll.Add(seedInput);B(scroll,"NEW SINGLE-PLAYER SEED",()=>{settings.world.seed=settings.seed=unchecked(settings.seed*1664525+1013904223)&int.MaxValue;seedInput.SetValueWithoutNotify(settings.seed);InvalidateWorldPreview();},"repeat");
             B(parent,"SAVE & CLOSE",()=>{PlayerPrefs.SetInt("Army.Shadows",settings.shadows?1:0);PlayerPrefs.SetFloat("Army.UiScale",ui.Scale);PlayerPrefs.SetInt("Army.VSync",QualitySettings.vSyncCount);PlayerPrefs.SetFloat("Army.Camera",rig.Sensitivity);PlayerPrefs.SetFloat("Army.RenderScale",renderQuality.Scale);PlayerPrefs.SetInt("Army.Seed",settings.seed);PlayerPrefs.Save();SetSettingsOpen(false);},"confirm","primary");
         }
         void MakeAtlas(VisualElement parent)
@@ -49,6 +50,16 @@ namespace MassiveArmy
             map.RegisterCallback<PointerMoveEvent>(e=>{Vector2 uv=(Vector2)e.localPosition/map.contentRect.size;int index=field.Map.Index(new Vector2((uv.x-.5f)*field.Size,(.5f-uv.y)*field.Size));atlasDetails.text=$"{Biomes.Names[(int)field.Map.Biome[index]]} · elevation {field.Map.Height[index]:F0} m\nTemperature {field.Map.Temperature[index]:P0} · moisture {field.Map.Moisture[index]:P0}\nWater depth {field.Map.WaterData(index).g:F1} m";});
             map.RegisterCallback<PointerDownEvent>(e=>{if(e.button!=0)return;NavigateUiMap(map,e.localPosition,true);e.StopPropagation();});
             var buttons=Box(parent,"row");B(buttons,"TERRAIN / BIOMES",()=>{mapTerrain=!mapTerrain;atlasImage.image=mapTerrain?field.Minimap:field.BiomeMap;},"map");B(buttons,"EXPORT MAPS",()=>{try{string folder=Path.Combine(Application.persistentDataPath,"BiomeMaps");settings.preview.Export(folder);atlasDetails.text="Saved in "+folder;}catch(Exception e){atlasDetails.text=e.Message;}},"save");
+        }
+        void MakeSurvivalBindingSettings(VisualElement parent){
+            L(parent,"SURVIVAL KEYS","subheading");
+            var keys=Networking.SurvivalNetworkSession.Bindings;var choices=Networking.SurvivalNetworkSession.KeyBindings.Choices;
+            var labels=new System.Collections.Generic.List<string>(Networking.SurvivalNetworkSession.KeyBindings.Labels);
+            var talk=new DropdownField("Push-to-talk",labels,Array.IndexOf(choices,keys.pushToTalk)){name="survival-talk-key"};talk.AddToClassList("setting-row");parent.Add(talk);
+            var assist=new DropdownField("Pilot assist",labels,Array.IndexOf(choices,keys.pilotAssist)){name="survival-assist-key"};assist.AddToClassList("setting-row");parent.Add(assist);
+            var status=L(parent,"Defaults: V voice, U pilot assist. Applies to survival only.","muted");
+            var row=Box(parent,"row");B(row,"APPLY KEYS",()=>{if(keys.TrySet(choices[talk.index],choices[assist.index],out string error)){keys.Save();status.text="Saved survival keys.";}else status.text=error;},null);
+            B(row,"RESET V / U",()=>{keys.TrySet(UnityEngine.InputSystem.Key.V,UnityEngine.InputSystem.Key.U,out _);keys.Save();talk.SetValueWithoutNotify(keys.pushToTalk.ToString());assist.SetValueWithoutNotify(keys.pilotAssist.ToString());status.text="Restored V voice / U pilot assist.";},null);
         }
         void MakeTechGraph(VisualElement parent)
         {

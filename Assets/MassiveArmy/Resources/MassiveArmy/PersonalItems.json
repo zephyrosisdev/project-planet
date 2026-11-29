@@ -442,6 +442,120 @@
       "shops": "",
       "quantity": 1,
       "price": 0
+    },
+    {
+      "id": "stone-pickaxe",
+      "name": "Stone Pickaxe",
+      "kind": 2,
+      "damage": 15,
+      "useSeconds": 0.65,
+      "range": 3,
+      "ammo": "",
+      "mesh": "MassiveArmy/SurvivalNature/pickaxe",
+      "description": "Craft, equip on the action bar, and use left mouse."
+    },
+    {
+      "id": "stone-axe",
+      "name": "Stone Axe",
+      "kind": 2,
+      "damage": 25,
+      "useSeconds": 0.6,
+      "range": 3,
+      "ammo": "",
+      "mesh": "MassiveArmy/SurvivalNature/axe",
+      "description": "Craft, equip on the action bar, and use left mouse."
+    },
+    {
+      "id": "hunting-knife",
+      "name": "Hunting Knife",
+      "kind": 2,
+      "damage": 20,
+      "useSeconds": 0.4,
+      "range": 3,
+      "ammo": "",
+      "mesh": "MassiveArmy/SurvivalNature/hunting-knife",
+      "description": "Craft, equip on the action bar, and use left mouse."
+    },
+    {
+      "id": "hunting-rifle",
+      "name": "Hunting Rifle",
+      "kind": 1,
+      "damage": 75,
+      "useSeconds": 1.1,
+      "range": 250,
+      "ammo": "ammo-rifle",
+      "mesh": "MassiveArmy/SurvivalNature/hunting-rifle",
+      "description": "Craft, equip on the action bar, and use left mouse."
+    },
+    {
+      "id": "berries",
+      "name": "Berries",
+      "kind": 4,
+      "hunger": 8,
+      "thirst": 5,
+      "health": 0,
+      "useSeconds": 0.5,
+      "description": "Harvested survival food."
+    },
+    {
+      "id": "apple",
+      "name": "Apple",
+      "kind": 4,
+      "hunger": 12,
+      "thirst": 8,
+      "health": 0,
+      "useSeconds": 0.5,
+      "description": "Harvested survival food."
+    },
+    {
+      "id": "carrot",
+      "name": "Carrot",
+      "kind": 4,
+      "hunger": 10,
+      "thirst": 3,
+      "health": 0,
+      "useSeconds": 0.5,
+      "description": "Harvested survival food."
+    },
+    {
+      "id": "potato",
+      "name": "Potato",
+      "kind": 4,
+      "hunger": 10,
+      "thirst": 0,
+      "health": 0,
+      "useSeconds": 0.5,
+      "description": "Harvested survival food."
+    },
+    {
+      "id": "cabbage",
+      "name": "Cabbage",
+      "kind": 4,
+      "hunger": 12,
+      "thirst": 5,
+      "health": 0,
+      "useSeconds": 0.5,
+      "description": "Harvested survival food."
+    },
+    {
+      "id": "raw-meat",
+      "name": "Raw Meat",
+      "kind": 4,
+      "hunger": 8,
+      "thirst": 0,
+      "health": -5,
+      "useSeconds": 0.5,
+      "description": "Cook before eating."
+    },
+    {
+      "id": "cooked-meat",
+      "name": "Cooked Meat",
+      "kind": 4,
+      "hunger": 30,
+      "thirst": 0,
+      "health": 5,
+      "useSeconds": 0.5,
+      "description": "Harvested survival food."
     }
   ]
 }

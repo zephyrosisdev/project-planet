@@ -1,0 +1,94 @@
+#if UNITY_EDITOR || UNITY_SERVER
+using System;
+using System.IO;
+using MassiveArmy.Industrial;
+using MassiveArmy.Planetary;
+using UnityEngine;
+namespace MassiveArmy.Networking {
+    internal static class SurvivalUniverseChecks {
+        internal static void Run(Action<bool,string> check){
+            int meshes=Resources.FindObjectsOfTypeAll<Mesh>().Length,materials=Resources.FindObjectsOfTypeAll<Material>().Length,cameras=Resources.FindObjectsOfTypeAll<Camera>().Length;
+            SurvivalUniverse original=null,restored=null,client=null;IndustrialAuthority authority=null;
+            const string path="TestResults/Multiplayer/universe-native.xml";
+            try{
+                foreach(string suffix in new[]{"",".journal",".bak"})if(File.Exists(path+suffix))File.Delete(path+suffix);
+                original=SurvivalUniverse.Create("universe-test","region-test",73129,SurvivalNetworkSession.ServerDefinition(73129));
+                check(original.Bodies.Length>1&&original.Definition(1)!=null&&original.State.regions.Count==original.Bodies.Length,"Headless universe definitions reserve stable identities and explicit region ownership for every generated body");
+                check(original.Owns(1,"region-test")&&!original.Owns(1,"different-instance"),"Region ownership cannot be inferred from visibility or a client's requested instance");
+                var world=new IndustrialWorld();authority=new IndustrialAuthority(world,path);authority.Save();authority.InitializeSurvivalUniverse(original.State);
+                authority.Dispose();authority=null;world=IndustrialAuthority.Load(path);
+                check(world.universe!=null&&world.universe.bodies.Count==original.Bodies.Length,"Universe initialization recovers through the existing flushed industrial journal before its next checkpoint");
+                restored=SurvivalUniverse.Restore(world.universe,"universe-test",73129);original.Advance(1234.5);restored.Advance(1234.5);
+                bool same=true;foreach(var body in original.Bodies){var copy=restored.Definition(body.bodyId);same&=copy!=null&&copy.terrainSeed==body.terrainSeed&&copy.radius==body.radius&&copy.displayName==body.displayName&&(copy.position.RelativeTo(body.position)).Magnitude<1e-6;}
+                check(same,"Saved body definitions and prescribed celestial motion restore independently of rendering or visibility");
+                client=SurvivalUniverse.FromManifest(original.Manifest("region-test"));client.Advance(1234.5);bool manifestMatches=true;foreach(var body in original.Bodies)manifestMatches&=client.Definition(body.bodyId)!=null&&client.Definition(body.bodyId).position.RelativeTo(body.position).Magnitude<.01;
+                check(manifestMatches&&JsonUtility.ToJson(original.Manifest("region-test")).Length<16384,"Bounded discovery manifest reconstructs the same celestial frames on a client without render resources");
+                var updated=JsonUtility.ToJson(original.Definition(original.Bodies[1].bodyId));check(client.ApplyDefinition(updated).bodyId==original.Bodies[1].bodyId,"An authoritative region definition updates an existing stable client identity");
+                var p=new Double3(4,original.Definition(1).radius+10,5);var v=new Double3(1,2,3);var start=p;var velocity=v;int target=original.Bodies[1].bodyId;original.Reframe(1,target,ref p,ref v);original.Reframe(target,1,ref p,ref v);
+                check((p-start).Magnitude<.01&&(v-velocity).Magnitude<1e-6,"Body reference changes conserve canonical position and velocity through a round trip");
+                bool refused=false;try{SurvivalUniverse.Restore(world.universe,"wrong-world",73129);}catch(InvalidDataException){refused=true;}
+                check(refused,"Universe restore rejects an incompatible persistent world identity");
+                check(original.Surface(target)!=null&&original.Surface(target)==original.Surface(target)&&original.Surface(target)!=original.Surface(1),"Independent occupied planets share cached CPU terrain queries without sharing surfaces");
+                var home=original.Definition(1);double envelope=home.radius+Math.Max(home.ReliefBound+6000,home.hasAtmosphere?home.atmosphereHeight:0);
+                var above=new Double3(0,envelope+10000,0);var below=new Double3(0,home.radius+1000,0);
+                check(original.SweepCelestials(1,above,below,0,out _)<1&&original.SweepCelestials(1,above,below,0,out _,true)==1,"Recall can descend through its own planet's atmosphere while ordinary warp retains the atmospheric stop boundary");
+                CheckTerrainMigration(check,restored,path);
+                check(meshes==Resources.FindObjectsOfTypeAll<Mesh>().Length&&materials==Resources.FindObjectsOfTypeAll<Material>().Length&&cameras==Resources.FindObjectsOfTypeAll<Camera>().Length,"Universe scheduling, persistence and CPU surfaces allocate no render resources");
+            }finally{authority?.Dispose();client?.Dispose();restored?.Dispose();original?.Dispose();}
+        }
+
+        static void CheckTerrainMigration(Action<bool,string> check,SurvivalUniverse universe,string path){
+            var world=new IndustrialWorld{universe=universe.State};
+            var surface=universe.Surface(1);
+            var ground=surface.GetSurfacePositionPrecise(new Vector3(1,.12f,1.3f),8);
+            var pose=new FramePose{body=1,x=ground.x,y=ground.y,z=ground.z};
+            var actor=world.Register(1,pose);
+            var player=new SurvivalPlayerRecord{actor=actor.id,identity="relief-fixture",name="Fixture",spawn=pose};
+            world.multiplayer=new SurvivalSessionState{worldId=world.universe.worldId,instanceId="region-test",worldSeed=world.universe.seed};
+            world.multiplayer.players.Add(player);
+            var ship=new SurvivalShipState{entity=80,owner=player.actor,pose=pose,
+                physics=JsonUtility.ToJson(new PlanetShipSimulationSnapshot{pose=new SpacePose{position=ground},landed=true})};
+            world.multiplayer.ships.Add(ship);
+            player.attachedShip=ship.entity;
+            player.interiorPose=new FramePose{body=1,frame=ship.entity,y=3};
+            var orbital=new FramePose{body=1,y=universe.Definition(1).radius+100000};
+            world.multiplayer.ships.Add(new SurvivalShipState{entity=81,pose=orbital,landed=false});
+            var storage=new PlayerBuildStorage();
+            var site=new PlayerBuildSite{id=100,owner=player.actor,anchor=ground};
+            storage.playerBuildSites.Add(site);
+            world.buildStates.Add(new ConstructionStorageRecord{body=1,json=JsonUtility.ToJson(storage)});
+            world.mounts.Add(new IndustrialMount{site=site.id,pose=pose});
+            world.droppedItems.Add(new DroppedInventory{id=99,pose=player.interiorPose,resolvedPose=pose});
+            double altitude=ground.Magnitude-surface.Definition.radius-surface.SampleHeight(ground);
+            float oldHeight=surface.Definition.terrainHeight;
+            string backup=null;
+            try{
+                using(var store=new IndustrialAuthority(world,path)){store.Save();store.CommitConstruction(player.actor,1,world.buildStates[0].json,2);}
+                world=IndustrialAuthority.Load(path);
+                using var migrationUniverse=SurvivalUniverse.Restore(world.universe,world.universe.worldId,world.universe.seed);
+                using(var store=new IndustrialAuthority(world,path)){
+                    backup=SurvivalTerrainRelief.Migrate(store,migrationUniverse,6.6f);
+                    check(backup!=null&&SurvivalTerrainRelief.Migrate(store,migrationUniverse,6.6f)==null,"Relief migration checkpoints exactly once for the configured target");
+                }
+                surface=migrationUniverse.Surface(1);
+                var prior=IndustrialAuthority.Load(backup);
+                var recovered=IndustrialAuthority.Load(path);
+                var landed=recovered.multiplayer.ships[0];
+                var moved=new Double3(landed.pose.x,landed.pose.y,landed.pose.z);
+                var physics=JsonUtility.FromJson<PlanetShipSimulationSnapshot>(landed.physics);
+                check(Math.Abs(moved.Magnitude-surface.Definition.radius-surface.SampleHeight(moved)-altitude)<.01&&(physics.pose.position-moved).Magnitude<1e-7&&recovered.multiplayer.ships[1].pose.Distance(orbital)==0,"Terrain relief preserves landed ship clearance, updates its physics and leaves a clear orbit alone");
+                var movedSite=JsonUtility.FromJson<PlayerBuildStorage>(recovered.buildStates[0].json).playerBuildSites[0];
+                var mount=recovered.mounts[0].pose;
+                check(movedSite.owner==player.actor&&(movedSite.anchor-new Double3(mount.x,mount.y,mount.z)).Magnitude<1e-7&&recovered.droppedItems[0].pose.Distance(player.interiorPose)==0&&recovered.Actor(player.actor).pose.Distance(landed.pose)==0,"Terrain migration keeps bases, attachments and ship-local contents together");
+                check(prior.multiplayer.ships[0].pose.Distance(pose)==0&&prior.Actor(player.actor).inventory.Count("stone")==62&&recovered.Actor(player.actor).inventory.Count("stone")==62,"Migration backup contains the old terrain poses and inventory recovered from the journal");
+                using(var resumed=SurvivalUniverse.Restore(recovered.universe,world.universe.worldId,world.universe.seed))
+                using(var client=SurvivalUniverse.FromManifest(resumed.Manifest("region-test"))){
+                    bool matches=resumed.TerrainRelief==6.6f&&Math.Abs(resumed.Definition(1).terrainHeight-oldHeight*6.6f)<.01;
+                    foreach(var body in resumed.Bodies){var remote=client.Definition(body.bodyId);matches&=remote.terrainHeight==body.terrainHeight&&remote.oceanHeight==body.oceanHeight;}
+                    check(matches,"Migrated client manifest reconstructs the same terrain and sea level for every body");
+                }
+            }finally{if(backup!=null)File.Delete(backup);}
+        }
+    }
+}
+#endif

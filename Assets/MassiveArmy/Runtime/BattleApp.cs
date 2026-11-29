@@ -50,6 +50,7 @@ namespace MassiveArmy
             if(View!=null)return;
             Application.runInBackground=true;Application.targetFrameRate=120;
             QualitySettings.vSyncCount=PlayerPrefs.GetInt("Army.VSync",0);
+            DisplayModeSettings.Restore();
             settings.shadows=PlayerPrefs.GetInt("Army.Shadows",1)!=0;
             settings.world??=new WorldGenerationSettings();settings.seed=PlayerPrefs.GetInt("Army.Seed",73129);settings.world.seed=settings.seed;
             presentation=new GameObject("Battle presentation");presentation.transform.SetParent(transform,false);
@@ -86,10 +87,7 @@ namespace MassiveArmy
         void LateUpdate(){if(lightingRig!=null&&lastShadows!=settings.shadows){lightingRig.Configure(View,settings.shadows);lastShadows=settings.shadows;}}
         public void StartBattle(int count)
         {
-            if(State=="loading")return;
-            settings.baseBuilding=false;settings.swarmMode=false;settings.spectatorMode=false;settings.activeUnits=count;settings.capacity=Mathf.Max(count,settings.capacity);settings.Validate();
-            settings.ScaleWorld();
-            activeLoad=StartCoroutine(LoadBattle());
+            throw new NotSupportedException("RTS and army modes have been retired. Use Single Player Survival or Multiplayer.");
         }
         IEnumerator LoadBattle()
         {

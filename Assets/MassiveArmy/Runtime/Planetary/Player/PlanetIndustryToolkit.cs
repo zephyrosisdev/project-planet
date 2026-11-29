@@ -20,13 +20,13 @@ namespace MassiveArmy.Planetary {
         VisualElement uiRoot,menu,browserGrid,details,queue,contextInventory,contextActions;Label menuFeedback;VisualElement personalMaterials;string lastPersonalMaterials="";Label uiStatus,uiMessage,uiPrompt,uiPlacement,titleLabel,contextStatus;ProgressBar craftProgress,machineProgress;Action refreshIngredients;TextField recipeSearch;Toggle availableOnly;IntegerField craftQuantity;
         readonly List<Label> depositLabels=new List<Label>();readonly Dictionary<string,Button> recipeButtons=new Dictionary<string,Button>();
         string uiMode="crafting",recipeCategory="All",chosenRecipe="plate",lastUiState="",lastQueueState="",lastContextState="";long contextTarget;bool contextIsPile;double nextUiRefresh,nextAim;IndustrialMachine aimedMachine;DirtPile aimedPile;
-        static readonly string[] Categories={"All","Starter","Building","Machines","Tools","Components","Survival","Munitions","Refining"};
-        static string Nice(string id)=>string.IsNullOrEmpty(id)?"None":CultureInfo.InvariantCulture.TextInfo.ToTitleCase(IndustrialCatalog.DisplayItem(id));
+        static readonly string[] Categories=CraftingRecipePresentation.Categories;
+        static string Nice(string id)=>CraftingRecipePresentation.Name(id);
         static Label UiText(VisualElement parent,string value,string css="industry-text"){var label=new Label(value);label.AddToClassList(css);parent.Add(label);return label;}
         static Button UiButton(VisualElement parent,string value,Action action,string name=null){var button=new Button(action){text=value,name=name};button.AddToClassList("industry-button");parent.Add(button);return button;}
         static VisualElement UiBox(VisualElement parent,string css){var box=new VisualElement();box.AddToClassList(css);parent.Add(box);return box;}
-        static string Category(string recipe){if(IndustrialCatalog.MachineForItem(recipe,out _))return "Machines";if(IndustrialCatalog.ModuleForItem(recipe,out _))return "Building";if(recipe=="conveyor-planner"||recipe=="wire-tool"||recipe=="pipe-tool"||recipe=="stockpile-marker")return "Tools";if(IndustrialWorld.RespawnItem(recipe))return "Survival";if(IndustrialCatalog.Handcraft.Contains(recipe))return "Starter";if(IndustrialCatalog.RoomKits.ContainsValue(recipe))return "Colony rooms";if(recipe=="belt-kit")return "Logistics";if(recipe=="radiation-suit"||recipe=="decontamination-kit")return "Survival";if(recipe=="ammo"||recipe.Contains("missile")||recipe=="guidance")return "Munitions";if(recipe=="excavator-kit"||recipe=="truck-kit"||recipe=="loader-kit")return "Vehicles";if(recipe.EndsWith("-kit",StringComparison.Ordinal))return "Machines";if(recipe=="iron"||recipe=="copper"||recipe=="steel"||recipe=="isotope")return "Refining";return "Components";}
-        static string Station(string recipe){if(IndustrialCatalog.Handcraft.Contains(recipe))return "By hand";foreach(var id in new[]{"workbench","foundry","press","wire-mill","assembler","refinery","munitions"})if(IndustrialCatalog.Supports(id,recipe))return Nice(id);return "Processing machine";}
+        static string Category(string recipe)=>CraftingRecipePresentation.Category(recipe);
+        static string Station(string recipe)=>CraftingRecipePresentation.Station(recipe);
         internal PlanetIndustry(PlanetDevelopment world,IndustrialAuthority authority){this.world=world;Authority=authority;actor=authority.World.Actor(1);buildNames=new string[IndustrialCatalog.Machines.Count];IndustrialCatalog.Machines.Keys.CopyTo(buildNames,0);}
         public void AttachUi(VisualElement parent){
             if(uiRoot?.parent==parent)return;ReleaseUi();uiRoot=new VisualElement{name="industry-toolkit",pickingMode=PickingMode.Ignore};uiRoot.StretchToParentSize();var stylesheet=Resources.Load<StyleSheet>("MassiveArmy/UI/Industry");if(stylesheet!=null)uiRoot.styleSheets.Add(stylesheet);parent.Add(uiRoot);
@@ -39,10 +39,10 @@ namespace MassiveArmy.Planetary {
         public void CloseMenu(){if(!MenuOpen)return;MenuOpen=false;if(menu!=null)menu.style.display=DisplayStyle.None;world.SetIndustryCursor(false);}
         void RebuildMenu(){
             if(menu==null)return;menu.Clear();recipeButtons.Clear();browserGrid=details=queue=contextInventory=contextActions=null;craftProgress=machineProgress=null;contextStatus=null;recipeSearch=null;availableOnly=null;craftQuantity=null;lastUiState=lastQueueState=lastContextState="";
-            var heading=UiBox(menu,"industry-heading");titleLabel=UiText(heading,uiMode=="construction"?"CONSTRUCTION":uiMode=="machine"||uiMode=="pile"?"INTERACT":uiMode=="recipes"?"MACHINE RECIPES":"CRAFTING","industry-title");UiButton(heading,"CLOSE  [ESC]",CloseMenu,"industry-close");
-            var tabs=UiBox(menu,"industry-tabs");UiButton(tabs,"INVENTORY",world.ShowPersonalInventoryFromIndustry);UiButton(tabs,"CRAFTING",()=>OpenMenu("crafting"));if(!Authority.World.inventoryWorkflow)UiButton(tabs,"CONSTRUCTION",()=>OpenMenu("construction"));UiButton(tabs,"SAVE WORLD",()=>{Authority.Save();message="World saved";});var creative=new Toggle("CREATIVE MODE"){value=Authority.World.creativeMode,name="industry-creative-toggle"};creative.SetEnabled(actor.id==1);tabs.Add(creative);creative.RegisterValueChangedCallback(e=>{Execute(Command("creative",count:e.newValue?1:0));RebuildMenu();});if(contextTarget!=0&&Authority.World.Machine(contextTarget)!=null)UiButton(tabs,"BACK TO MACHINE",()=>OpenMenu("machine"));
+            var heading=UiBox(menu,"industry-heading");titleLabel=UiText(heading,uiMode=="droids"?"SHIP DROIDS AND HOLD":uiMode=="camps"?"CAMPS · LANDING & BARTER":uiMode=="construction"?"CONSTRUCTION":uiMode=="machine"||uiMode=="pile"?"INTERACT":uiMode=="recipes"?"MACHINE RECIPES":"CRAFTING","industry-title");UiButton(heading,"CLOSE  [ESC]",CloseMenu,"industry-close");
+            var tabs=UiBox(menu,"industry-tabs");UiButton(tabs,"INVENTORY",world.ShowPersonalInventoryFromIndustry);UiButton(tabs,"CRAFTING",()=>OpenMenu("crafting"));UiButton(tabs,"CAMPS / PADS / BARTER [F7]",()=>OpenMenu("camps"));if(uiMode!="droids")UiButton(tabs,"SHIP DROIDS [F8]",()=>OpenMenu("droids"));if(!Authority.World.inventoryWorkflow)UiButton(tabs,"CONSTRUCTION",()=>OpenMenu("construction"));UiButton(tabs,"SAVE WORLD",()=>{Authority.Save();message="World saved";});var creative=new Toggle("CREATIVE MODE"){value=Authority.World.creativeMode,name="industry-creative-toggle"};creative.SetEnabled(actor.id==1);tabs.Add(creative);creative.RegisterValueChangedCallback(e=>{Execute(Command("creative",count:e.newValue?1:0));RebuildMenu();});if(contextTarget!=0&&Authority.World.Machine(contextTarget)!=null)UiButton(tabs,"BACK TO MACHINE",()=>OpenMenu("machine"));
             menuFeedback=UiText(menu,message,"industry-muted");if(Authority.World.creativeMode&&Authority.World.inventoryWorkflow&&uiMode=="crafting"){var supplies=new Foldout{text="CREATIVE TEST SUPPLIES",value=false};menu.Add(supplies);BuildCreativeSupplies(supplies);}menuFeedback.name="craft-feedback";
-            if(uiMode=="construction")BuildConstruction();else if(uiMode=="machine"||uiMode=="pile")BuildInteraction();else BuildRecipeBrowser();
+            if(uiMode=="droids")BuildOfflineDroidMenu();else if(uiMode=="camps")BuildCampMenu();else if(uiMode=="construction")BuildConstruction();else if(uiMode=="machine"||uiMode=="pile")BuildInteraction();else BuildRecipeBrowser();
             RefreshToolkitMenu(true);
         }
         internal void AppendInventory(VisualElement parent){personalMaterials=UiBox(parent,"industry-personal-materials");var sheet=Resources.Load<StyleSheet>("MassiveArmy/UI/Industry");if(sheet!=null)personalMaterials.styleSheets.Add(sheet);lastPersonalMaterials="";RespawnDeployButtons(parent);RefreshPersonalMaterials();}
@@ -109,7 +109,7 @@ namespace MassiveArmy.Planetary {
         }
         string InventoryKey(Inventory inventory){var text=new System.Text.StringBuilder();foreach(var stack in inventory.items)text.Append(stack.item).Append(':').Append(stack.count).Append(';');return text.Append(inventory.bulk.litres).ToString();}
         void RefreshToolkitMenu(bool force=false){
-            if(!MenuOpen||menu==null)return;string inventoryState=InventoryKey(actor.inventory)+Authority.World.creativeMode;if(uiMode=="crafting"||uiMode=="recipes"){
+            if(!MenuOpen||menu==null)return;if(uiMode=="droids"){RefreshOfflineDroidMenu();return;}if(uiMode=="camps")return;string inventoryState=InventoryKey(actor.inventory)+Authority.World.creativeMode;if(uiMode=="crafting"||uiMode=="recipes"){
                 var machine=uiMode=="recipes"?Authority.World.Machine(contextTarget):null;if(uiMode=="recipes"&&machine==null){CloseMenu();return;}var key=inventoryState+(machine==null?"":InventoryKey(machine.input)+machine.recipe);if(force||lastUiState!=key){lastUiState=key;if(availableOnly?.value==true)BuildRecipeGrid();}refreshIngredients?.Invoke();RefreshQueue(force);
             }else if(uiMode=="construction"){if(!force&&lastUiState!=inventoryState){lastUiState=inventoryState;RebuildMenu();}else lastUiState=inventoryState;}
             else if(contextInventory!=null){
@@ -143,6 +143,8 @@ namespace MassiveArmy.Planetary {
         }
     }
 }
+
+
 
 
 
