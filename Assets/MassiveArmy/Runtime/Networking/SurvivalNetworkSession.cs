@@ -52,7 +52,7 @@ namespace MassiveArmy.Networking {
         readonly Dictionary<long,SurvivalEntity> visible=new Dictionary<long,SurvivalEntity>();
         readonly List<SurvivalInput> unacknowledged=new List<SurvivalInput>();
         readonly Dictionary<uint,SurvivalMotion> predictionHistory=new Dictionary<uint,SurvivalMotion>();
-        SurvivalChat chat;PlanetDevelopment clientWorld;BattleApp app;double lastUpdate,snapshotElapsed,saveElapsed,lastClientStepAt;float clientAccumulator;
+        SurvivalChat chat;PlanetDevelopment clientWorld;BattleApp app;double lastUpdate,snapshotElapsed,lastClientStepAt;float clientAccumulator;
         uint inputSequence;long actionSequence;bool closing,starting;int lifecycle;double connectedAt;
         internal SurvivalSnapshot Latest=>latest;internal IReadOnlyDictionary<long,SurvivalEntity> Visible=>visible;
         internal SurvivalMotion Predicted=>predicted;internal PlanetDevelopment ClientWorld=>clientWorld;
@@ -206,13 +206,13 @@ namespace MassiveArmy.Networking {
             if(!IsServer)leaveAcknowledged?.TrySetResult(false);
             retiringConnections.Remove(id);
             admitted.Remove(id);pendingAdmissions.Remove(id);if(closing){peers.Remove(id);return;}
-            if(IsServer){if(peers.TryGetValue(id,out var peer)){peer.input.Clear();ReleaseDriver(peer);SurvivalShipAuthority.Release(authority.World,peer.record);var leavingActor=authority.World.Actor(peer.record.actor);leavingActor.GodMode=false;leavingActor.networkAbsent=true;connectedActors.Remove(peer.record.actor);peers.Remove(id);authority.Save();}_ = services.Population(peers.Count);}
+            if(IsServer){if(peers.TryGetValue(id,out var peer)){peer.input.Clear();ReleaseDriver(peer);SurvivalShipAuthority.Release(authority.World,peer.record);var leavingActor=authority.World.Actor(peer.record.actor);leavingActor.GodMode=false;leavingActor.networkAbsent=true;connectedActors.Remove(peer.record.actor);peers.Remove(id);authority.PersistSurvivorState(peer.record.actor);}_ = services.Population(peers.Count);}
             else if(!closing){Status="Disconnected: "+manager.DisconnectReason;_ = Disconnect(true);}
         }
         void RetirePeer(ulong id,Peer peer){
             // Reliable application acknowledgement precedes local transport disposal.
             // Old connection IDs lose command/control authority immediately.
-            peer.input.Clear();peer.actions.Clear();ReleaseDriver(peer);SurvivalShipAuthority.Release(authority.World,peer.record);var leavingActor=authority.World.Actor(peer.record.actor);leavingActor.GodMode=false;leavingActor.networkAbsent=true;connectedActors.Remove(peer.record.actor);peers.Remove(id);authority.Save();
+            peer.input.Clear();peer.actions.Clear();ReleaseDriver(peer);SurvivalShipAuthority.Release(authority.World,peer.record);var leavingActor=authority.World.Actor(peer.record.actor);leavingActor.GodMode=false;leavingActor.networkAbsent=true;connectedActors.Remove(peer.record.actor);peers.Remove(id);authority.PersistSurvivorState(peer.record.actor);
             retiringConnections[id]=Time.realtimeSinceStartupAsDouble+1;_ = services?.Population(peers.Count);Debug.Log("Survivor left; active="+peers.Count);
         }
         async Task LeaveGracefully(){
@@ -261,13 +261,20 @@ namespace MassiveArmy.Networking {
                 if(saved.universe!=null&&(saved.universe.worldId!=Config.worldId||saved.universe.seed!=Config.seed))throw new InvalidOperationException("Saved universe belongs to another world or seed; choose a separate save path");
                 if(saved.multiplayer!=null&&(saved.multiplayer.worldId!=Config.worldId||saved.multiplayer.instanceId!=Config.instanceId||saved.multiplayer.worldSeed!=Config.seed||!SupportsServerSaveContent(saved.multiplayer.contentVersion)))throw new InvalidOperationException("Server config does not match the saved world, instance, seed or content version");
                 if(saved.multiplayer!=null)saved.multiplayer.stations??=new List<SurvivalStationState>();
-                saved.multiplayer??=new SurvivalSessionState{worldId=Config.worldId,instanceId=Config.instanceId,worldSeed=Config.seed};saved.multiplayer.contentVersion=ServerSaveContent;authority=new IndustrialAuthority(saved,Config.savePath);authority.JournalTiming=(serialize,flush)=>{metrics.Record(SurvivalNetworkMetrics.Phase.JournalSerialize,serialize);metrics.Record(SurvivalNetworkMetrics.Phase.JournalFlush,flush);};authority.CheckpointTiming=milliseconds=>metrics.Record(SurvivalNetworkMetrics.Phase.Checkpoint,milliseconds);authority.World.InventoryPoseResolver=ResolveNetworkInventoryPose;ResetDriverLeases();ResetPilotLeases();clock.Restore(saved.multiplayer.serverTick);authority.Save();
+                saved.multiplayer??=new SurvivalSessionState{worldId=Config.worldId,instanceId=Config.instanceId,worldSeed=Config.seed};saved.multiplayer.contentVersion=ServerSaveContent;authority=new IndustrialAuthority(saved,Config.savePath);authority.JournalTiming=(serialize,flush)=>{metrics.Record(SurvivalNetworkMetrics.Phase.JournalSerialize,serialize);metrics.Record(SurvivalNetworkMetrics.Phase.JournalFlush,flush);};authority.CheckpointTiming=milliseconds=>metrics.Record(SurvivalNetworkMetrics.Phase.Checkpoint,milliseconds);authority.World.InventoryPoseResolver=ResolveNetworkInventoryPose;ResetDriverLeases();ResetPilotLeases();clock.Restore(saved.multiplayer.serverTick);
+                // The recovery journal needs a base checkpoint when a world is first created.
+                if(!File.Exists(Config.savePath))authority.Save();
                 InitializeUniverse();
+                string reliefBackup=SurvivalTerrainRelief.Migrate(authority,universe,Config.terrainReliefMultiplier);
+                if(reliefBackup!=null)Debug.Log($"Terrain relief migrated to {universe.TerrainRelief}x. Recovered pre-migration checkpoint: {reliefBackup}");
                 SeedResources(Spawn());EnsureCampNear(Spawn());Setup(true);manager.NetworkConfig.TickRate=(uint)Config.tickRate;
                 await services.Initialize(Config.environment,Config.AuthenticationProfile());await verifier.Prepare();await services.Allocate(transport,Config);
                 if(!manager.StartServer())throw new InvalidOperationException("Server transport could not start");RegisterMessages();
                 // Offset publication from the 10 Hz industrial journal/step at the default rates.
-                snapshotElapsed=.5/Config.snapshotRate;lastUpdate=Time.realtimeSinceStartupAsDouble;metrics.Reset();
+                snapshotElapsed=.5/Config.snapshotRate;lastUpdate=Time.realtimeSinceStartupAsDouble;
+                nextWorldSaveAt=lastUpdate+WorldSaveInterval;
+                nextMetricsAt=lastUpdate+30;
+                metrics.Reset();
                 // Bind Relay before join-code/Lobby retries so its allocation stays alive and
                 // discovery never advertises a transport that has not started.
                 await SurvivalSessionProbe.DelayBeforeJoinCode(this);
@@ -279,10 +286,43 @@ namespace MassiveArmy.Networking {
             services?.Tick();
             if(manager==null)return;
             if(IsServer&&retiringConnections.Count>0){double now=Time.realtimeSinceStartupAsDouble;foreach(var pair in new List<KeyValuePair<ulong,double>>(retiringConnections))if(now>=pair.Value){retiringConnections.Remove(pair.Key);manager.DisconnectClient(pair.Key,"Session left");}}
-            if(IsServer){double now=Time.realtimeSinceStartupAsDouble;double elapsed=now-lastUpdate;lastUpdate=now;clock.Advance(elapsed,Config.tickRate,()=>{long started=metrics.Begin();ServerTick();metrics.End(started,peers.Count,clock.Tick,Config.testTimeScale);});if(metricsReportDue){metricsReportDue=false;metrics.Write(Config.savePath+".network-metrics.json",peers.Count);}}
+            if(IsServer){
+                if(authority==null)return;
+                double now=Time.realtimeSinceStartupAsDouble,elapsed=now-lastUpdate;
+                lastUpdate=now;
+                clock.Advance(elapsed,Config.tickRate,()=>{long started=metrics.Begin();ServerTick();metrics.End(started,peers.Count,clock.Tick,Config.testTimeScale);});
+                UpdateWorldSave(now);
+                if(now>=nextMetricsAt){nextMetricsAt=now+30;metrics.Write(Config.savePath+".network-metrics.json",peers.Count);}
+            }
             else {if(!closing&&connectedAt>0&&welcome==null&&Time.realtimeSinceStartupAsDouble-connectedAt>30){Status="Connection timed out";_ = Disconnect(true);}TickNetworkConsole();ClientTick();}
         }
-        bool metricsReportDue;
+        const double WorldSaveInterval=60*60;
+        double nextWorldSaveAt,nextMetricsAt;
+        string QueueWorldSave(double now){
+            try{
+                if(!authority.BeginCheckpoint())return "A world save is already in progress";
+                nextWorldSaveAt=now+WorldSaveInterval;
+                return null;
+            }catch(Exception e){
+                Debug.LogError("World save could not start: "+e);
+                return "World save could not start. See the server log.";
+            }
+        }
+        void UpdateWorldSave(double now){
+            try{if(authority.CompleteCheckpoint())Debug.Log("World checkpoint saved.");}
+            catch(Exception e){Debug.LogError("World checkpoint failed; retaining journal: "+e);}
+            if(now<nextWorldSaveAt)return;
+            nextWorldSaveAt=now+WorldSaveInterval;
+            QueueWorldSave(now);
+        }
+        void JournalReleasedPlayers(){
+            foreach(var peer in peers.Values){
+                peer.input.Clear();
+                ReleaseDriver(peer);
+                SurvivalShipAuthority.Release(authority.World,peer.record);
+                authority.PersistSurvivorState(peer.record.actor);
+            }
+        }
         long simulationStep;int pendingTestTimeScale;
         void ServerTick(){
             float dt=1f/Config.tickRate;UpdateCamps();UpdateNature();
@@ -295,7 +335,6 @@ namespace MassiveArmy.Networking {
             CaptureNatureHistory();
             foreach(var pair in peers){var peer=pair.Value;int n=0;while(peer.actions.Count>0&&n++<4)ApplyAction(pair.Key,peer,peer.actions.Dequeue());peer.tokens=Math.Min(Config.packetBytesPerSecond,peer.tokens+Config.packetBytesPerSecond*dt);}
             snapshotElapsed+=dt;if(snapshotElapsed>=1.0/Config.snapshotRate){snapshotElapsed-=1.0/Config.snapshotRate;long stage=metrics.Begin();Publish();metrics.Measure(SurvivalNetworkMetrics.Phase.Snapshot,stage);}
-            saveElapsed+=dt;if(saveElapsed>=30){authority.Save();metricsReportDue=true;saveElapsed=0;}
         }
         void ServerSimulationStep(float dt,int substep){
             simulationStep++;CaptureEvaFrames();long stage=metrics.Begin();StepUniverse(dt);UpdateServerContacts();
@@ -318,7 +357,7 @@ namespace MassiveArmy.Networking {
         void ApplyAction(ulong client,Peer peer,SurvivalAction action){
             var actor=authority.World.Actor(peer.record.actor);string error=null,consoleFeedback=null;
             try{
-                error=!ActionMatchesFrame(peer.motion.epoch,action)?"Control changed; retry the action":authority.ExecuteSurvivalAction(actor.id,action.sequence,()=>{if(actor.health<=0&&action.kind!="respawn")return "Respawn before performing gameplay actions";string actionError=null;switch(action.kind){
+                error=!ActionMatchesFrame(peer.motion.epoch,action)?"Control changed; retry the action":authority.ExecuteSurvivalAction(actor.id,action.sequence,()=>{if(actor.health<=0&&action.kind!="respawn"&&!(action.kind=="console"&&SurvivalConsole.Is(action.item,"world save")))return "Respawn before performing gameplay actions";string actionError=null;switch(action.kind){
                     case "industrial":
                         actionError=ExecuteNetworkIndustrial(peer,action.command);break;
                     case "building":actionError=ExecuteBuilding(actor.id,action.building);break;
@@ -520,8 +559,9 @@ namespace MassiveArmy.Networking {
                 if(ClientSimulationReady&&latest.self.health>0){
                     float dt=1f/Config.tickRate;
                     if(sameFrame||ramp)
-                        replayPrevious=SurvivalPrediction.ReplayRecent(predicted,previousPrediction.tick,unacknowledged,predictionHistory,dt,PredictMotion);
-                    else SurvivalPrediction.Replay(predicted,unacknowledged,predictionHistory,dt,PredictMotion);
+                        replayPrevious=SurvivalPrediction.ReplayRecent(predicted,previousPrediction.tick,unacknowledged,predictionHistory,dt,PredictMotionDuringReplay);
+                    else SurvivalPrediction.Replay(predicted,unacknowledged,predictionHistory,dt,PredictMotionDuringReplay);
+                    FinishPredictionReplay(predicted);
                     if(previousPrediction?.tick==predicted.tick&&SurvivalClientPresentation.SameFrame(previousPrediction,predicted))
                         replayError=previousPrediction.pose.Distance(predicted.pose);
                 }
@@ -638,7 +678,7 @@ namespace MassiveArmy.Networking {
             try{
                 await LeaveGracefully();welcome=null;
                 if(authority!=null){
-                    try{foreach(var peer in peers.Values){peer.input.Clear();ReleaseDriver(peer);SurvivalShipAuthority.Release(authority.World,peer.record);}authority.Save();}
+                    try{JournalReleasedPlayers();}
                     catch(Exception e){failure=e;}
                     finally{try{authority.Dispose();}catch(Exception e){failure??=e;}authority=null;}
                 }
@@ -662,7 +702,14 @@ namespace MassiveArmy.Networking {
             if(failure!=null)throw new InvalidOperationException("Session cleanup failed",failure);
         }
         void OnApplicationFocus(bool focus){if(!focus){lookWasBlocked=true;pendingLook=Vector2.zero;pendingJump=pendingAssist=pendingGear=pendingLock=pendingOrbit=false;chat?.Mute();}}
-        void OnApplicationQuit(){closing=true;chat?.Mute();if(authority!=null)foreach(var peer in peers.Values){ReleaseDriver(peer);SurvivalShipAuthority.Release(authority.World,peer.record);}DisposeVehicleSimulations();DisposeShipSimulations();authority?.Save();authority?.Dispose();_ = services?.Leave();}
+        void OnApplicationQuit(){
+            closing=true;chat?.Mute();
+            try{if(authority!=null)JournalReleasedPlayers();}
+            catch(Exception e){Debug.LogError("Could not journal player state at shutdown: "+e);}
+            try{authority?.Dispose();}
+            catch(Exception e){Debug.LogError("World checkpoint failed at shutdown; retaining journal: "+e);}
+            DisposeVehicleSimulations();DisposeShipSimulations();_ = services?.Leave();
+        }
         void OnDestroy(){if(Active==this)Active=null;}
     }
 }

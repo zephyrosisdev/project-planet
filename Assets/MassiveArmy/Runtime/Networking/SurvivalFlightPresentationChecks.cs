@@ -6,6 +6,8 @@ using UnityEngine;
 namespace MassiveArmy.Networking {
     public sealed partial class SurvivalNetworkSession {
         static void RunFlightPresentationChecks(Action<bool,string> check){
+            CheckLargePlanetOrbitAcquisition(check);
+            CheckOrbitPresentationRadius(check);
             bool multiple=DiagnosticMultipleSessions;DiagnosticMultipleSessions=true;var go=new GameObject("Reboard prediction and accelerated flight presentation");var session=go.AddComponent<SurvivalNetworkSession>();var definition=ScriptableObject.CreateInstance<PlanetDefinition>();definition.radius=120000;definition.terrainHeight=0;definition.oceanHeight=-35;definition.atmosphereHeight=66000;definition.gravitationalParameter=9.81*120000*120000;
             try{
                 session.Config=new SurvivalServerConfig{allowTestTimeControls=true,testTimeScale=8};session.welcome=new SurvivalWelcome{actor=1};session.HeadlessProbeClient=true;session.headlessDefinition=definition;
@@ -28,7 +30,7 @@ namespace MassiveArmy.Networking {
                     check((reference.CaptureSimulation().pose.position-SurvivalVehicleSimulation.Position(motion.ship.pose)).Magnitude<1e-6&&motion.pose.frame==10,"Walking inside at 8x predicts the orbiting parent using the same gravity and orbit hold as authority");
                     reference.RestoreSimulation(new PlanetShipSimulationSnapshot{pose=new SpacePose{position=new Double3(0,149999,0),rotation=Quaternion.identity}});reference.ToggleOrbitalVelocityHold();check(!reference.OrbitalVelocityHoldEnabled,"The 30 km orbit floor still rejects lower flight");
                 }
-                SurvivalMotion State(uint sequence,long tick,double x,float yaw,bool interior){var q=Quaternion.Euler(0,yaw,0);return new SurvivalMotion{actor=1,epoch=9,sequence=sequence,tick=tick,interior=interior,pose=new FramePose{body=1,frame=interior?10:0,x=interior?x*.01:x},ship=new SurvivalShipState{entity=10,owner=1,pilot=interior?0:1,pose=new FramePose{body=1,x=x,y=150000},rotationX=q.x,rotationY=q.y,rotationZ=q.z,rotationW=q.w}};}
+                SurvivalMotion State(uint sequence,long tick,double x,float yaw,bool interior){var q=Quaternion.Euler(0,yaw,0);return new SurvivalMotion{actor=1,epoch=9,sequence=sequence,tick=tick,interior=interior,pose=new FramePose{body=1,frame=interior?10:0,x=interior?x*.01:x},ship=new SurvivalShipState{entity=10,owner=1,pilot=interior?0:1,landed=false,pose=new FramePose{body=1,x=x,y=150000},rotationX=q.x,rotationY=q.y,rotationZ=q.z,rotationW=q.w}};}
                 foreach(bool interior in new[]{false,true}){
                     session.ResetPresentation();var prior=State(39,49,90,0,interior);var before=State(40,50,100,10,interior);var after=State(40,53,120,30,interior);session.previousRenderState=prior;session.predicted=after;session.clientAccumulator=.5f/session.Config.tickRate;session.predictionHistory[39]=State(39,52,110,20,interior);
                     var expected=SurvivalClientPresentation.Sample(prior,before,.5f,Vector2.zero,default);session.ReconcilePresentation(before);
@@ -61,6 +63,62 @@ namespace MassiveArmy.Networking {
                 session.Receive(new SurvivalSnapshot{tick=100,simulationSeconds=1000,motion=confirmed.Copy(),self=new IndustrialActor{id=1,health=100},vitals=new SurvivalPlayerRecord{actor=1,controlledShip=10},testTimeScale=8});
                 check(session.retainedShipSnapshots==1&&ReferenceEquals(session.predicted,future)&&Math.Abs(session.universe.Galaxy.Time-(1000+8.0/30))<1e-8,"Retaining verified prediction restores the celestial clock to the same pending-input time instead of leaving planets at the acknowledged past time");
             }finally{session.universe?.Dispose();session.universe=null;session.DisposeShipSimulations();session.welcome=null;DestroyImmediate(go);DestroyImmediate(definition);DiagnosticMultipleSessions=multiple;}
+        }
+        static void CheckOrbitPresentationRadius(Action<bool,string> check){
+            const double radius=17823378.883;
+            var bodyCentre=new Double3(2000000,-1500000,0);
+            var current=new SurvivalMotion{actor=1,tick=20,sequence=20,pose=new FramePose{body=2,x=bodyCentre.x,y=bodyCentre.y+radius},ship=new SurvivalShipState{entity=1,owner=1,pilot=1,landed=false}};
+            current.ship.pose=current.pose;
+            var velocity=new Double3(9796,0,0);
+            var offset=new Double3(-10550,-549,0);
+            var uncorrected=SurvivalClientPresentation.Sample(null,current,1,Vector2.zero,offset,offset);
+            var uncorrectedRadial=SurvivalVehicleSimulation.Position(uncorrected.ship.pose)-bodyCentre;
+            check(Math.Abs(radius-uncorrectedRadial.Magnitude-546)<2&&PlanetFlightInstrumentMath.VerticalSpeed(uncorrectedRadial,velocity)<-5,
+                "A stale visual correction can reproduce the observed apparent descent while the ship has no radial velocity");
+            var fixedView=SurvivalClientPresentation.Sample(null,current,1,Vector2.zero,offset,offset,orbitCentre:bodyCentre);
+            var radial=SurvivalVehicleSimulation.Position(fixedView.ship.pose)-bodyCentre;
+            check(Math.Abs(radial.Magnitude-radius)<1e-6&&fixedView.pose.Distance(fixedView.ship.pose)==0&&Math.Abs(radial.x)>100,
+                "Orbit presentation preserves orbital radius and keeps the hull and cockpit aligned while smoothing along the orbit");
+            var earlier=current.Copy();earlier.tick--;earlier.sequence--;earlier.pose.y+=10;earlier.ship.pose=earlier.pose;
+            var interpolated=SurvivalClientPresentation.Sample(earlier,current,.25f,Vector2.zero,offset,offset,orbitCentre:bodyCentre);
+            check(Math.Abs((SurvivalVehicleSimulation.Position(interpolated.ship.pose)-bodyCentre).Magnitude-(radius+7.5))<1e-6,
+                "Orbit presentation retains real radial movement during acquisition instead of pinning the target altitude");
+            check(PlanetFlightInstrumentMath.VerticalSpeed(new Double3(0,radius,0),velocity)==0&&
+                PlanetFlightInstrumentMath.VerticalSpeed(new Double3(0,radius,0),new Double3(9796,-25,0))==-25,
+                "The HUD radial speed stays zero for tangent flight and still reports real descent");
+        }
+        static void CheckLargePlanetOrbitAcquisition(Action<bool,string> check){
+            var planet=ScriptableObject.CreateInstance<PlanetDefinition>();
+            planet.radius=13204483;planet.gravitationalParameter=1710455622426405.2;
+            planet.atmosphereHeight=30000;planet.terrainHeight=0;planet.oceanHeight=-35;
+            try{
+                using var unlocked=new PlanetSpacecraft(planet,ShipModules.Starter(1),(a,b,q)=>true);
+                using var locked=new PlanetSpacecraft(planet,ShipModules.Starter(1),(a,b,q)=>true);
+                double targetRadius=planet.radius+30000;
+                var start=new PlanetShipSimulationSnapshot{pose=new SpacePose{position=new Double3(0,targetRadius,0),linearVelocity=new Double3(0,-250,0),rotation=Quaternion.identity}};
+                unlocked.RestoreSimulation(start);
+                locked.RestoreSimulation(start);
+                locked.ToggleRotationLock();
+                unlocked.ToggleOrbitalVelocityHold();
+                locked.ToggleOrbitalVelocityHold();
+                const float dt=1f/30;
+                double minimum=targetRadius,earlyClimb=0;
+                for(int i=0;i<450*30;i++){
+                    unlocked.StepSimulation(dt,Vector3.zero,Vector3.zero,false,false,false,false,false);
+                    locked.StepSimulation(dt,Vector3.zero,Vector3.zero,false,false,false,false,false);
+                    minimum=Math.Min(minimum,locked.Pose.position.Magnitude);
+                    if(i==300)earlyClimb=locked.Pose.linearVelocity.y;
+                    if(!locked.OrbitalVelocityHoldEnabled)break;
+                }
+                double loss=targetRadius-minimum;
+                check(locked.OrbitalVelocityHoldEnabled&&loss<1600&&earlyClimb>0,
+                    $"Orbit acquisition arrests a 250 m/s descent at 30 km on a large planet (maximum drop {loss:0.0} m)");
+                check(Math.Abs(locked.Pose.position.Magnitude-targetRadius)<5&&locked.OrbitalVelocityAssistStatus.Contains("HOLDING"),
+                    "Acquiring orbital speed transitions to a settled orbit at the original target altitude");
+                check(locked.RotationLocked&&(locked.Pose.position-unlocked.Pose.position).Magnitude<.01&&
+                    (locked.Pose.linearVelocity-unlocked.Pose.linearVelocity).Magnitude<.001,
+                    "L attitude lock and orbit hold follow the same flight path as orbit hold alone");
+            }finally{DestroyImmediate(planet);}
         }
     }
 }

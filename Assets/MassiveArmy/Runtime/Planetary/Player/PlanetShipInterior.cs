@@ -9,7 +9,7 @@ namespace MassiveArmy.Planetary
         sealed class Hatch {public Transform panel;public Vector3 closed;public float fraction;public bool requested;public string name;public Vector3[] controls;}
         readonly List<Hatch> hatches=new List<Hatch>(2);readonly List<Mesh> interiorMeshes=new List<Mesh>();readonly List<Light> cabinLights=new List<Light>();
         readonly Dictionary<Material,List<CombineInstance>> batches=new Dictionary<Material,List<CombineInstance>>();int interiorFrame=-1;
-        Double3 rampPosition;Quaternion rampRotation;bool rampPrepared;Material window,doorControlMaterial;Transform ramp;public static readonly Vector3 PilotEye=new Vector3(0,-1.5f,31);
+        Double3 rampPosition;Quaternion rampRotation;bool rampPrepared;Material window,doorControlMaterial;Transform ramp;public static readonly Vector3 PilotEye=new Vector3(0,-1.5f,30);
         public static readonly Vector3 PilotExit=new Vector3(1.8f,-4,27);
         // Outer extents of the two connected hull sections built below. Weather begins
         // outside these shells when the observer occupies a pressurized compartment.

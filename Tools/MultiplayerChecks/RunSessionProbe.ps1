@@ -23,7 +23,7 @@ param(
     [ValidateRange(0,30)][int]$JoinCodeDelaySeconds=0,
     [ValidateRange(2,100)][int]$ClientCount=2,
     [ValidateRange(0,90)][int]$HoldSeconds=0,
-    [ValidateSet('4','5','6','7','8','9','10','11','12','13')][string]$ProbeVersion='13',
+    [ValidateSet('4','5','6','7','8','9','10','11','12','13','14')][string]$ProbeVersion='14',
     [ValidateRange(0,500)][int]$OneWayDelayMs=0,
     [ValidateRange(0,250)][int]$JitterMs=0,
     [ValidateRange(0,15)][int]$LossPercent=0,
@@ -47,10 +47,10 @@ $extraWait=if($NatureSpec){180}elseif($CampSpec){180}elseif($DockSpec){180}elsei
 if($NatureSpec -and (!$ResumeFrom -or $Headless -or $Performance -or $ClientCount -ne 2)){throw 'Nature probe requires an isolated two-client graphical resume fixture'}
 if($CampSpec -and (!$ResumeFrom -or $Headless -or $Performance -or $ClientCount -ne 2 -or $DockSpec -or $InteriorSpec -or $FactorySpec -or $CombatSpec)){throw 'Camp probe requires an isolated two-client graphical resume fixture'}
 if($DockSpec -and ($FactorySpec -or $InteriorSpec -or $CombatSpec -or $Chat -or $ListingRecovery -or $ServerOnly -or $ClientCount -ne 2 -or !$ResumeFrom)){throw 'Dock probe needs an isolated two-client resume fixture'}
-if($InteriorSpec -and ($FactorySpec -or $Chat -or $ListingRecovery -or $ServerOnly -or $ClientCount -ne 2 -or !$ResumeFrom -or $ProbeVersion -ne '13')){throw 'Interior probe needs a current isolated two-client resume fixture'}
-if($FactorySpec -and ($Chat -or $ListingRecovery -or $JoinCodeDelaySeconds -gt 0 -or $ServerOnly -or $ClientCount -ne 2 -or !$ResumeFrom -or $ProbeVersion -ne '13')){throw 'Factory probe requires two matching current clients and an isolated resume fixture'}
-if($ListingRecovery){if($ServerOnly -or $ResumeFrom -or $ProbeVersion -ne '13'){throw 'Listing recovery requires a new current-build disposable session with clients'};$HoldSeconds=[Math]::Max(40,$HoldSeconds)}
-if($JoinCodeDelaySeconds -gt 0 -and ($ResumeFrom -or $ProbeVersion -ne '13')){throw 'Join-code delay requires a new current-build diagnostic session'}
+if($InteriorSpec -and ($FactorySpec -or $Chat -or $ListingRecovery -or $ServerOnly -or $ClientCount -ne 2 -or !$ResumeFrom -or $ProbeVersion -notin @('13','14'))){throw 'Interior probe needs a current isolated two-client resume fixture'}
+if($FactorySpec -and ($Chat -or $ListingRecovery -or $JoinCodeDelaySeconds -gt 0 -or $ServerOnly -or $ClientCount -ne 2 -or !$ResumeFrom -or $ProbeVersion -notin @('13','14'))){throw 'Factory probe requires two matching current clients and an isolated resume fixture'}
+if($ListingRecovery){if($ServerOnly -or $ResumeFrom -or $ProbeVersion -notin @('13','14')){throw 'Listing recovery requires a new current-build disposable session with clients'};$HoldSeconds=[Math]::Max(40,$HoldSeconds)}
+if($JoinCodeDelaySeconds -gt 0 -and ($ResumeFrom -or $ProbeVersion -notin @('13','14'))){throw 'Join-code delay requires a new current-build diagnostic session'}
 if($Chat -and ($Headless -or $ServerOnly)){throw 'Chat validation requires two graphics-enabled clients'}
 if(!$ServerExe){$ServerExe=Join-Path $taskRoot 'Builds/WindowsServer/SyntheticFrontServer.exe'}
 if(!$ClientExe){$ClientExe=if($Headless){$ServerExe}else{Join-Path $taskRoot 'TestResults/Multiplayer/GraphicsProbeClient/SyntheticFrontGraphicsProbe.exe'}}

@@ -53,7 +53,7 @@ namespace MassiveArmy.EditorTools {
             if(report.summary.result!=BuildResult.Succeeded)throw new InvalidOperationException("Build failed: "+report.summary.result+"; errors="+report.summary.totalErrors);
             string probeMarker=Path.Combine(Path.GetDirectoryName(output),"session-probe.version");
             if(server)File.WriteAllText(Path.Combine(Path.GetDirectoryName(output),"load-probe.version"),"3");
-            if(server||graphicsProbe)File.WriteAllText(probeMarker,"13");else if(File.Exists(probeMarker))File.Delete(probeMarker);
+            if(server||graphicsProbe)File.WriteAllText(probeMarker,MassiveArmy.Industrial.SurvivalServerConfig.Protocol.ToString());else if(File.Exists(probeMarker))File.Delete(probeMarker);
             string dockMarker=Path.Combine(Path.GetDirectoryName(output),"dock-probe.version");if(server||graphicsProbe)File.WriteAllText(dockMarker,"1");else if(File.Exists(dockMarker))File.Delete(dockMarker);
             if(graphicsProbe)File.WriteAllText(Path.Combine(Path.GetDirectoryName(output),"graphics-probe-only"),"Survival diagnostic fixture only. Offline army/RTS compute kernels omitted. Not a release, RTS, capacity or performance acceptance build. See SurvivalServerShaderFilter.RetiredRtsShaders for the exact exclusion list.");
             File.WriteAllText(Path.Combine(Path.GetDirectoryName(output),"survival-only"),"Offline survival and multiplayer. RTS/army modes and their stress benchmarks are retired.");

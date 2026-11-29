@@ -14,6 +14,8 @@ namespace MassiveArmy.Networking {
     internal sealed class SurvivalUniverse:IDisposable {
         [Serializable] sealed class Parameters {
             public int seed,planetCount;public Vector2 radiusRange;public float spacing,scale,activationAltitude,sleepHysteresis,preparationDistance,detailActivationAltitude,detailActivationRadius,preparationRadius;
+            public float terrainRelief;
+            internal float Relief=>terrainRelief==0?1:terrainRelief;
             internal static Parameters From(PlanetSystemDefinition d)=>new Parameters{seed=d.seed,planetCount=d.planetCount,radiusRange=d.radiusRange,spacing=d.spacing,scale=d.RuntimeSizeMultiplier,activationAltitude=d.activationAltitude,sleepHysteresis=d.sleepHysteresis,preparationDistance=d.preparationDistance,detailActivationAltitude=d.detailActivationAltitude,detailActivationRadius=d.detailActivationRadius,preparationRadius=d.preparationRadius};
             internal PlanetSystemDefinition Create(){var d=ScriptableObject.CreateInstance<PlanetSystemDefinition>();d.seed=seed;d.planetCount=planetCount;d.radiusRange=radiusRange;d.spacing=spacing;d.RuntimeSizeMultiplier=scale;d.activationAltitude=activationAltitude;d.sleepHysteresis=sleepHysteresis;d.preparationDistance=preparationDistance;d.detailActivationAltitude=detailActivationAltitude;d.detailActivationRadius=detailActivationRadius;d.preparationRadius=preparationRadius;return d;}
         }
@@ -29,12 +31,40 @@ namespace MassiveArmy.Networking {
                 if(state.bodies.Count!=Bodies.Length)throw new InvalidDataException("Saved universe body count does not match its generator");
                 foreach(var body in Bodies){var saved=state.bodies.Find(b=>b.body==body.bodyId);if(saved==null||saved.json==null||saved.json.Length>1048576)throw new InvalidDataException("Saved universe body definition is missing or oversized");JsonUtility.FromJsonOverwrite(saved.json,body);Validate(body);}
             }
+            else {
+                float relief=ReadRelief(state.systemJson);
+                if(relief!=1)foreach(var body in Bodies)if(body.bodyId!=state.homeBody)ScaleRelief(body,relief);
+            }
             foreach(var body in Bodies){Validate(body);if(definitions.ContainsKey(body.bodyId))throw new InvalidDataException("Duplicate universe body identity");definitions.Add(body.bodyId,body);}
             if(Galaxy!=null)foreach(var node in Galaxy.Nodes){node.stableId=Key(state.worldId,"celestial",node.id);if(node.planet>=0){var body=Bodies[node.planet];node.mu=body.gravitationalParameter;node.radius=body.radius;node.name=body.displayName;}}
             if(!restore)foreach(var body in Bodies)state.bodies.Add(new SurvivalBodyDefinition{body=body.bodyId,stableId=Key(state.worldId,"body",body.bodyId),json=JsonUtility.ToJson(body)});
             Advance(0);
         }
         static string Key(string world,string kind,int id)=>world.Length+":"+world+":"+kind+":"+id;
+        static float ReadRelief(string json){
+            float value=JsonUtility.FromJson<Parameters>(json).Relief;
+            if(!SurvivalServerConfig.ValidTerrainRelief(value))throw new InvalidDataException("Invalid saved terrain relief");
+            return value;
+        }
+        internal static void ScaleRelief(PlanetDefinition body,float ratio){
+            body.terrainHeight*=ratio;
+            // Scale the sea plane as well to keep the same shoreline directions.
+            body.oceanHeight*=ratio;
+        }
+#if UNITY_EDITOR || UNITY_SERVER
+        internal float TerrainRelief=>ReadRelief(State.systemJson);
+        internal void SetTerrainRelief(float value){
+            var parameters=JsonUtility.FromJson<Parameters>(State.systemJson);
+            float ratio=value/parameters.Relief;
+            foreach(var body in Bodies){
+                ScaleRelief(body,ratio);
+                var saved=State.bodies.Find(entry=>entry.body==body.bodyId);
+                saved.json=JsonUtility.ToJson(body);
+            }
+            parameters.terrainRelief=value;
+            State.systemJson=JsonUtility.ToJson(parameters);
+        }
+#endif
         static void Validate(PlanetDefinition d){if(d.bodyId<=0||!SurvivalServerConfig.Finite(d.radius)||d.radius<10||!SurvivalServerConfig.Finite(d.terrainHeight)||!SurvivalServerConfig.Finite(d.gravitationalParameter)||d.gravitationalParameter<=0)throw new InvalidDataException("Invalid canonical universe body");}
         internal static SurvivalUniverse Create(string world,string instance,int seed,PlanetDefinition home,float scale=1){
             if(string.IsNullOrWhiteSpace(world)||string.IsNullOrWhiteSpace(instance)||home==null||!SurvivalServerConfig.Finite(scale)||scale<1||scale>1000)throw new ArgumentException("Invalid universe configuration");
@@ -52,6 +82,7 @@ namespace MassiveArmy.Networking {
         internal static SurvivalUniverse Restore(SurvivalUniverseState state,string world,int seed){
             if(state==null||state.version!=1||state.generator!="kepler-1"||state.worldId!=world||state.seed!=seed||state.bodies==null||state.bodies.Count<1||state.bodies.Count>1536)throw new InvalidDataException("Saved universe identity, version or generator is incompatible");
             var parameters=JsonUtility.FromJson<Parameters>(state.systemJson);if(parameters==null||!SurvivalServerConfig.Finite(parameters.scale)||parameters.scale<1||parameters.scale>1000)throw new InvalidDataException("Invalid saved universe parameters");
+            if(!SurvivalServerConfig.ValidTerrainRelief(parameters.Relief))throw new InvalidDataException("Invalid saved terrain relief");
             var settings=parameters.Create();if(!string.IsNullOrEmpty(state.galaxyJson)){settings.galaxy=ScriptableObject.CreateInstance<GalaxyDefinition>();JsonUtility.FromJsonOverwrite(state.galaxyJson,settings.galaxy);}
             if(state.regions==null||state.regions.Count!=state.bodies.Count)throw new InvalidDataException("Saved universe region ownership is incomplete");
             var ids=new HashSet<int>();foreach(var body in state.bodies)if(body==null||body.body<=0||!ids.Add(body.body)||body.stableId!=Key(world,"body",body.body))throw new InvalidDataException("Invalid saved body identity");
@@ -63,6 +94,7 @@ namespace MassiveArmy.Networking {
         internal static SurvivalUniverse FromManifest(SurvivalUniverseManifest manifest){
             if(manifest==null||manifest.version!=1||string.IsNullOrWhiteSpace(manifest.world)||string.IsNullOrWhiteSpace(manifest.instance)||manifest.system?.Length>16384||manifest.galaxy?.Length>16384||manifest.home?.Length>16384)throw new InvalidDataException("Invalid universe manifest");
             var parameters=JsonUtility.FromJson<Parameters>(manifest.system);if(parameters==null||!SurvivalServerConfig.Finite(parameters.scale)||parameters.scale<1||parameters.scale>1000||parameters.planetCount<1||parameters.planetCount>1536)throw new InvalidDataException("Invalid universe generation parameters");
+            if(!SurvivalServerConfig.ValidTerrainRelief(parameters.Relief))throw new InvalidDataException("Invalid universe generation relief");
             var settings=parameters.Create();if(!string.IsNullOrEmpty(manifest.galaxy)){settings.galaxy=ScriptableObject.CreateInstance<GalaxyDefinition>();JsonUtility.FromJsonOverwrite(manifest.galaxy,settings.galaxy);}
             var home=ScriptableObject.CreateInstance<PlanetDefinition>();JsonUtility.FromJsonOverwrite(manifest.home,home);Validate(home);
             var state=new SurvivalUniverseState{worldId=manifest.world,seed=manifest.seed,homeBody=home.bodyId,systemJson=manifest.system,galaxyJson=manifest.galaxy};

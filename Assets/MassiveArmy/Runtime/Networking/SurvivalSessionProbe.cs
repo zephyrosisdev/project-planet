@@ -179,7 +179,22 @@ namespace MassiveArmy.Networking {
             finishing=true;if(report.factoryRequired&&factoryStartPose.HasValue&&session?.Latest?.self!=null)report.movementMetres=factoryStartPose.Value.Distance(session.Latest.self.pose);StopFactoryProbe();StopInteriorProbe();StopCombatProbe();StopDockProbe();StopCampProbe();StopNatureProbe();report.error=error??"";report.status=success?"PASS":"FAIL";
             DisposePerformanceProbe();
             if(!ReferenceEquals(observedChat,null))observedChat.TextReceived-=ChatMessage;
-            try{if(session!=null){report.cleanupRequested=true;await session.Disconnect(false);}}
+            try{
+                if(session!=null){
+#if UNITY_SERVER
+                    var savePath=report.dedicated?session.Config?.savePath:null;
+#endif
+                    report.cleanupRequested=true;
+                    await session.Disconnect(false);
+#if UNITY_SERVER
+                    // Probe runners inspect and copy disposable XML fixtures. Exercise
+                    // recovery before materializing the final state for their assertions.
+                    if(success&&savePath!=null&&SurvivalNetworkSession.DiagnosticPath(savePath)){
+                        using(var recovered=new IndustrialAuthority(IndustrialAuthority.Load(savePath),savePath))recovered.Save();
+                    }
+#endif
+                }
+            }
             catch(Exception e){report.status="FAIL";report.error+=" Cleanup: "+e.Message;}
             Write();Debug.Log("Survival session probe: "+report.status+" "+report.error);Application.Quit(report.status=="PASS"?0:1);
         }

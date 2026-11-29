@@ -42,9 +42,10 @@ namespace MassiveArmy.Planetary {
         }
         internal void ApplyNetworkShipView(Double3 ship,Quaternion rotation,MassiveArmy.Industrial.ShipAssembly modules,int seat,float viewPitch,float viewYaw){
             var cockpit=modules?.modules.Find(m=>m.definition=="cockpit");var localRotation=cockpit==null?Quaternion.identity:Quaternion.Euler(0,cockpit.pose.yaw,0);
-            var centre=cockpit==null?new Vector3(0,-1,30):new Vector3((float)cockpit.pose.x,(float)cockpit.pose.y,(float)cockpit.pose.z);
-            var eye=centre+localRotation*new Vector3(0,-.5f,1);var feet=centre+localRotation*new Vector3(0,-1.7f,0);
-            if(seat>=0){var crew=MassiveArmy.Industrial.SurvivalShipAuthority.SeatFeet(modules,seat);feet=new Vector3((float)crew.x,(float)crew.y,(float)crew.z);eye=feet+Vector3.up*1.7f;localRotation=Quaternion.identity;}
+            var crew=MassiveArmy.Industrial.SurvivalShipAuthority.SeatFeet(modules,seat);
+            var feet=new Vector3((float)crew.x,(float)crew.y,(float)crew.z);
+            var eye=PlanetSpacecraft.PilotEyeInShip(cockpit);
+            if(seat>=0){eye=feet+Vector3.up*1.7f;localRotation=Quaternion.identity;}
             station=null;attached=false;position=ship+Double3.Rotate(rotation,new Double3(feet));forward=rotation*localRotation*Vector3.forward;pitch=viewPitch;
             origin.Anchor(surface.Definition.position.Add(ship+Double3.Rotate(rotation,new Double3(eye))));body.position=origin.RenderPosition(surface.Definition.position.Add(position));body.rotation=rotation*localRotation;
             camera.transform.SetPositionAndRotation(Vector3.zero,rotation*localRotation*Quaternion.Euler(viewPitch,viewYaw,0));

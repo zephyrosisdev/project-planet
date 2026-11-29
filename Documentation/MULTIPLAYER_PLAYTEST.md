@@ -105,6 +105,14 @@ Use `RunServer-LargeWorld.bat` for a separate 100x test world with time controls
 friends save retains its recorded scale. `RunSinglePlayer-LargeWorld.bat` uses a
 separate offline slot. See SHARED_WORLD_PRESETS.md for authoring/export details.
 
+The 100x server launcher defaults `terrainReliefMultiplier` to `6.6` in
+`server.large-100.json`. This gives the most rugged planet in the friends world
+about 20 km of peak-to-trough relief. On first startup with the new target, the
+server replays its journal, writes an `industry.xml.before-terrain-relief-*.xml`
+backup beside the save, and relocates landed ships and surface objects before
+opening the lobby. Keep the existing server config and use the matching client
+build. Set the value to `0` to keep the relief already recorded in a save.
+
 ## Join
 
 **F4** opens the full crafting browser: search, categories, ingredient filter,
@@ -298,8 +306,9 @@ backtick or Escape to close it. Commands are case-insensitive.
 - `give item "stone axe" "1"` adds a known item to your own inventory. Item IDs
   such as `stone-axe` are also accepted. Inventory capacity still applies.
 - `whoami` shows your authenticated player ID in multiplayer.
+- `world save` starts a multiplayer world checkpoint. The server log confirms completion.
 
-Single Player permits both cheats. To enable them for selected multiplayer
+Single Player permits both cheats. To enable server console commands for selected multiplayer
 players, copy their IDs from `whoami` and start the server from the same
 PowerShell window where you set the environment variable:
 
@@ -311,6 +320,11 @@ $env:SURVIVAL_CONSOLE_ADMINS = 'your-player-id,second-player-id'
 Multiplayer god mode ends on disconnect. Single Player god mode ends when
 the save is closed. It protects health while the survival meters continue
 to change.
+
+The dedicated server creates its initial checkpoint when the world is first
+created. After that, checkpoints run every real-time hour or on `world save`.
+A manual save restarts the hourly timer. The recovery journal records changes
+between checkpoints, including on player disconnect and server shutdown.
 
 ## Ship droids and cargo
 

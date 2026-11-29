@@ -20,6 +20,33 @@ namespace MassiveArmy.Networking {
                 authority=new IndustrialAuthority(world,path);session.authority=authority;session.Config=new SurvivalServerConfig();session.peers[1]=peer;session.peers[2]=crew;session.connectedActors.Add(1);session.connectedActors.Add(2);
                 var facing=q*Vector3.forward;peer.motion.forwardX=crew.motion.forwardX=facing.x;peer.motion.forwardY=crew.motion.forwardY=facing.y;peer.motion.forwardZ=crew.motion.forwardZ=facing.z;
                 var ramp=session.Interior(ship,layout);var ownerFoot=ShipModules.P(0,ramp.rampFootY+.05,-52);var guestFoot=ShipModules.P(2,ramp.rampFootY+.05,-52);
+                var cockpit=layout.modules.Find(m=>m.definition=="cockpit");
+                var backrest=PlanetSpacecraft.PilotInteractionPoint(cockpit);
+                var backrestPoint=SurvivalVehicleSimulation.Position(backrest);
+                var eye=PlanetSpacecraft.PilotEyeInShip(cockpit);
+                check(Math.Abs(eye.z-cockpit.pose.z)<.001&&ramp.contacts.RayBlocked(1,backrestPoint-new Double3(0,0,1),backrestPoint),
+                    "Pilot camera centres on the chair and the interact point is on the solid backrest");
+                var turnedCockpit=new ShipModuleRecord{pose=ShipModules.P(4,2,20,90)};
+                eye=PlanetSpacecraft.PilotEyeInShip(turnedCockpit);
+                var turnedBackrest=PlanetSpacecraft.PilotInteractionPoint(turnedCockpit);
+                check(Math.Abs(eye.x-4)<.001&&Math.Abs(eye.z-20)<.001&&Math.Abs(turnedBackrest.x-3.5)<.001&&Math.Abs(turnedBackrest.z-20)<.001,
+                    "Rotated cockpit modules carry their seat view and interaction points with their geometry");
+                var airborneShip=ship.Copy();airborneShip.landed=false;
+                var airborneInterior=new SurvivalShipInteriorModel(layout,airborneShip);
+                var edge=new SurvivalMotion{pose=new FramePose{body=1,frame=ship.entity,x=-.25,y=-3.15,z=30.63},forwardZ=1};
+                for(int tick=0;tick<300;tick++)SurvivalShipInteriorModel.Step(edge,default,1f/30,7,airborneInterior);
+                check(edge.grounded&&Math.Abs(edge.pose.y+3.15)<.01&&edge.verticalSpeed==0,
+                    $"The capsule settles at the chair edge in an airborne ship (y={edge.pose.y:F3}, fall speed={edge.verticalSpeed:F2})");
+                edge.pose.z=31.02;
+                for(int tick=0;tick<30;tick++)SurvivalShipInteriorModel.Step(edge,default,1f/30,7,airborneInterior);
+                check(edge.grounded&&Math.Abs(edge.pose.y+3.95)<.01,
+                    "Walking clear of the chair footprint returns the player to the cockpit floor");
+                var backrestLanding=new SurvivalMotion{
+                    pose=new FramePose{body=1,frame=ship.entity,x=.2,y=-1.95,z=29.3},forwardZ=1,verticalSpeed=-2
+                };
+                for(int tick=0;tick<90;tick++)SurvivalShipInteriorModel.Step(backrestLanding,default,1f/30,7,airborneInterior);
+                check(backrestLanding.grounded&&Math.Abs(backrestLanding.pose.y+2.1)<.01&&backrestLanding.verticalSpeed==0,
+                    "Landing near the thin backrest edge establishes a stable support contact");
                 owner.pose=SurvivalShipInteriorModel.World(ship,ownerFoot);guest.pose=SurvivalShipInteriorModel.World(ship,guestFoot);var beforeBoard=owner.pose;
                 check(session.BoardPassenger(crew,ship.entity)!=null&&session.BoardPassenger(peer,ship.entity)==null,"Boarding requires invitation while the owner can enter their own ship as a walker");
                 check(peer.motion.interior&&peer.motion.pose.frame==ship.entity&&owner.pose.frame==0&&owner.pose.Distance(Actor(session,peer.motion))<1e-7,"Controlled walking uses a stable ship frame while industrial authority retains canonical body coordinates");

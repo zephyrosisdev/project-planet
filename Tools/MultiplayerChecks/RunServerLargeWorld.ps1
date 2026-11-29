@@ -21,6 +21,9 @@ if(Test-Path -LiteralPath $output){
 $launch=Get-Content -Raw -LiteralPath $output|ConvertFrom-Json
 $launch|Add-Member -NotePropertyName allowTestTimeControls -NotePropertyValue $true -Force
 $launch|Add-Member -NotePropertyName testTimeScale -NotePropertyValue 1 -Force
+if($Multiplier -eq 100 -and $null -eq $launch.PSObject.Properties['terrainReliefMultiplier']){
+    $launch|Add-Member -NotePropertyName terrainReliefMultiplier -NotePropertyValue 6.6
+}
 foreach($need in @('hungerEnabled','thirstEnabled')){
     if($null -eq $launch.PSObject.Properties[$need]){
         $launch|Add-Member -NotePropertyName $need -NotePropertyValue $false
@@ -29,7 +32,7 @@ foreach($need in @('hungerEnabled','thirstEnabled')){
 $launch|ConvertTo-Json -Depth 16|Set-Content -LiteralPath $output -Encoding utf8
 if($PrepareOnly){Write-Output $output;exit 0}
 if(!(Test-Path -LiteralPath $ServerExe)){throw 'Dedicated server executable missing'}
-Write-Host "Starting separate world $world at $Multiplier`x. The original configuration/save is unchanged. Existing large-world saves retain their recorded definitions."
+Write-Host "Starting world $world at $Multiplier`x planet scale. Terrain relief target: $($launch.terrainReliefMultiplier) (0 keeps the saved value)."
 $extra=@()
 if($EnableHunger){$extra+='-enable-hunger'}
 Write-Host ("Hunger enabled: "+($launch.hungerEnabled -or $EnableHunger)+". Thirst enabled: "+$launch.thirstEnabled)

@@ -26,12 +26,32 @@ namespace MassiveArmy.Networking {
             motion.viewYaw=Mathf.Clamp(motion.viewYaw+input.lookX,-100,100);motion.pitch=Mathf.Clamp(motion.pitch-input.lookY,-60,60);
             var forward=SurvivalVehicleSimulation.Rotation(state)*Vector3.forward;motion.forwardX=forward.x;motion.forwardY=forward.y;motion.forwardZ=forward.z;motion.sequence=input.sequence;
         }
-        void PredictMotion(SurvivalMotion motion,SurvivalInput input,float dt){
+        void PredictMotionDuringReplay(SurvivalMotion motion,SurvivalInput input,float dt)=>PredictMotion(motion,input,dt,true);
+        void PredictMotion(SurvivalMotion motion,SurvivalInput input,float dt,bool replaying=false){
             motion.tick++;double end=StationTime(motion),start=end-Config.testTimeScale*dt;
-            for(int substep=0;substep<Config.testTimeScale;substep++){double time=start+(substep+1)*dt;universe?.Advance(time);PredictMotionStep(motion,input.Substep(substep),dt,time);}
+            for(int substep=0;substep<Config.testTimeScale;substep++){
+                double time=start+(substep+1)*dt;
+                // Surface walking and ramp contact use body-relative geometry.
+                // During replay only publish the final orbital state, unless we
+                // enter a mode that needs the moving frames during simulation.
+                if(!replaying||!SurfaceWalking(motion))universe?.Advance(time);
+                PredictMotionStep(motion,input.Substep(substep),dt,time);
+            }
+        }
+        static bool SurfaceWalking(SurvivalMotion motion)=>SurvivalPrediction.IsWalking(motion)&&!motion.interior&&motion.ship==null;
+        void FinishPredictionReplay(SurvivalMotion motion){
+            if(universe?.Galaxy!=null&&SurfaceWalking(motion)){
+                double time=StationTime(motion);
+                if(universe.Galaxy.Time!=time)universe.Advance(time);
+                SyncPredictionBody(ClientSimulationDefinition);
+            }
+        }
+        void SyncPredictionBody(PlanetDefinition definition){
+            var canonical=universe?.Definition(definition.bodyId);
+            if(canonical!=null){definition.position=canonical.position;definition.velocity=canonical.velocity;}
         }
         void PredictMotionStep(SurvivalMotion motion,SurvivalInput input,float dt,double time){evaPredictionTime=time;
-            var definition=ClientSimulationDefinition;var canonical=universe?.Definition(definition.bodyId);if(canonical!=null){definition.position=canonical.position;definition.velocity=canonical.velocity;}var surface=new PlanetSurface(definition);
+            var definition=ClientSimulationDefinition;SyncPredictionBody(definition);var surface=new PlanetSurface(definition);
             if(motion.ship!=null){var state=motion.ship;bool pilot=latest.vitals.controlledShip==state.entity;if(pilot&&state.landed)input.jump=false;var layout=latest.pilotedShip;if(layout==null||layout.id!=state.entity)clientShipAssemblies.TryGetValue(state.entity,out layout);if(state.owner==ActorId&&layout!=null&&!string.IsNullOrEmpty(state.physics))SimulateShip(state,layout,definition,pilot?input:default,dt,time);else {state.pose.x+=state.velocityX*dt;state.pose.y+=state.velocityY*dt;state.pose.z+=state.velocityZ*dt;}if(motion.vehicle!=null){VehicleSimulation(motion.vehicle,motion.vehicleDefinition,surface).Step(motion.vehicle,input,dt,clientMachines.Values);FollowVehicle(motion,motion.vehicle,input);}else if(motion.interior)PredictInterior(motion,input,dt);else FollowShip(motion,state,input,pilot);}
             else if(motion.vehicle!=null){VehicleSimulation(motion.vehicle,motion.vehicleDefinition,surface).Step(motion.vehicle,input,dt,clientMachines.Values);FollowVehicle(motion,motion.vehicle,input);}
             else {StepWalking(motion,input,surface,dt,latest.self.dose>=50?4:latest.self.dose>=25?6:Config.walkSpeed,false);PredictRampBoarding(motion);}

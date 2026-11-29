@@ -165,6 +165,45 @@ class Program {
  recoveredPorts.creativeMode=true;var moduleFeed=new IndustrialMachine{id=recoveredPorts.AllocateId(),owner=1,definition="store",pose=new FramePose{body=1,y=100000,z=12}};var moduleReceive=new IndustrialMachine{id=recoveredPorts.AllocateId(),owner=1,definition="store",pose=new FramePose{body=1,y=100000,z=-12}};moduleFeed.input.Add("copper-bar",3,17);recoveredPorts.machines.AddRange(new[]{moduleFeed,moduleReceive});Check(recoveredPorts.Execute(1,C(1,"belt",moduleFeed.id,portId)).accepted&&recoveredPorts.Execute(1,C(2,"belt",portId,moduleReceive.id)).accepted,"Construction module buffers connect their input and output to real conveyor lanes");for(int n=0;n<500;n++)recoveredPorts.Step();Check(moduleReceive.input.Count("copper-bar")==3&&moduleReceive.input.ActivityOf("copper-bar",3)==17&&recoveredPorts.Machine(portId).input.Used==0,"Manufactured items traverse a module socket buffer without loss or duplication");
  var indexWorld=new IndustrialWorld();var removedMachine=new IndustrialMachine{id=indexWorld.AllocateId(),definition="store"};indexWorld.machines.Add(removedMachine);Check(ReferenceEquals(indexWorld.Machine(removedMachine.id),removedMachine),"Machine lookup caches authoritative records");indexWorld.machines.Remove(removedMachine);var replacementMachine=new IndustrialMachine{id=indexWorld.AllocateId(),definition="store"};indexWorld.machines.Add(replacementMachine);Check(indexWorld.Machine(removedMachine.id)==null&&ReferenceEquals(indexWorld.Machine(replacementMachine.id),replacementMachine),"Replacing machinery without changing the count cannot retain stale endpoint identities");
  var safeServiceRoute=IndustrialCablePath.WithSocketClearance(splineFrom,splineTo,"water",routeNodes);Check(safeServiceRoute.Count==routeNodes.Count+2&&IndustrialCablePath.MaximumUserAnchors==8&&IndustrialCablePath.MaximumAnchors==10,"Socket clearance preserves eight user routing points plus two explicit exit anchors");var serviceFirst=safeServiceRoute[0];var serviceLast=safeServiceRoute[safeServiceRoute.Count-1];Check(Math.Abs(Math.Sqrt(serviceFirst.x*serviceFirst.x+serviceFirst.y*serviceFirst.y+serviceFirst.z*serviceFirst.z)-Math.Sqrt(serviceLast.x*serviceLast.x+serviceLast.y*serviceLast.y+serviceLast.z*serviceLast.z))<.001,"Service connections leave both machines at a shared clear overhead level");
+ var checkpointWorld=new IndustrialWorld();
+ string checkpointPath=Path.GetFullPath("TestResults/Industrial/checkpoint-"+Guid.NewGuid().ToString("N")+".xml");
+ using(var checkpoint=new IndustrialAuthority(checkpointWorld,checkpointPath)){
+     checkpoint.Save();
+     void AddChunk(string key){
+         var pose=new FramePose{body=1,y=100000};
+         var chunk=new SurvivalNatureChunk{key=key};
+         chunk.nodes.Add(new SurvivalNatureNode{id=checkpointWorld.nextId,kind="pebbles",pose=pose,home=pose,health=1,remaining=5});
+         checkpoint.InitializeNatureChunk(chunk);
+     }
+     AddChunk("before");
+     checkpoint.BeginCheckpoint();
+     AddChunk("during");
+     checkpointWorld.natureNodes[0].remaining=1; // Unjournalled mutation must stay out of the captured save.
+     Check(System.Threading.SpinWait.SpinUntil(()=>File.Exists(checkpointPath+".bak"),TimeSpan.FromSeconds(10)),"Background checkpoint published atomically");
+     IndustrialWorld RecoverCopy(){
+         string copy=checkpointPath+".recovery";
+         File.Copy(checkpointPath,copy,true);
+         using(var input=new FileStream(checkpointPath+".journal",FileMode.Open,FileAccess.Read,FileShare.ReadWrite))
+         using(var output=File.Create(copy+".journal"))input.CopyTo(output);
+         return IndustrialAuthority.Load(copy);
+     }
+     long fullJournal=new FileInfo(checkpointPath+".journal").Length;
+     var beforeCompaction=RecoverCopy();
+     Check(beforeCompaction.natureNodes.Count==2&&beforeCompaction.natureNodes[0].remaining==5,"Stable snapshot plus full journal recovers both resource chunks exactly once");
+     Check(System.Threading.SpinWait.SpinUntil(()=>{checkpoint.CompleteCheckpoint();return new FileInfo(checkpointPath+".journal").Length<fullJournal;},TimeSpan.FromSeconds(10)),"Compaction removes only the captured journal prefix");
+     var afterCompaction=RecoverCopy();
+     Check(IndustrialAuthority.Snapshot(afterCompaction)==IndustrialAuthority.Snapshot(beforeCompaction),"Recovery is identical after retaining only the journal tail");
+     AddChunk("after");
+     checkpoint.SeedSurfaceDeposit(new SurfaceDeposit{pose=new FramePose{body=1,y=100000},resource="stone",remaining=new MaterialLot{litres=50}});
+ }
+ string recoveryJournal=checkpointPath+".journal";
+ long completeJournalBytes=new FileInfo(recoveryJournal).Length;
+ File.AppendAllText(recoveryJournal,new string('A',8195));
+ var replayedCheckpoint=IndustrialAuthority.Load(checkpointPath);
+ Check(replayedCheckpoint.natureChunks.Count==3,"The compacted journal accepts and recovers subsequent updates");
+ Check(replayedCheckpoint.deposits.Count==1&&replayedCheckpoint.nextId>replayedCheckpoint.deposits[0].id,
+     "Seed deposits and their allocated IDs recover without an extra checkpoint");
+ Check(new FileInfo(recoveryJournal).Length==completeJournalBytes,"Recovery removes an interrupted journal entry across buffer boundaries");
  MiningWorkflowChecks.Run(Check);RespawnChecks.Run(Check);InventorySlotChecks.Run(Check);
  Console.WriteLine("Checks passed: "+checks);
  }

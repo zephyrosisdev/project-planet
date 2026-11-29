@@ -30,9 +30,15 @@ namespace MassiveArmy.Industrial {
                 networkActor=actor;networkSequence=sequence;
                 try{
                     string error=action();
-                    if(error==null){var who=World.Actor(actor);Append(new IndustrialJournalEntry{survivalCheckpoint=true,survival=World.multiplayer,actors=new List<IndustrialActorCheckpoint>{new IndustrialActorCheckpoint{id=actor,pose=who.pose,health=who.health,collisionRadius=who.collisionRadius,vehicleObstacle=who.vehicleObstacle,vehicleObstacleRadius=who.vehicleObstacleRadius}}});}
+                    if(error==null)PersistSurvivorState(actor);
                     return error;
                 }finally{networkActor=networkSequence=0;}
+            }
+        }
+        internal void PersistSurvivorState(long actor){
+            lock(gate){
+                var who=World.Actor(actor);
+                Append(new IndustrialJournalEntry{survivalCheckpoint=true,survival=World.multiplayer,actors=new List<IndustrialActorCheckpoint>{new IndustrialActorCheckpoint{id=actor,pose=who.pose,health=who.health,collisionRadius=who.collisionRadius,vehicleObstacle=who.vehicleObstacle,vehicleObstacleRadius=who.vehicleObstacleRadius}}});
             }
         }
         // Persist new identities before accepting any transactions referring to them.
@@ -66,7 +72,7 @@ namespace MassiveArmy.Industrial {
     [Serializable] public sealed class SurvivalRegistration {public SurvivalPlayerRecord player;public string worldId,instanceId;public int seed;}
     [Serializable] public sealed class SurvivalServerConfig {
         public string AuthenticationProfile(){using(var hash=System.Security.Cryptography.SHA256.Create())return "server_"+BitConverter.ToString(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(instanceId))).Replace("-","").Substring(0,23);}
-        public const int Protocol=13;public const string Content="survival-10";
+        public const int Protocol=14;public const string Content="survival-10";
         public bool hungerEnabled=true;
         public bool thirstEnabled=true;
         public bool allowTestTimeControls=false;public int testTimeScale=1;
@@ -75,6 +81,8 @@ namespace MassiveArmy.Industrial {
         public string worldId="survival",instanceId="region-1",displayName="Synthetic Front",region="",environment="production",savePath="";
         public int maxPlayers=100,tickRate=30,snapshotRate=10,seed=73129,packetBytesPerSecond=65536;
         public float systemSizeMultiplier=0;public string worldPresetPath="";
+        public float terrainReliefMultiplier;
+        internal static bool ValidTerrainRelief(float value)=>Finite(value)&&value>=1&&value<=10;
         public double surfaceRadius=500,shipRadius=5000,proxyRadius=100000,hysteresis=100;
         public double walkSnap=3,vehicleSnap=10,shipSnap=50,walkSpeed=7;
         // Zero selects the built-in tolerance, including for older configs and servers.
@@ -90,6 +98,7 @@ namespace MassiveArmy.Industrial {
             if(!ValidTestTimeScale(testTimeScale)||!allowTestTimeControls&&testTimeScale!=1)throw new ArgumentException("Test time scale must be 1, 2, 4 or 8; enable allowTestTimeControls for accelerated time");
             if(string.IsNullOrWhiteSpace(worldId)||string.IsNullOrWhiteSpace(instanceId)||worldId.Length>64||instanceId.Length>64)throw new ArgumentException("World and instance IDs are required (maximum 64 characters)");
             if(!Finite(systemSizeMultiplier)||systemSizeMultiplier!=0&&(systemSizeMultiplier<1||systemSizeMultiplier>1000))throw new ArgumentException("System scale must be 1–1000, or 0 to inherit the shared preset");
+            if(terrainReliefMultiplier!=0&&!ValidTerrainRelief(terrainReliefMultiplier))throw new ArgumentException("Terrain relief multiplier must be 1–10, or 0 to keep the world's saved relief");
             if(worldPresetPath?.Length>4096)throw new ArgumentException("World preset path is too long");
             if(maxPlayers<1||maxPlayers>149)throw new ArgumentOutOfRangeException(nameof(maxPlayers),"Relay capacity must leave room for the allocating server (1–149 clients)");
             if(tickRate<10||tickRate>60||snapshotRate<1||snapshotRate>tickRate)throw new ArgumentException("Invalid tick/snapshot rates");

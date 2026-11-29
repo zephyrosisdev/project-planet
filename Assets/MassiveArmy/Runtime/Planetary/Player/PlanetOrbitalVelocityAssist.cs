@@ -38,7 +38,21 @@ namespace MassiveArmy.Planetary {
             if(heldRadius>0){double r=radial.Magnitude;double climb=Math.Max(-100,Math.Min(100,(heldRadius-r)*.1));target+=radial*(climb/Math.Max(1,r));}
             return target;
         }
-        internal static Double3 OrbitVelocityImpulse(Double3 target,Double3 velocity,double acceleration,double dt){var error=target-velocity;double length=error.Magnitude;return error*(Math.Min(length,acceleration*dt)/Math.Max(length,1e-12));}
+        internal static Double3 OrbitVelocityImpulse(Double3 radial,Double3 target,Double3 velocity,double acceleration,double dt){
+            var error=target-velocity;
+            double budget=acceleration*dt;
+            double length=error.Magnitude;
+            if(length<=budget)return error;
+
+            // During acquisition the orbital speed deficit can be many km/s.
+            // Spend thrust on radial control first so the ship can arrest a fall.
+            var up=radial*(1/radial.Magnitude);
+            double radialError=CruiseDot(error,up);
+            double radialImpulse=Math.Max(-budget,Math.Min(budget,radialError));
+            double remaining=Math.Sqrt(Math.Max(0,budget*budget-radialImpulse*radialImpulse));
+            var lateralError=error-up*radialError;
+            return up*radialImpulse+lateralError*Math.Min(1,remaining/Math.Max(1e-12,lateralError.Magnitude));
+        }
         bool OrbitReference(out Double3 radial,out Double3 relativeVelocity,out double radius,out double mu,out string name){
             radial=relativeVelocity=new Double3();radius=mu=0;name="";
             if(Landed||Docked||Docking||AutoFlightActive){OrbitalVelocityAssistStatus="Unavailable while landed, docking or in automatic flight";return false;}
@@ -60,9 +74,11 @@ namespace MassiveArmy.Planetary {
             if(FlightAssistEnabled)SetFlightAssistance(false);
             // Ordinary bounded thruster impulse; no teleport or instantaneous speed set.
             double acceleration=(simulationOnly?(boost?simulationLimits.boostAcceleration:simulationLimits.acceleration):(boost?OrbitalVelocityAssistBoostAcceleration:OrbitalVelocityAssistAcceleration))*ShipThrustScale;
-            pose.linearVelocity+=OrbitVelocityImpulse(target,relativeVelocity,acceleration,dt);orbitHoldBoost=boost;
+            pose.linearVelocity+=OrbitVelocityImpulse(radial,target,relativeVelocity,acceleration,dt);orbitHoldBoost=boost;
             thrust=Vector3.zero;OrbitalVelocityAssistActive=true;OrbitalVelocityTargetSpeed=target.Magnitude;
-            OrbitalVelocityAssistStatus=$"{name} · {(boost?"BOOST · ":"")}target {FormatFlightSpeed(OrbitalVelocityTargetSpeed)} · Δv {FormatFlightSpeed(remaining)}"+(OrbitalVelocityHoldEnabled?$"\nHOLD ALT {Distance(OrbitalVelocityHoldRadius-orbitHoldBodyRadius)}":"");
+            bool acquiring=OrbitalVelocityHoldEnabled&&(remaining>5||Math.Abs(radial.Magnitude-OrbitalVelocityHoldRadius)>15);
+            string phase=OrbitalVelocityHoldEnabled?(acquiring?"ACQUIRING · ":"HOLDING · "):"";
+            OrbitalVelocityAssistStatus=$"{name} · {phase}{(boost?"BOOST · ":"")}target {FormatFlightSpeed(OrbitalVelocityTargetSpeed)} · Δv {FormatFlightSpeed(remaining)}"+(OrbitalVelocityHoldEnabled?$"\nHOLD ALT {Distance(OrbitalVelocityHoldRadius-orbitHoldBodyRadius)}":"");
         }
     }
 }

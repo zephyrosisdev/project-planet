@@ -23,7 +23,43 @@ namespace MassiveArmy.Networking {
                 var parked=ship.Copy();parked.entity=998;parked.pose=new FramePose{body=1,x=0,y=session.universe.Definition(1).radius+1000000};parked.physics=JsonUtility.ToJson(new PlanetShipSimulationSnapshot{pose=new SpacePose{position=SurvivalVehicleSimulation.Position(parked.pose),rotation=Quaternion.identity},assist=false});world.multiplayer.ships.Add(parked);var sleeping=parked.physics;session.StepServerShips(1f/30);
                 check(parked.physics==sleeping,"Unoccupied distant regions allocate no detailed ship simulation while occupied planets remain independently owned");
                 peer.regionBody=1;session.PublishRegion(1,peer,target);check(peer.regionBody==target&&peer.visible.Count==0,"Region changes restart per-client subscriptions without transferring simulation ownership");
+                CheckProgradeAfterJump(session.universe,check);
             }finally{session.authority=null;store?.Dispose();session.DisposeUniverse();DestroyImmediate(go);}
+        }
+
+        static void CheckProgradeAfterJump(SurvivalUniverse universe,Action<bool,string> check){
+            var galaxy=universe.Galaxy;
+            var home=universe.Definition(1);
+            int homeSystem=galaxy.Nodes[galaxy.NodeFor(home)].system;
+            var destination=Array.Find(universe.Bodies,b=>galaxy.Nodes[galaxy.NodeFor(b)].system!=homeSystem);
+            check(destination!=null,"Prograde regression fixture has a destination in another system");
+
+            var localPosition=new Double3(0,destination.radius+500.125,0);
+            var localVelocity=new Double3(3.125,-.5,12);
+            var departurePosition=localPosition;
+            var departureVelocity=localVelocity;
+            universe.Reframe(destination.bodyId,home.bodyId,ref departurePosition,ref departureVelocity);
+            using var inbound=new PlanetSpacecraft(home,null,(a,b,q)=>true,galaxy,universe.Bodies);
+            using var arrived=new PlanetSpacecraft(destination,null,(a,b,q)=>true,galaxy,universe.Bodies);
+            inbound.RestoreSimulation(new PlanetShipSimulationSnapshot{pose=new SpacePose{position=departurePosition,linearVelocity=departureVelocity,rotation=Quaternion.identity}});
+            arrived.RestoreSimulation(new PlanetShipSimulationSnapshot{pose=new SpacePose{position=localPosition,linearVelocity=localVelocity,rotation=Quaternion.identity}});
+            inbound.FlightReference(out _,out var before,out _,out var beforeName);
+            arrived.FlightReference(out _,out var after,out _,out var afterName);
+            check(beforeName==afterName&&(before-after).Magnitude<1e-7&&
+                PlanetFlightInstrumentMath.TryProgradeDirection(before,Quaternion.identity,out var beforeDirection)&&
+                PlanetFlightInstrumentMath.TryProgradeDirection(after,Quaternion.identity,out var afterDirection)&&
+                (beforeDirection-afterDirection).sqrMagnitude<1e-10f,
+                "The cockpit uses the same destination-relative prograde before and after a distant system handoff");
+
+            int node=galaxy.NodeFor(destination);
+            galaxy.Current[node]=new CelestialState{position=new Double3(1e20,1e20,-1e20),velocity=new Double3(1e17,1e17,1e17)};
+            arrived.FlightReference(out var preciseRadial,out var preciseVelocity,out _,out _);
+            check((preciseRadial-localPosition).Magnitude==0&&(preciseVelocity-localVelocity).Magnitude==0,
+                "A distant frame preserves small local altitude and velocity offsets");
+            check(PlanetFlightInstrumentMath.TryProgradeDirection(new Double3(1e24,0,1e24),Quaternion.Euler(0,45,0),out var forward)&&
+                (forward-Vector3.forward).sqrMagnitude<1e-10f&&
+                !PlanetFlightInstrumentMath.TryProgradeDirection(new Double3(.25,0,0),Quaternion.identity,out _),
+                "Prograde normalizes before converting to floats and hides for near-zero speed");
         }
     }
 }

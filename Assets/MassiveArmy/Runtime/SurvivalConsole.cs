@@ -33,13 +33,13 @@ namespace MassiveArmy
         bool oldVisibility;
         int openedFrame;
 
-        internal SurvivalConsole(Transform parent, Func<string, string> execute)
+        internal SurvivalConsole(Transform parent, Func<string, string> execute, bool multiplayer = false)
         {
             this.execute = execute;
             ui = new RtsUiController(parent, Build, () => { }, () => false);
             ui.SetSortOrder(100);
             ui.Attach();
-            Write("god  |  give item \"item name\" \"amount\"  |  whoami");
+            Write("god  |  give item \"item name\" \"amount\"  |  whoami" + (multiplayer ? "  |  world save" : ""));
         }
 
         void Build(VisualElement root)
@@ -236,14 +236,14 @@ namespace MassiveArmy.Networking
             if (!Online || closing || HeadlessProbeClient || clientWorld?.Ready != true) return;
             var keys = Keyboard.current;
             if (networkConsole == null && keys?.backquoteKey.wasPressedThisFrame == true)
-                networkConsole = new SurvivalConsole(transform, SubmitConsole);
+                networkConsole = new SurvivalConsole(transform, SubmitConsole, multiplayer: true);
             networkConsole?.Tick(!(chat?.BlockGameplay ?? false) && !CraftingTextCaptured, keys);
         }
 
         string SubmitConsole(string command)
         {
             if (SurvivalConsole.Is(command, "whoami")) return "Player ID: " + services?.ConsolePlayerId;
-            if (latest?.self?.health <= 0) return "Respawn before using cheats";
+            if (latest?.self?.health <= 0 && !SurvivalConsole.Is(command, "world save")) return "Respawn before using cheats";
             if (consoleRequests.Count >= 16) return "Waiting for server replies";
             var action = new SurvivalAction { kind = "console", item = command };
             Submit(action);
@@ -269,6 +269,12 @@ namespace MassiveArmy.Networking
             }
 
             if (!consoleAdmins.Contains(peer.record.identity)) return "Server console permission required. Use whoami to get your Player ID.";
+            if (SurvivalConsole.Is(command, "world save"))
+            {
+                var error = QueueWorldSave(Time.realtimeSinceStartupAsDouble);
+                if (error == null) feedback = "World save queued. The server log confirms completion.";
+                return error;
+            }
             serverItems ??= PersonalItemCatalogue.Load();
             return SurvivalConsole.Execute(authority, peer.record.actor, serverItems, command, out feedback);
         }

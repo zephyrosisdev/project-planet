@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Collections.Generic;
 using System.Text;
+using System.Threading.Tasks;
 using System.Xml.Serialization;
 
 namespace MassiveArmy.Industrial {
@@ -10,7 +11,7 @@ namespace MassiveArmy.Industrial {
     [Serializable] public sealed class IndustrialJournalEntry {
         public SurvivalStationState stationDeployment;
         public List<SurvivalNatureFrame> natureFrames;public SurvivalCampState campInitialization;public SurvivalNatureChunk natureInitialization;public SurvivalNatureStrike natureStrike;public SurvivalDroidReceipt droidReceipt;
-        public SurvivalWeaponAttack weaponAttack;public SurvivalRegistration registration;public SurvivalUniverseState universe;
+        public SurvivalWeaponAttack weaponAttack;public SurvivalRegistration registration;public SurvivalUniverseState universe;public SurfaceDeposit seededDeposit;
         public long networkActor,networkSequence;public bool survivalCheckpoint;public SurvivalSessionState survival;public TribeCombatDamage playerCombat;public List<InventoryDropPosition> dropPositions;public InventoryTransaction inventory;public RespawnTransaction respawn;public long serial,actor,allocatedId,vehicleId;public FramePose vehiclePose;public FramePose actorPose;public IndustrialCommand command;public int steps,buildBody,stoneCost;public string buildJson,constructionItem;public int constructionCount;public double constructionActivity;public List<IndustrialConstructionSource> constructionSources;public bool constructionRefund,typedConstruction,kitRules,resourceRules,resourcePayment;public List<ItemStack> constructionPayment;public List<IndustrialMount> mounts;public List<IndustrialActorCheckpoint> actors;public List<IndustrialPowerEnvironment> powerEnvironments;public List<IndustrialHaulObstacle> haulObstacles;public bool logisticsRules;public List<IndustrialModulePorts> logisticsPorts;public bool miningWorkflowEnabled;public IndustrialWasteSite wasteSite;public IndustrialHaulReplan haulReplan;public List<IndustrialDepositProjection> depositProjections;
     }
     /// <summary>One authoritative writer. A flushed journal entry precedes each mutation.</summary>
@@ -22,8 +23,9 @@ namespace MassiveArmy.Industrial {
         static readonly XmlSerializer entrySerializer=new XmlSerializer(typeof(IndustrialJournalEntry));
         public IndustrialAuthority(IndustrialWorld world,string savePath=null){
             World=world??throw new ArgumentNullException(nameof(world));path=savePath;
-            if(path!=null){Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));journal=new FileStream(path+".journal",FileMode.OpenOrCreate,FileAccess.Write,FileShare.Read);journal.Seek(0,SeekOrigin.End);writer=new StreamWriter(journal,new UTF8Encoding(false));}
+            if(path!=null){Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));OpenJournal();}
         }
+        void OpenJournal(FileMode mode=FileMode.OpenOrCreate){journal=new FileStream(path+".journal",mode,FileAccess.Write,FileShare.Read);journal.Seek(0,SeekOrigin.End);writer=new StreamWriter(journal,new UTF8Encoding(false));}
         static double PersistenceMilliseconds(long started)=>(System.Diagnostics.Stopwatch.GetTimestamp()-started)*1000.0/System.Diagnostics.Stopwatch.Frequency;
         void Append(IndustrialJournalEntry entry){
             entry.networkActor=networkActor;entry.networkSequence=networkSequence;entry.serial=World.journalSequence+1;
@@ -48,6 +50,14 @@ namespace MassiveArmy.Industrial {
         static void ApplyConstruction(IndustrialWorld world,long actor,int body,string json,int cost){var a=world.Actor(actor);if(cost>0){if(!a.inventory.Remove("stone",cost))throw new InvalidDataException("Construction journal overdraw");}else if(cost<0&&!a.inventory.Add("stone",-cost))throw new InvalidDataException("Construction refund exceeds capacity");var saved=world.buildStates.Find(x=>x.body==body);if(saved==null){saved=new ConstructionStorageRecord{body=body};world.buildStates.Add(saved);}saved.json=json;}
         public void MoveIndustrialVehicle(long actor,long vehicle,FramePose pose){lock(gate){var m=World.Machine(vehicle);if(m==null||m.haul?.active==true||m.owner!=actor||!IndustrialCatalog.Machines.ContainsKey(m.definition)||(m.definition!="truck"&&m.definition!="loader"&&m.definition!="excavator")||m.pose.Distance(pose)>3||double.IsNaN(pose.x)||double.IsNaN(pose.y)||double.IsNaN(pose.z)||double.IsInfinity(pose.x)||double.IsInfinity(pose.y)||double.IsInfinity(pose.z)||float.IsNaN(pose.yaw)||float.IsInfinity(pose.yaw))throw new InvalidOperationException("Invalid industrial vehicle movement");Append(new IndustrialJournalEntry{vehicleId=vehicle,vehiclePose=pose});m.pose=pose;}}
         // Terrain scale/height can change between saves; preserve finite deposit identity and stock.
+        internal void SeedSurfaceDeposit(SurfaceDeposit deposit){
+            lock(gate){
+                deposit.id=World.nextId;
+                Append(new IndustrialJournalEntry{seededDeposit=deposit,allocatedId=World.nextId+1});
+                World.AllocateId();
+                World.deposits.Add(deposit);
+            }
+        }
         public int ReprojectSurfaceDeposits(int body,Func<FramePose,FramePose> project)=>RepositionSurfaceDeposits(body,deposit=>project(deposit.pose));
         public int RepositionSurfaceDeposits(int body,Func<SurfaceDeposit,FramePose> project,int layoutVersion=0){lock(gate){
             var changes=new List<IndustrialDepositProjection>();foreach(var deposit in World.deposits)if(deposit.pose.body==body&&deposit.pose.frame==0){var pose=project(deposit);if(pose.body!=body||pose.frame!=0||double.IsNaN(pose.x)||double.IsInfinity(pose.x)||double.IsNaN(pose.y)||double.IsInfinity(pose.y)||double.IsNaN(pose.z)||double.IsInfinity(pose.z))throw new ArgumentException("Invalid projected deposit position");if(pose.Distance(deposit.pose)>.25||layoutVersion>deposit.layoutVersion)changes.Add(new IndustrialDepositProjection{id=deposit.id,pose=pose,layoutVersion=Math.Max(layoutVersion,deposit.layoutVersion)});}
@@ -65,27 +75,150 @@ namespace MassiveArmy.Industrial {
                 System.Threading.Thread.Sleep(10<<attempt);
             }
         }
-        public void Save(){if(path==null||disposed)return;lock(gate){long started=CheckpointTiming==null?0:System.Diagnostics.Stopwatch.GetTimestamp();string temp=path+".tmp";using(var f=new FileStream(temp,FileMode.Create,FileAccess.Write,FileShare.None)){worldSerializer.Serialize(f,World);f.Flush(true);}if(File.Exists(path))ReplaceCheckpoint(temp,path);else File.Move(temp,path);
+        Task<long> pendingCheckpoint;
+
+        // Capture on the authority thread; only detached data is read by the worker.
+        public bool BeginCheckpoint(){
+            if(path==null||disposed)return false;
+            lock(gate){
+                if(pendingCheckpoint!=null)return false;
+                long started=System.Diagnostics.Stopwatch.GetTimestamp();
+                long coveredBytes=journal.Position;
+                var sourceNodes=World.natureNodes;
+                var nodes=sourceNodes.ConvertAll(node=>node.Copy());
+                string core;
+                World.natureNodes=new List<SurvivalNatureNode>();
+                try{core=Snapshot(World);}
+                finally{World.natureNodes=sourceNodes;}
+                pendingCheckpoint=Task.Run(()=>{
+                    IndustrialWorld captured;
+                    using(var input=new StringReader(core))captured=(IndustrialWorld)worldSerializer.Deserialize(input);
+                    captured.natureNodes=nodes;
+                    WriteCheckpoint(captured);
+                    return coveredBytes;
+                });
+                ReportCheckpoint(started);
+                return true;
+            }
+        }
+
+        public bool CompleteCheckpoint(){
+            lock(gate){
+                if(pendingCheckpoint?.IsCompleted!=true)return false;
+                long started=System.Diagnostics.Stopwatch.GetTimestamp();
+                try{CompactJournal(WaitForCheckpoint());}
+                finally{ReportCheckpoint(started);}
+                return true;
+            }
+        }
+
+        long WaitForCheckpoint(){
+            var checkpoint=pendingCheckpoint;
+            pendingCheckpoint=null;
+            return checkpoint.GetAwaiter().GetResult();
+        }
+
+        void CompactJournal(long coveredBytes){
+            if(coveredBytes==0)return;
+            string active=path+".journal",temp=active+".tmp";
+            // The new checkpoint is already durable. Keep entries accepted while
+            // it was being written. A crash sees either the full journal or its tail.
+            using(var input=new FileStream(active,FileMode.Open,FileAccess.Read,FileShare.ReadWrite)){
+                input.Position=coveredBytes;
+                using(var output=new FileStream(temp,FileMode.Create,FileAccess.Write,FileShare.None)){
+                    input.CopyTo(output);
+                    output.Flush(true);
+                }
+            }
+            writer.Dispose();
+            try{File.Replace(temp,active,null);}
+            finally{OpenJournal(FileMode.Open);}
+        }
+
+        void WriteCheckpoint(IndustrialWorld state){
+            string temp=path+".tmp";
+            WriteCheckpointData(temp,state);
+            if(File.Exists(path))ReplaceCheckpoint(temp,path);else File.Move(temp,path);
+        }
+
+        static void WriteCheckpointData(string temp,IndustrialWorld state){
+            using(var f=new FileStream(temp,FileMode.Create,FileAccess.Write,FileShare.None)){
+                worldSerializer.Serialize(f,state);
+                f.Flush(true);
+            }
+        }
+
+#if UNITY_EDITOR || UNITY_SERVER
+        internal string BackUpBeforeTerrainMigration(){
+            if(path==null||disposed)throw new InvalidOperationException("Terrain migration requires an open persistent world");
+            lock(gate){
+                string backup=path+".before-terrain-relief-"+Guid.NewGuid().ToString("N")+".xml";
+                string temporary=backup+".tmp";
+                WriteCheckpointData(temporary,World);
+                File.Move(temporary,backup);
+                return backup;
+            }
+        }
+#endif
+
+        void ReportCheckpoint(long started){
+            if(CheckpointTiming!=null)try{CheckpointTiming(PersistenceMilliseconds(started));}catch(Exception){/* Diagnostics do not change checkpoint durability. */}
+        }
+
+        public void Save(){if(path==null||disposed)return;lock(gate){long started=System.Diagnostics.Stopwatch.GetTimestamp();
+                if(pendingCheckpoint!=null){try{WaitForCheckpoint();}catch(Exception){/* Retry from the current state below. */}}
+                WriteCheckpoint(World);
                 // Snapshot is durable before journal compaction; replay skips records already in the snapshot.
                 writer.Flush();journal.SetLength(0);journal.Position=0;journal.Flush(true);
-                if(CheckpointTiming!=null)try{CheckpointTiming(PersistenceMilliseconds(started));}catch(Exception){/* Diagnostics do not change checkpoint durability. */}
+                ReportCheckpoint(started);
             }}
+        static void TrimIncompleteJournalEntry(string journalPath){
+            using(var file=new FileStream(journalPath,FileMode.Open,FileAccess.ReadWrite,FileShare.Read)){
+                long end=file.Length;
+                if(end==0)return;
+                file.Position=end-1;
+                if(file.ReadByte()=='\n')return;
+
+                var buffer=new byte[4096];
+                while(end>0){
+                    int count=(int)Math.Min(buffer.Length,end);
+                    end-=count;
+                    file.Position=end;
+                    int read=0;
+                    while(read<count){
+                        int size=file.Read(buffer,read,count-read);
+                        if(size==0)throw new EndOfStreamException("Journal changed during recovery");
+                        read+=size;
+                    }
+                    int newline=Array.LastIndexOf(buffer,(byte)'\n',count-1,count);
+                    if(newline<0)continue;
+                    end+=newline+1;
+                    break;
+                }
+                file.SetLength(end);
+                file.Flush(true);
+            }
+        }
         public static IndustrialWorld Load(string path){
             IndustrialWorld world=null;if(File.Exists(path)){using(var f=File.OpenRead(path))world=(IndustrialWorld)worldSerializer.Deserialize(f);}
             if(world==null){if(File.Exists(path+".journal")&&new FileInfo(path+".journal").Length>0)throw new InvalidDataException("Journal exists without its initial snapshot");return new IndustrialWorld();}if(world.version!=IndustrialWorld.Version)throw new InvalidDataException("Unsupported industrial save version");world.MigrateCraftIds();
             if(File.Exists(path+".journal")){
                 // A crash can leave the final line incomplete. Earlier corruption is an error, never skipped.
-                string journalText=File.ReadAllText(path+".journal");int complete=journalText.LastIndexOf('\n');if(complete<journalText.Length-1){using(var tail=new FileStream(path+".journal",FileMode.Open,FileAccess.Write,FileShare.Read)){tail.SetLength(Encoding.UTF8.GetByteCount(complete<0?"":journalText.Substring(0,complete+1)));tail.Flush(true);}journalText=complete<0?"":journalText.Substring(0,complete+1);}string[] lines=journalText.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);for(int i=0;i<lines.Length;i++){
-                    IndustrialJournalEntry e;try{using(var text=new StringReader(Encoding.UTF8.GetString(Convert.FromBase64String(lines[i]))))e=(IndustrialJournalEntry)entrySerializer.Deserialize(text);}catch(Exception error)when(error is FormatException||error is InvalidOperationException){throw new InvalidDataException("Corrupt industrial journal",error);}
+                string journalPath=path+".journal";
+                TrimIncompleteJournalEntry(journalPath);
+                foreach(string line in File.ReadLines(journalPath)){
+                    if(line.Length==0)continue;
+                    IndustrialJournalEntry e;try{using(var text=new StringReader(Encoding.UTF8.GetString(Convert.FromBase64String(line))))e=(IndustrialJournalEntry)entrySerializer.Deserialize(text);}catch(Exception error)when(error is FormatException||error is InvalidOperationException){throw new InvalidDataException("Corrupt industrial journal",error);}
                     if(e.serial<=world.journalSequence)continue;if(e.serial!=world.journalSequence+1)throw new InvalidDataException("Industrial journal has a sequence gap");
                     if(e.universe!=null){if(world.universe!=null)throw new InvalidDataException("Duplicate universe initialization");world.universe=e.universe;}
                     else if(e.registration!=null)ApplySurvivorRegistration(world,e.registration);
+                    else if(e.seededDeposit!=null)world.deposits.Add(e.seededDeposit);
                     else if(e.stationDeployment!=null)ApplyStationDeployment(world,e.stationDeployment);
                     else if(e.campInitialization!=null)ApplyCampInitialization(world,e.campInitialization);
                     else if(e.natureInitialization!=null)ApplyNatureChunk(world,e.natureInitialization);
                     else if(e.droidReceipt!=null)world.ApplyDroidReceipt(e.droidReceipt);
                     else if(e.natureStrike!=null)ApplyNatureStrike(world,e.natureStrike);
-                    else if(e.survivalCheckpoint){world.multiplayer=e.survival;world.RestoreNetworkVehiclePoses();foreach(var state in e.actors){var who=world.Actor(state.id)??throw new InvalidDataException("Missing survivor");who.pose=state.pose;who.health=state.health;who.GodMode=state.godMode;}}
+                    else if(e.survivalCheckpoint){world.multiplayer=e.survival;world.RestoreNetworkVehiclePoses();foreach(var state in e.actors){var who=world.Actor(state.id)??throw new InvalidDataException("Missing survivor");who.pose=state.pose;who.health=state.health;who.GodMode=state.godMode;who.collisionRadius=state.collisionRadius;who.vehicleObstacle=state.vehicleObstacle;who.vehicleObstacleRadius=state.vehicleObstacleRadius;}}
                     else if(e.weaponAttack!=null)ApplySurvivalWeapon(world,e.weaponAttack);
                     else if(e.playerCombat!=null)ApplyPlayerCombat(world,e.playerCombat);
                     else if(e.inventory!=null)world.ApplyInventory(e.inventory);
@@ -108,7 +241,10 @@ namespace MassiveArmy.Industrial {
         static void ApplyLegacyPlacement(IndustrialWorld world,IndustrialActor actor,IndustrialCommand command){var definition=IndustrialCatalog.Machines[command.definition];var cost=definition.Vehicle?IndustrialCatalog.LegacyMachineCost(definition.id):IndustrialCatalog.Recipes[definition.id+"-kit"].input;if(!actor.inventory.Has(cost))throw new InvalidDataException("Legacy construction journal overdraw");double activity=0;foreach(var input in cost)activity+=actor.inventory.Extract(input.item,input.count);world.machines.Add(new IndustrialMachine{id=world.AllocateId(),owner=actor.id,pose=command.pose,definition=definition.id,recipe=definition.recipe,input=new Inventory{capacity=definition.capacity},output=new Inventory{capacity=definition.capacity},constructionActivity=activity});actor.lastSequence=command.sequence;actor.lastCommand=command.Fingerprint();}
         public static string Snapshot(IndustrialWorld world){using(var text=new StringWriter(System.Globalization.CultureInfo.InvariantCulture)){worldSerializer.Serialize(text,world);return text.ToString();}}
         public static IndustrialWorld Restore(string data){using(var text=new StringReader(data)){var world=(IndustrialWorld)worldSerializer.Deserialize(text);world.MigrateCraftIds();world.ValidateCamps();world.ValidateNature();world.ValidateDroidBays();return world;}}
-        public void Dispose(){if(disposed)return;disposed=true;writer?.Dispose();journal?.Dispose();}
+        public void Dispose(){lock(gate){if(disposed)return;disposed=true;
+                try{if(pendingCheckpoint!=null)WaitForCheckpoint();}
+                finally{writer?.Dispose();journal?.Dispose();}
+            }}
     }
 }
 

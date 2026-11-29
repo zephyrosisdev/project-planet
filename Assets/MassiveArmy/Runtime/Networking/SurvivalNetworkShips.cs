@@ -139,7 +139,7 @@ namespace MassiveArmy.Networking {
             var state=new SurvivalShipState{entity=assembly.id,owner=actor.id,collisionRadius=plannedRadius,pose=new FramePose{body=actor.pose.body,x=location.x,y=location.y,z=location.z}};
             var snapshot=new PlanetShipSimulationSnapshot{pose=new SpacePose{position=location,rotation=rotation},gear=true,landed=true,assist=true,heldClearance=88};
             state.physics=JsonUtility.ToJson(snapshot);state.rotationX=rotation.x;state.rotationY=rotation.y;state.rotationZ=rotation.z;state.rotationW=rotation.w;
-            authority.World.multiplayer.ships.Add(state);if(record.initialSpawnPending){var entry=ShipEntry(state);var feet=surface.ProjectToSurface(SurvivalVehicleSimulation.Position(entry),.05);actor.pose=record.spawn=new FramePose{body=state.pose.body,x=feet.x,y=feet.y,z=feet.z};record.initialSpawnPending=false;}authority.Save();
+            authority.World.multiplayer.ships.Add(state);if(record.initialSpawnPending){var entry=ShipEntry(state);var feet=surface.ProjectToSurface(SurvivalVehicleSimulation.Position(entry),.05);actor.pose=record.spawn=new FramePose{body=state.pose.body,x=feet.x,y=feet.y,z=feet.z};record.initialSpawnPending=false;}authority.PersistSurvivorState(record.actor);
         }
         void StepServerShips(float dt){
             foreach(var ship in authority.World.multiplayer.ships){

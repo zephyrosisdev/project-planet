@@ -1,5 +1,6 @@
 #if UNITY_EDITOR || UNITY_SERVER
 using System;
+using System.IO;
 using MassiveArmy.Industrial;
 using MassiveArmy.Planetary;
 using UnityEngine;
@@ -33,18 +34,23 @@ namespace MassiveArmy.Networking
             check(record.thirst == 100 && actor.health == 99.5, "Thirst can be disabled independently of starvation");
             check(!ReadServerConfig("{\"thirstEnabled\":false}").thirstEnabled, "Server config can disable thirst");
 
-            using var store = new IndustrialAuthority(world);
+            string folder = Path.Combine(Path.GetTempPath(), "survival-console-" + Guid.NewGuid().ToString("N"));
+            string checkpoint = Path.Combine(folder, "world.xml");
+            using var store = new IndustrialAuthority(world, checkpoint);
             var host = new GameObject("Console authority fixture");
             var session = host.AddComponent<SurvivalNetworkSession>();
             session.authority = store;
             session.consoleAdmins = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
             try
             {
+                store.Save();
                 var peer = new Peer { record = record };
                 long wood = actor.inventory.Count("wood");
                 const string GiveWood = "give item \"wood\" \"5\"";
                 check(session.ExecuteConsole(peer, GiveWood, out _) != null && actor.inventory.Count("wood") == wood,
                     "An authenticated but unlisted player cannot grant items");
+                check(session.ExecuteConsole(peer, "world save", out _) != null && !File.Exists(checkpoint + ".bak"),
+                    "An authenticated but unlisted player cannot trigger a world checkpoint");
                 session.consoleAdmins.Add(record.identity);
                 check(session.ExecuteConsole(peer, GiveWood, out _) == null && actor.inventory.Count("wood") == wood + 5,
                     "An allowlisted player grants a bounded quantity into their own inventory");
@@ -57,11 +63,26 @@ namespace MassiveArmy.Networking
                 check(actor.health == 100, "God mode prevents deprivation damage");
                 check(session.ExecuteConsole(peer, "god", out _) == null && !actor.GodMode,
                     "Repeating god restores vulnerability");
+                check(session.ExecuteConsole(peer, "world save", out var feedback) == null && feedback.Contains("queued"),
+                    "An allowlisted player can queue a world checkpoint");
+                double hourly = session.nextWorldSaveAt;
+                check(hourly >= 3600 && session.ExecuteConsole(peer, "world save", out _) != null,
+                    "A manual checkpoint schedules the next hourly save and rejects concurrent requests");
+                check(System.Threading.SpinWait.SpinUntil(store.CompleteCheckpoint, TimeSpan.FromSeconds(10)),
+                    "The queued checkpoint reaches disk");
+                session.UpdateWorldSave(hourly - .01);
+                check(session.nextWorldSaveAt == hourly, "The autosave waits until the one-hour deadline");
+                session.UpdateWorldSave(hourly);
+                check(session.nextWorldSaveAt == hourly + 3600 &&
+                    System.Threading.SpinWait.SpinUntil(store.CompleteCheckpoint, TimeSpan.FromSeconds(10)),
+                    "The deadline queues one checkpoint and schedules the next real-time hour");
             }
             finally
             {
                 session.authority = null;
                 DestroyImmediate(host);
+                store.Dispose();
+                Directory.Delete(folder, true);
             }
         }
     }

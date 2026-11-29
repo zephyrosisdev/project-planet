@@ -17,7 +17,7 @@ namespace MassiveArmy.Networking {
     }
 #if UNITY_EDITOR || UNITY_SERVER
     public sealed partial class SurvivalNetworkSession {
-        static bool DiagnosticPath(string path)=>Path.GetFullPath(path).StartsWith(Path.GetFullPath("TestResults/Multiplayer/Live")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
+        internal static bool DiagnosticPath(string path)=>Path.GetFullPath(path).StartsWith(Path.GetFullPath("TestResults/Multiplayer/Live")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
         // Explicit offline CLI setup only. It adds no server admission bypass or wire command.
         internal static bool SeedFactoryFixture(string path){
             SurvivalFactoryFixtureSpec spec=null;GameObject go=null;PlanetDefinition definition=null;

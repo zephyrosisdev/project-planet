@@ -1,6 +1,6 @@
 # Multiplayer checks
 
-Current source uses protocol 13, session-probe marker 13 and load-probe marker 3.
+Current source uses protocol 14, session-probe marker 14 and load-probe marker 3.
 Shared-world-preset builds use content `survival-5` and server save version 3. Both ends
 must use that content version. Versions 1/2 saves upgrade on server startup;
 older servers reject the upgraded save rather than misreading recall flight state.

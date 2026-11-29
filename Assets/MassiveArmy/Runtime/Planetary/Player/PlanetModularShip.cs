@@ -9,6 +9,8 @@ namespace MassiveArmy.Planetary {
         internal static ColonyPrototypeAsset Find(string id){if(assets==null){var text=Resources.Load<TextAsset>("MassiveArmy/ShipArt/ModularShipCatalogue");if(text==null)return null;var data=JsonUtility.FromJson<ColonyPrototypeCatalogue>(text.text);assets=new Dictionary<string,ColonyPrototypeAsset>();foreach(var asset in data.assets)assets.Add(asset.id,asset);}return assets.TryGetValue(id,out var result)?result:null;}
     }
     public sealed partial class PlanetSpacecraft {
+        internal static readonly FramePose PilotChairCentre=ShipModules.P(0,-2.6,0),PilotBackrestCentre=ShipModules.P(0,-1.8,-.5);
+        internal static readonly Vector3 PilotChairSize=new Vector3(1.2f,.8f,1.2f),PilotBackrestSize=new Vector3(1.2f,1.3f,.25f);
         ShipAssembly assembly;long assemblyRevision=long.MinValue;Transform modularRoot;Material modularMaterial;Mesh moduleVisualMesh,moduleContactMesh,moduleGlassMesh;Mesh shipWireMesh;GameObject shipWireVisual;
         public ShipAssembly Assembly=>assembly;
         internal void SetAssembly(ShipAssembly value){if(value==null||ReferenceEquals(assembly,value)&&assemblyRevision==value.revision)return;assembly=value;value.UpdatePower();if(!CockpitPowered)StopOrbitalVelocityHold();if(EnginePower<=0){AutoFlightActive=false;SetFlightAssistance(false);StopOrbitalVelocityHold();}RebuildModularSections();}
@@ -34,7 +36,7 @@ namespace MassiveArmy.Planetary {
             foreach(var m in assembly.modules){var asset=ShipPrototypeLibrary.Find(m.definition);if(asset==null)continue;var q=Quaternion.Euler(0,m.pose.yaw,0);var at=Local(m.pose);visualGeometry.AppendMesh(asset.Mesh("Ship "+m.definition),at,q);contacts.AppendMesh(asset.Collision(),at,q);
                 var spec=ShipModules.Definitions[m.definition];
                 if(m.definition=="cockpit"){
-                    var chair=ShipModulePoint(m,ShipModules.P(0,-2.6,0));var back=ShipModulePoint(m,ShipModules.P(0,-1.8,-.5));visualGeometry.Box(chair,new Vector3(1.2f,.8f,1.2f),new Color(.24f,.3f,.36f),q);visualGeometry.Box(back,new Vector3(1.2f,1.3f,.25f),new Color(.24f,.3f,.36f),q);contacts.Box(chair,new Vector3(1.2f,.8f,1.2f),Color.white,q);contacts.Box(back,new Vector3(1.2f,1.3f,.25f),Color.white,q);
+                    var chair=ShipModulePoint(m,PilotChairCentre);var back=ShipModulePoint(m,PilotBackrestCentre);visualGeometry.Box(chair,PilotChairSize,new Color(.24f,.3f,.36f),q);visualGeometry.Box(back,PilotBackrestSize,new Color(.24f,.3f,.36f),q);contacts.Box(chair,PilotChairSize,Color.white,q);contacts.Box(back,PilotBackrestSize,Color.white,q);
                     if(!assembly.Occupied(m.id,"forward")){var glassAt=ShipModulePoint(m,ShipModules.P(0,0,spec.depth/2+.25));glazing.Box(glassAt,new Vector3((float)spec.width-1,6,.5f),Color.white,q);contacts.Box(glassAt,new Vector3((float)spec.width-1,6,.5f),Color.white,q);}
                 }
                 if(m.definition=="hangar")bays.Add(new VehicleCarrierBay{name="Hangar #"+m.id,interior=new Bounds(at,Abs(q*Vector3.right)*50+Abs(q*Vector3.forward)*46+Vector3.up*10),entrance=new Vector2(12,9)});
@@ -72,9 +74,16 @@ namespace MassiveArmy.Planetary {
         internal float ShipThrustScale=>assembly==null?1:assembly.PoweredCount("main-engine")*.5f*113000f/(float)Math.Max(1000,assembly.Mass);
         internal float ThrusterPower=>assembly==null?1:assembly.PoweredCount("thruster")*.25f;
         ShipModuleRecord PilotModule=>assembly?.modules.Find(m=>m.definition=="cockpit");
-        internal Vector3 PilotLocalEye=>PilotModule==null?PilotEye:ShipModulePoint(PilotModule,ShipModules.P(0,-.5,1));
+        internal static Vector3 PilotEyeInShip(ShipModuleRecord cockpit){
+            var eye=PilotChairCentre;
+            eye.y+=2.1;
+            return cockpit==null?PilotEye:Local(ShipModules.Transform(cockpit.pose,eye));
+        }
+        internal static FramePose PilotInteractionPoint(ShipModuleRecord cockpit)=>cockpit==null
+            ?ShipModules.P(0,-2.8,29.5):ShipModules.Transform(cockpit.pose,PilotBackrestCentre);
+        internal Vector3 PilotLocalEye=>PilotEyeInShip(PilotModule);
         internal Quaternion PilotLocalRotation=>PilotModule==null?Quaternion.identity:Quaternion.Euler(0,PilotModule.pose.yaw,0);
-        internal Vector3 PilotSeatPoint=>PilotModule==null?new Vector3(0,-2.7f,30):ShipModulePoint(PilotModule,ShipModules.P(0,-1.7,0));
+        internal Vector3 PilotSeatPoint=>Local(PilotInteractionPoint(PilotModule));
         internal Vector3 PilotExitPoint=>PilotModule==null?PilotExit:ShipModulePoint(PilotModule,ShipModules.P(1.8,-3,-3));
         internal bool CockpitPowered=>assembly==null||PilotModule?.powered==true;
         internal string ShipPowerReadout=>assembly==null?"":$"\nSHIP {assembly.Mass/1000:0.0} t · DRIVE {EnginePower:P0} · RCS {ThrusterPower:P0}";

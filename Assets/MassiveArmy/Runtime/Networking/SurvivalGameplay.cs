@@ -19,10 +19,9 @@ namespace MassiveArmy.Networking {
                 for(int attempt=0;attempt<64;attempt++){
                     var p=PlanetIndustry.DepositPosition(surface,focus,n,Config.seed,attempt);var pose=new FramePose{body=spawn.body,x=p.x,y=p.y,z=p.z};
                     if(surface.SampleHeight(p)<surface.Definition.oceanHeight+.2||authority.World.deposits.Exists(d=>d.pose.Distance(pose)<80))continue;
-                    authority.World.deposits.Add(new SurfaceDeposit{id=authority.World.AllocateId(),layoutVersion=1,pose=pose,resource=resource,remaining=new MaterialLot{litres=50000,iron=n==0?10000:0,copper=n==1?10000:0,radioactive=n==2?5000:0,activity=n==2?25000:0}});break;
+                    authority.SeedSurfaceDeposit(new SurfaceDeposit{layoutVersion=1,pose=pose,resource=resource,remaining=new MaterialLot{litres=50000,iron=n==0?10000:0,copper=n==1?10000:0,radioactive=n==2?5000:0,activity=n==2?25000:0}});break;
                 }
             }
-            authority.Save();
         }
         internal static void StepFoodAndWater(SurvivalPlayerRecord record, IndustrialActor actor, bool hungerEnabled, bool thirstEnabled, float dt)
         {

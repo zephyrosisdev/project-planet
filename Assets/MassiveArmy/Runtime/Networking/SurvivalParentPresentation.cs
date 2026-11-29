@@ -21,7 +21,7 @@ namespace MassiveArmy.Networking {
             presentedShips.Clear();
             foreach(var entity in visible.Values)if(entity.kind=="ship"||entity.kind=="ship-proxy"){
                 long id=entity.id/8;bool occupied=predicted?.ship?.entity==id;var state=occupied?(VisualMotion?.ship??predicted.ship):clientShips.GetValueOrDefault(id);if(state==null)continue;
-                var point=occupied&&!predicted.interior&&predicted.vehicle==null?clientWorld.NetworkPresentedFeet:SurvivalVehicleSimulation.Position(state.pose);var rotation=ShipRotation(state);
+                var point=occupied&&!state.landed&&!predicted.interior&&predicted.vehicle==null?clientWorld.NetworkPresentedFeet:SurvivalVehicleSimulation.Position(state.pose);var rotation=ShipRotation(state);
                 // A landed ship's rendered ramp must meet the authoritative walking
                 // contacts immediately. Airborne interpolation advances from the last
                 // presented pose, including after proxy -> detailed model promotion.

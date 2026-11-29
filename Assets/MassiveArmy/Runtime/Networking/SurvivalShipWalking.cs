@@ -206,7 +206,8 @@ namespace MassiveArmy.Networking {
             for(int door=0;door<2;door++){double z=door==0?-38.25:-31;foreach(var point in new[]{ShipModules.P(-6.55,-2.55,z-(door==0?1.2:.4)),ShipModules.P(-6.55,-2.55,z+.4),ShipModules.P(0,.5,z)})Consider(point,new SurvivalAction{kind="ship-door",entity=predicted.ship.entity,slot=door});}
             if(predicted.ship.owner==ActorId&&clientShipAssemblies.TryGetValue(predicted.ship.entity,out var layout)){
                 var point=PilotSeatPose(predicted.ship,layout);
-                if(predicted.pose.Distance(point)<=3.5){point.y+=1.2;Consider(point,new SurvivalAction{kind="enter-pilot",entity=predicted.ship.entity});}
+                if(predicted.pose.Distance(point)<=3.5)
+                    Consider(PlanetSpacecraft.PilotInteractionPoint(layout.modules.Find(m=>m.definition=="cockpit")),new SurvivalAction{kind="enter-pilot",entity=predicted.ship.entity});
             }
             return action;
         }

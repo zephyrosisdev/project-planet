@@ -9,6 +9,8 @@ namespace MassiveArmy.Planetary
     {
         readonly PlanetDevelopment world;readonly PlanetSurface surface;readonly FloatingOrigin origin;readonly Camera camera;readonly GameObject hull;readonly Material steel,glass,engine;
         readonly ReferenceFrameManager frames;readonly ReferenceFrame shipFrame;SpacePose pose;bool active;Vector3 angularVelocity;
+        SpacePose? orbitTelemetryPose;
+        SpacePose FlightReadoutPose=>orbitTelemetryPose??pose;
         public bool GearDeployed=true;public bool Landed {get;private set;}=true;
         public float Speed=>(float)pose.linearVelocity.Magnitude;
         public Vector3 Direction=>pose.position.Float.normalized;
@@ -25,7 +27,8 @@ namespace MassiveArmy.Planetary
         // Presentation only: receives a predicted/replicated state, never reads controls
         // or integrates flight. The server and prediction adapter remain authoritative.
         internal void PresentNetwork(MassiveArmy.Industrial.ShipAssembly modules,PlanetShipSimulationSnapshot state,bool rear,bool inner,bool pilot,Double3 position,Quaternion rotation){
-            SetAssembly(modules);RestoreSimulation(state);pose.position=position;pose.rotation=rotation;shipFrame.Pose=pose;
+            SetAssembly(modules);RestoreSimulation(state);orbitTelemetryPose=state.orbitHold?state.pose:(SpacePose?)null;
+            pose.position=position;pose.rotation=rotation;shipFrame.Pose=pose;
             if(pilot)InitializePresentationInstruments();active=pilot;
             hatches[0].requested=rear;hatches[1].requested=inner;
             Rebase();

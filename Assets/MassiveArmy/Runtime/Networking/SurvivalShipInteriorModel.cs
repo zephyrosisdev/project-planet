@@ -29,8 +29,8 @@ namespace MassiveArmy.Networking {
                 var source=Solids(module.definition);var solids=new BuildSolid[source.Length];for(int i=0;i<source.Length;i++)solids[i]=source[i].Shape();var q=Quaternion.Euler(0,module.pose.yaw,0);var at=new Vector3((float)module.pose.x,(float)module.pose.y,(float)module.pose.z);Put(at,q,solids);
                 var spec=ShipModules.Definitions[module.definition];
                 if(module.definition=="cockpit"){
-                    Box(Point(module,ShipModules.P(0,-2.6,0)),new Vector3(1.2f,.8f,1.2f),q);
-                    Box(Point(module,ShipModules.P(0,-1.8,-.5)),new Vector3(1.2f,1.3f,.25f),q);
+                    Box(Point(module,PlanetSpacecraft.PilotChairCentre),PlanetSpacecraft.PilotChairSize,q);
+                    Box(Point(module,PlanetSpacecraft.PilotBackrestCentre),PlanetSpacecraft.PilotBackrestSize,q);
                     if(!assembly.Occupied(module.id,"forward"))Box(Point(module,ShipModules.P(0,0,spec.depth/2+.25)),new Vector3((float)spec.width-1,6,.5f),q,false);
                 }
                 foreach(var socket in spec.sockets)if(socket.kind=="Hull"&&!assembly.Occupied(module.id,socket.name)&&!(module.parent!=0&&module.inputSocket==socket.name)){
@@ -90,7 +90,7 @@ namespace MassiveArmy.Networking {
             var velocity=SurvivalMovement.WalkingVelocity(motion,(forward*movement.y+right*movement.x)*(float)speed,Vector3.up,dt,acceleration,braking);var delta=velocity*dt+Vector3.up*(float)(motion.verticalSpeed*dt);
             motion.pose.x+=delta.x;motion.pose.y+=delta.y;motion.pose.z+=delta.z;motion.pose.yaw=Mathf.Atan2(forward.x,forward.z)*Mathf.Rad2Deg;
             motion.forwardX=forward.x;motion.forwardY=0;motion.forwardZ=forward.z;motion.sequence=input.sequence;motion.grounded=false;
-            model.contacts.Resolve(motion,previous,grounded,Vector3.up);
+            model.contacts.Resolve(motion,previous,grounded,Vector3.up,footprintSupport:true);
         }
     }
 }

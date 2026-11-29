@@ -20,6 +20,23 @@ namespace MassiveArmy.Networking {
                 var input=new SurvivalInput{sequence=1,epoch=1,y=1,lookX=8,lookY=3,jump=true};clockSession.PredictMotion(accelerated,input,1f/30);
                 for(int sub=0;sub<8;sub++)clockSession.PredictMotionStep(reference,input.Substep(sub),1f/30,10+(sub+1)/30.0);
                 check(accelerated.tick==21&&accelerated.pose.Distance(reference.pose)<1e-8&&accelerated.pitch==reference.pitch&&Math.Abs(accelerated.verticalSpeed-reference.verticalSpeed)<1e-8,"An 8x predicted input runs eight ordinary fixed steps, consumes look/jump once and advances one acknowledged transport tick");
+                using(var replayUniverse=SurvivalUniverse.Create("walking-replay","native",73129,ServerDefinition(73129))){
+                    clockSession.universe=replayUniverse;
+                    var replay=reference.Copy();
+                    replay.tick=20;replay.pose=new FramePose{body=1,x=point.x,y=point.y,z=point.z};replay.grounded=true;replay.verticalSpeed=0;
+                    SurvivalMovement.ResetWalkingVelocity(replay);
+                    var perTick=replay.Copy();
+                    clockSession.PredictMotion(perTick,input,1f/30);
+                    double end=replayUniverse.Galaxy.Time;
+                    replayUniverse.Advance(10);
+                    clockSession.PredictMotionDuringReplay(replay,input,1f/30);
+                    check(replayUniverse.Galaxy.Time==10&&replay.pose.Distance(perTick.pose)<1e-8&&replay.verticalSpeed==perTick.verticalSpeed,
+                        "Walking replay preserves collision and movement without publishing orbital states for intermediate substeps");
+                    clockSession.FinishPredictionReplay(replay);
+                    check(Math.Abs(replayUniverse.Galaxy.Time-end)<1e-7,
+                        "Completing a surface replay publishes the same final world time as per-substep prediction");
+                    clockSession.universe=null;
+                }
                 check(clockSession.RequestTestTimeScale(8)==null&&clockSession.pendingTestTimeScale==8,"Enabled test controls stage a bounded server-wide clock change");check(clockSession.RequestTestTimeScale(16)!=null&&clockSession.pendingTestTimeScale==8,"Test controls reject speeds above the measured 8x ceiling without changing the pending clock");
                 for(uint sequence=1;sequence<=71;sequence++){
                     clockSession.RememberInput(new SurvivalInput{sequence=sequence});
@@ -113,7 +130,7 @@ namespace MassiveArmy.Networking {
                 session.Config=ReadServerConfig("{}");
                 var walking=new SurvivalMotion{actor=1,epoch=1,pose=new FramePose{body=1,y=10000}};
                 var driving=walking.Copy();driving.vehicle=new SurvivalVehicleState{entity=2,pose=driving.pose};
-                var flying=walking.Copy();flying.ship=new SurvivalShipState{entity=3,pose=flying.pose,rotationW=1};
+                var flying=walking.Copy();flying.ship=new SurvivalShipState{entity=3,pose=flying.pose,rotationW=1,landed=false};
                 var interior=flying.Copy();interior.interior=true;interior.pose.frame=3;
                 foreach(var test in new[]{(walking,1.25,3d),(driving,4d,10d),(flying,20d,50d),(interior,1.25,3d)}){
                     var (motion,free,hard)=test;
@@ -164,6 +181,26 @@ namespace MassiveArmy.Networking {
                 check(Math.Abs(session.presentedShips[10].point.y-12000)<.01&&(session.entityPositions[id]-session.presentedShips[10].point).Magnitude<1e-9,"Detailed ship promotion updates the presentation origin every frame instead of remaining suspended near the old proxy");
                 ship.pose.y=10008.3;ship.landed=true;session.entityPositions[id]=new Double3(0,14000,0);session.shipPresentationRotations[10]=Quaternion.Euler(0,0,40);session.PrepareShipPoses(.001f);
                 check((session.presentedShips[10].point-new Double3(0,10008.3,0)).Magnitude<1e-9&&Quaternion.Angle(session.presentedShips[10].rotation,Quaternion.identity)<.001,"Landing immediately aligns the rendered ship and attitude with authoritative boarding contacts, even at a low render blend");
+                var touchdown=new SurvivalMotion{actor=1,tick=101,sequence=11,pose=ship.pose,ship=ship.Copy()};
+                touchdown.ship.pilot=1;
+                var approach=touchdown.Copy();approach.tick--;approach.sequence--;approach.ship.landed=false;approach.ship.autoFlight=true;approach.pose.y+=75;approach.ship.pose.y+=75;
+                var lagOffset=new Double3(0,20,0);
+                var tilt=Quaternion.Euler(0,0,40);
+                var viewed=SurvivalClientPresentation.Sample(approach,touchdown,.1f,Vector2.zero,lagOffset,lagOffset,tilt);
+                check(viewed.pose.Distance(touchdown.pose)==0&&viewed.ship.pose.Distance(touchdown.ship.pose)==0&&Quaternion.Angle(ShipRotation(viewed.ship),Quaternion.identity)<.001f,
+                    "Touchdown clears flight interpolation and residual correction while the pilot is still seated");
+                session.Config=new SurvivalServerConfig();
+                session.predicted=touchdown;session.visualCorrection=session.visualShipCorrection=lagOffset;session.visualShipRotationCorrection=tilt;
+                session.ReconcilePresentation(approach);
+                check(session.visualCorrection.Magnitude==0&&session.visualShipCorrection.Magnitude==0&&session.visualShipRotationCorrection==Quaternion.identity,
+                    "Reconciliation cannot reintroduce a flight correction after touchdown");
+                var profile=session.ShipCorrectionProfile;
+                check(profile.Smooth(lagOffset,.1f,1).Magnitude==20&&profile.Smooth(lagOffset,.1f,1,keepFreeZone:false).Magnitude<20,
+                    "Automatic descent corrects offsets inside the manual flight free zone");
+                session.visualMotion=viewed;session.PrepareShipPoses(.001f);
+                check((session.presentedShips[10].point-SurvivalVehicleSimulation.Position(touchdown.ship.pose)).Magnitude<1e-9,
+                    "The occupied landed ship renders at the same parked pose as its pilot camera");
+                session.predicted=session.visualMotion=null;
                 var drawn=ship.Copy();var p=session.presentedShips[10];drawn.pose.x=p.point.x;drawn.pose.y=p.point.y;drawn.pose.z=p.point.z;drawn.rotationX=p.rotation.x;drawn.rotationY=p.rotation.y;drawn.rotationZ=p.rotation.z;drawn.rotationW=p.rotation.w;
                 var layout=ShipModules.Starter(1);var surface=new PlanetSurface(definition);var authorityRamp=new SurvivalShipInteriorModel(layout,ship,surface);var visualRamp=new SurvivalShipInteriorModel(layout,drawn,surface);
                 check(Math.Abs(authorityRamp.rampFootY-visualRamp.rampFootY)<.001&&Math.Abs(visualRamp.rampFootY+8.3)<.3,"The displayed landed ramp has the same reachable ground endpoint and slope as server walking collision");

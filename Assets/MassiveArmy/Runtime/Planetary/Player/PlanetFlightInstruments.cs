@@ -5,18 +5,45 @@ namespace MassiveArmy.Planetary {
     public static class PlanetFlightInstrumentMath {
         public static bool Bank(Quaternion rotation,Vector3 radialUp,out float degrees){var forward=rotation*Vector3.forward;var level=Vector3.ProjectOnPlane(radialUp,forward);degrees=0;if(level.sqrMagnitude<.0001f)return false;degrees=Vector3.SignedAngle(level,rotation*Vector3.up,forward);return true;}
         public static double TapeStep(double altitude)=>Math.Pow(10,Math.Max(1,Math.Floor(Math.Log10(Math.Max(100,Math.Abs(altitude))))-1));
+        internal static double VerticalSpeed(Double3 radial,Double3 velocity)=>(radial.x*velocity.x+radial.y*velocity.y+radial.z*velocity.z)/Math.Max(1,radial.Magnitude);
+        internal static bool TryProgradeDirection(Double3 velocity,Quaternion cameraRotation,out Vector3 direction){
+            direction=default;
+            double speed=velocity.Magnitude;
+            if(!(speed>1)||double.IsInfinity(speed))return false;
+            direction=Double3.Rotate(Quaternion.Inverse(cameraRotation),velocity*(1/speed)).Float;
+            return true;
+        }
     }
     public sealed partial class PlanetSpacecraft {
         readonly Label[] altitudeGraduations=new Label[5];Label altimeterLabel,bankLabel,flightSpeedLabel;int instrumentPlanet=-1;float nextInstrumentReference;
         void BuildFlightInstruments(VisualElement root){for(int i=0;i<altitudeGraduations.Length;i++){var mark=altitudeGraduations[i]=PilotLabel(root,"",11);mark.style.position=UnityEngine.UIElements.Position.Absolute;mark.style.width=60;mark.style.unityTextAlign=TextAnchor.MiddleRight;}altimeterLabel=PilotLabel(root,"",14);bankLabel=PilotLabel(root,"",13);flightSpeedLabel=PilotLabel(root,"",13);foreach(var label in new[]{altimeterLabel,bankLabel,flightSpeedLabel}){label.style.position=UnityEngine.UIElements.Position.Absolute;label.style.color=new Color(.3f,1,.75f);}altimeterLabel.name="pilot-altimeter";bankLabel.name="pilot-bank";flightSpeedLabel.name="pilot-velocity";}
-        void FlightReference(out Double3 radial,out Double3 velocity,out double radius,out string name){radial=pose.position;velocity=pose.linearVelocity;radius=SimulationDefinition.radius;name=SimulationDefinition.displayName;var model=FlightGalaxy;if(model==null)return;
-            var absolute=model.Current[model.NodeFor(SimulationDefinition)].position+pose.position;
-            if(Time.unscaledTime>=nextInstrumentReference||instrumentPlanet<0){nextInstrumentReference=Time.unscaledTime+.2f;double closest=double.MaxValue;foreach(int node in model.PlanetNodes){double distance=(absolute-model.Current[node].position).Magnitude-model.Nodes[node].radius;if(distance<closest){closest=distance;instrumentPlanet=node;}}}
-            if(instrumentPlanet>=0){radial=absolute-model.Current[instrumentPlanet].position;velocity=pose.linearVelocity+SimulationDefinition.velocity-model.Current[instrumentPlanet].velocity;radius=model.Nodes[instrumentPlanet].radius;name=model.Nodes[instrumentPlanet].name;}
+        internal void FlightReference(out Double3 radial,out Double3 velocity,out double radius,out string name){
+            var definition=SimulationDefinition;
+            var flight=FlightReadoutPose;
+            radial=flight.position;velocity=flight.linearVelocity;radius=definition.radius;name=definition.displayName;
+            var model=FlightGalaxy;
+            int sourceNode=model?.NodeFor(definition)??-1;
+            if(sourceNode<0)return;
+            var source=model.Current[sourceNode];
+            if(Time.unscaledTime>=nextInstrumentReference||instrumentPlanet<0){
+                nextInstrumentReference=Time.unscaledTime+.2f;
+                double closest=double.MaxValue;
+                foreach(int node in model.PlanetNodes){
+                    double distance=(flight.position+(source.position-model.Current[node].position)).Magnitude-model.Nodes[node].radius;
+                    if(distance<closest){closest=distance;instrumentPlanet=node;}
+                }
+            }
+            if(instrumentPlanet<0)return;
+            var target=model.Current[instrumentPlanet];
+            // Subtract the celestial origins before adding ship-local values.
+            radial=flight.position+(source.position-target.position);
+            velocity=flight.linearVelocity+(source.velocity-target.velocity);
+            radius=model.Nodes[instrumentPlanet].radius;name=model.Nodes[instrumentPlanet].name;
         }
-        void UpdateFlightInstruments(Vector2 centre){if(altimeterLabel==null)return;FlightReference(out var radial,out var velocity,out double radius,out string name);double altitude=radial.Magnitude-radius;var up=radial.Float.normalized;bool near=altitude<radius*20;var tint=new Color(.3f,1,.75f,.8f);var draw=progradeDrawing.Lines;
+        void UpdateFlightInstruments(Vector2 centre,Double3 radial,Double3 velocity,double radius,string name){if(altimeterLabel==null)return;double altitude=radial.Magnitude-radius;var up=radial.Float.normalized;bool near=altitude<radius*20;var tint=new Color(.3f,1,.75f,.8f);var draw=progradeDrawing.Lines;
             void Line(Vector2 a,Vector2 b)=>draw.Add((a,b,tint));
-            float tapeX=centre.x+230;altimeterLabel.style.left=tapeX+12;altimeterLabel.style.top=centre.y-30;altimeterLabel.text=near?$"ALT {Distance(altitude)}\n{name}\nASL · V/S {FormatFlightSpeed(CruiseDot(velocity,new Double3(up)))}":"ALT —\nOutside planetary range";
+            double verticalSpeed=PlanetFlightInstrumentMath.VerticalSpeed(radial,velocity);
+            float tapeX=centre.x+230;altimeterLabel.style.left=tapeX+12;altimeterLabel.style.top=centre.y-30;altimeterLabel.text=near?$"ALT {Distance(altitude)}\n{name}\nASL · V/S {FormatFlightSpeed(verticalSpeed)}":"ALT —\nOutside planetary range";
             Line(new Vector2(tapeX,centre.y-120),new Vector2(tapeX,centre.y+120));double step=PlanetFlightInstrumentMath.TapeStep(altitude),first=Math.Floor(altitude/step);
             if(near)for(int i=-5;i<=5;i++){float y=centre.y-(float)((first+i-altitude/step)*24);Line(new Vector2(tapeX-((i+(long)first)%5==0?14:7),y),new Vector2(tapeX,y));}
             for(int i=0;i<altitudeGraduations.Length;i++){double value=(first+(i-2)*2)*step;var mark=altitudeGraduations[i];mark.style.display=near?DisplayStyle.Flex:DisplayStyle.None;mark.style.left=tapeX-80;mark.style.top=centre.y-(float)((value-altitude)/step*24)-7;mark.text=Distance(value);}

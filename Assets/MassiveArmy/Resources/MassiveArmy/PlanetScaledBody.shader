@@ -69,7 +69,13 @@ Shader "MassiveArmy/Scaled celestial body"
   float root=sqrt(discriminant),near=along-root;return near>=0?near:along+root>=0?0:-1;}
  struct Output {float4 colour:SV_Target;float depth:SV_Depth;};
  #if !defined(SHADER_STAGE_VERTEX)
- Output Frag(V i){if(_BodyDebug!=0){Output debug;debug.colour=1;debug.depth=i.position.z;return debug;}float3 ray=normalize(i.ray);float bodyHit=length(i.ray)/max(_ScaledFactor,1e-20);
+ Output Frag(V i){
+  float3 ray=normalize(i.ray),d=normalize(i.direction);
+  // Far-side triangles can quantize to the same compressed depth as the
+  // visible surface. Discard them before shading or writing depth.
+  clip(-dot(ray,d));
+  if(_BodyDebug!=0){Output debug;debug.colour=1;debug.depth=i.position.z;return debug;}
+  float bodyHit=length(i.ray)/max(_ScaledFactor,1e-20);
   if(_ForegroundSphere.w>0){float near=SphereHit(ray,_ForegroundSphere.xyz,_ForegroundSphere.w-_PlanetReliefBound);
    if(near>=0&&near<bodyHit)discard;
    float outer=SphereHit(ray,_ForegroundSphere.xyz,_ForegroundSphere.w+_PlanetReliefBound);
@@ -78,7 +84,7 @@ Shader "MassiveArmy/Scaled celestial body"
     if(t>=0&&t<bodyHit)discard;
    }
   }
-  float3 d=normalize(i.direction);float4 surface=BodySurface(d);
+  float4 surface=BodySurface(d);
   // A failed/incomplete preview bake can contain zero normals. Normalizing
   // those poisons HDRP lighting and bloom when that planet enters the view.
   float3 bakedNormal=dot(surface.xyz,surface.xyz)>1e-8&&all(isfinite(surface.xyz))?normalize(surface.xyz):d;

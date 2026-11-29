@@ -108,16 +108,27 @@ namespace MassiveArmy.Networking {
             var delta=to-from;double length=delta.x*delta.x+delta.y*delta.y+delta.z*delta.z;
             foreach(var shape in shapes.Values){if(shape.id>=0||shape.body!=body)continue;var offset=shape.origin-from;double t=length>1e-12?Math.Max(0,Math.Min(1,(offset.x*delta.x+offset.y*delta.y+offset.z*delta.z)/length)):0;if((shape.origin-from-delta*t).Magnitude<radius+shape.radius)return true;}return false;
         }
-        bool Support(ref Double3 point,Vector3 up,double maxRise,double previousVertical){
+        bool Support(ref Double3 point,Vector3 up,double maxRise,double previousVertical,bool footprintSupport){
             if(previousVertical>0)return false;double highest=double.NegativeInfinity;
             foreach(var shape in near){var inv=Quaternion.Inverse(shape.rotation);var local=Double3.Rotate(inv,point-shape.origin).Float;var localUp=inv*up;if(localUp.y<.6f)continue;
-                foreach(var prism in shape.solids){double rise=(prism.top+.05-local.y)/localUp.y;if(rise<-.16||rise>maxRise)continue;var hit=local+localUp*(float)rise;if(Inside(new Vector2(hit.x,hit.z),prism.polygon))highest=Math.Max(highest,rise);}
+                foreach(var prism in shape.solids){
+                    double rise=(prism.top+.05-local.y)/localUp.y;
+                    if(rise<-.16||rise>maxRise||rise<=highest)continue;
+                    var hit=local+localUp*(float)rise;
+                    if(!Inside(new Vector2(hit.x,hit.z),prism.polygon)){
+                        // Lower the footprint just into the surface to use the same
+                        // contact polygon as blocking, including at thin seat edges.
+                        if(!footprintSupport||!PlayerBuildingProfiles.Overlap(prism,Vector3.zero,Quaternion.identity,
+                            Avatar,hit-localUp*.08f,inv,.001f))continue;
+                    }
+                    highest=rise;
+                }
                 if(shape.ramps!=null)foreach(var ramp in shape.ramps){var rotation=inv*Quaternion.FromToRotation(Vector3.up,up);for(int i=0;i<9;i++){var edge=i==8?Vector2.zero:Avatar.polygon[i];var sample=local+rotation*new Vector3(edge.x,0,edge.y);double denominator=localUp.y-ramp.Slope*(ramp.alongX?localUp.x:localUp.z);if(denominator<.3)continue;double rise=(ramp.Height(sample)+.05-sample.y)/denominator;if(rise<-.16||rise>maxRise)continue;if(ramp.Contains(sample+localUp*(float)rise))highest=Math.Max(highest,rise);}}
             }
             if(double.IsNegativeInfinity(highest))return false;point+=new Double3(up)*highest;return true;
         }
         internal bool ClearAt(int body,Double3 point,Vector3 up){Query(body,point,point);return !Blocked(point,Quaternion.FromToRotation(Vector3.up,up));}
-        internal void Resolve(SurvivalMotion state,FramePose previous,bool wasGrounded,Vector3? fixedUp=null){
+        internal void Resolve(SurvivalMotion state,FramePose previous,bool wasGrounded,Vector3? fixedUp=null,bool footprintSupport=false){
             var from=new Double3(previous.x,previous.y,previous.z);var target=new Double3(state.pose.x,state.pose.y,state.pose.z);Query(state.pose.body,from,target);if(near.Count==0)return;
             // Orbital EVA can travel hundreds of metres per tick. Sweep a
             // conservative capsule envelope before ordinary local contact steps.
@@ -125,7 +136,7 @@ namespace MassiveArmy.Networking {
             var up=fixedUp??PlanetPrecisionPolicy.Direction(from);var orientation=Quaternion.FromToRotation(Vector3.up,up);var delta=target-from;int steps=Math.Max(1,(int)Math.Ceiling(delta.Magnitude/.15));steps=Math.Min(steps,128);var increment=delta*(1.0/steps);var current=from;bool supported=false;
             RecoverOverlap(ref current,orientation,up,delta,SurvivalMovement.Tangent(SurvivalMovement.Forward(state),up));
             for(int i=0;i<steps;i++){
-                var candidate=current+increment;var raised=candidate;bool floor=Support(ref raised,up,wasGrounded||supported?.36:.06,state.verticalSpeed);
+                var candidate=current+increment;var raised=candidate;bool floor=Support(ref raised,up,wasGrounded||supported?.36:.06,state.verticalSpeed,footprintSupport);
                 if(floor&&!Blocked(raised,orientation)){candidate=raised;supported=true;}
                 if(!Blocked(candidate,orientation)){current=candidate;continue;}
                 if((wasGrounded||supported)&&state.verticalSpeed<=0){var step=candidate+new Double3(up)*.36;if(!Blocked(step,orientation)){current=step;continue;}}
@@ -133,7 +144,7 @@ namespace MassiveArmy.Networking {
                 var forward=SurvivalMovement.Tangent(SurvivalMovement.Forward(state),up);var right=Vector3.Cross(up,forward).normalized;
                 for(int axisIndex=0;axisIndex<3;axisIndex++){var axis=axisIndex==0?forward:axisIndex==1?right:up;double distance=(increment.x*axis.x+increment.y*axis.y+increment.z*axis.z);var slide=current+new Double3(axis)*distance;if(!Blocked(slide,orientation))current=slide;else if(axisIndex==2&&distance>0)state.verticalSpeed=Math.Min(0,state.verticalSpeed);}
             }
-            var final=current;if(Support(ref final,up,.08,state.verticalSpeed)&&!Blocked(final,orientation)){current=final;state.grounded=true;state.verticalSpeed=0;}
+            var final=current;if(Support(ref final,up,.08,state.verticalSpeed,footprintSupport)&&!Blocked(final,orientation)){current=final;state.grounded=true;state.verticalSpeed=0;}
             state.pose.x=current.x;state.pose.y=current.y;state.pose.z=current.z;
         }
     }
