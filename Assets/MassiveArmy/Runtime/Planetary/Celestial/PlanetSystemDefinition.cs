@@ -41,6 +41,13 @@ namespace MassiveArmy.Planetary
         public double DetailAltitude(PlanetDefinition body)=>Math.Max(Math.Max(10000,activationAltitude),Math.Max(detailActivationAltitude,body.radius*Math.Max(0,detailActivationRadius)));
         public double PreparationAltitude(PlanetDefinition body)=>DetailAltitude(body)+Math.Max(Math.Max(20000,preparationDistance),body.radius*Math.Max(0,preparationRadius));
         public bool ShouldUseFullDetail(PlanetDefinition body,UniversePosition observer)=>observer.RelativeTo(body.position).Magnitude-body.radius<=DetailAltitude(body);
+        internal const double DetailScreenFraction = 1.0 / 3;
+        internal const double PreparationScreenFraction = .20;
+        // Projected sphere diameter relative to viewport height when centred on screen.
+        internal static bool MeetsScreenFraction(double radius,double distance,double fieldOfView,double fraction){
+            double threshold=radius/Math.Tan(fieldOfView*Math.PI/360)/fraction;
+            return distance*distance<=radius*radius+threshold*threshold;
+        }
         // Generate definitions only. No terrain, army buffers, edits or stamp fields for unvisited bodies.
         public PlanetDefinition[] Generate(PlanetDefinition home)
         {

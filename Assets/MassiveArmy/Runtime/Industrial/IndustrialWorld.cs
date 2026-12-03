@@ -61,6 +61,8 @@ namespace MassiveArmy.Industrial {
     }
     [Serializable] public sealed partial class IndustrialWorld {
         public const int Version=1;public int version=Version;public long nextId=1,tick,journalSequence;
+        public List<string> navigationSurvey=new List<string>();
+        public string navigationCheckpoint;
         public List<IndustrialActor> actors=new List<IndustrialActor>();public List<IndustrialMachine> machines=new List<IndustrialMachine>();
         public List<ConstructionStorageRecord> buildStates=new List<ConstructionStorageRecord>();
         [System.ComponentModel.DefaultValue(false)] public bool miningWorkflow;

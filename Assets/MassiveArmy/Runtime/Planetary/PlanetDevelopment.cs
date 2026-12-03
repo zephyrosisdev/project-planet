@@ -292,7 +292,7 @@ namespace MassiveArmy.Planetary
             }
             var startingHome=new Vector3(1,.12f,1.3f).normalized;
             if(configuredRadius>=PlanetDefinition.RegionalNavigationRadius&&System.Array.IndexOf(launchArgs,"-planet-interest-validation")<0&&System.Array.IndexOf(launchArgs,"-planet-crowd-validation")<0){if(SystemRuntime==null&&!NetworkPresentation&&!sharedPresetPrepared){definition.terrainHeight=definition.radius>=20000?1800:240;definition.oceanHeight=-35;}if(definition.radius>=20000&&SystemRuntime==null&&!NetworkPresentation&&!sharedPresetPrepared)definition.atmosphereHeight=Mathf.Max(10000,definition.atmosphereHeight);var home=startingHome;
-                if(definition.radius>=20000){
+                if(definition.radius>=20000&&!NetworkPresentation){
                     if(AlliedStart)home=PlanetStartingRegion.SelectCoastal(definition,startingHome);
                     else if(DeferredInitialization){bool found=false;foreach(var candidate in PlanetStartingRegion.Candidates(definition,startingHome)){if(PlanetStartingRegion.ConnectedPlain(definition,candidate)){home=candidate;found=true;break;}yield return null;}if(!found)throw new System.InvalidOperationException("No connected dry starting region found");}
                     else home=PlanetStartingRegion.Select(definition,startingHome);
@@ -311,7 +311,7 @@ namespace MassiveArmy.Planetary
 
             rig=view.gameObject.AddComponent<PlanetRtsCamera>();rig.FocusDirection=startingHome;rig.Initialize(surface,origin);if(ResidentActive)lighting=new PlanetLighting(view,transform,rig.FocusDirection);
 
-            player=new PlanetFirstPersonController(surface,origin,view,transform){CaptureCursor=!Application.isBatchMode,SurfaceSupport=direction=>Base?.PlayerEntryRadius(direction)??0};modes=new PlayerControlModeManager();
+            player=new PlanetFirstPersonController(surface,origin,view,transform){CaptureCursor=!Application.isBatchMode&&(!NetworkPresentation||ResidentActive),SurfaceSupport=direction=>Base?.PlayerEntryRadius(direction)??0};modes=new PlayerControlModeManager();
 
             modes.Bind(PlayerControlMode.RTS,_=>{});modes.Bind(PlayerControlMode.FirstPerson,enabled=>player.SetActive(enabled));InitializeVehicleControl();
 
@@ -423,7 +423,7 @@ namespace MassiveArmy.Planetary
             else DeployStartingTank();
         }
 
-        public bool Interact(){if(LocalPlayerDead)return false;if(IsFirstPerson&&InteractGroundLoot())return true;if(IsFirstPerson&&InteractRespawnPoint())return true;if(IndustrialDriving)return industry.ExitVehicle();if(RemoteView)return false;if(IsDriving)return groundVehicles.Interact();if(IsFirstPerson&&groundVehicles?.Interact()==true)return true;if(IsFirstPerson&&industry?.InteractPlaced()==true)return true;if(IsFirstPerson&&playerConstruction?.InteractDoor()==true)return true;if(!IsPiloting&&!IsFirstPerson&&(hud?.TextFocused==true||hud?.ModalOpen==true))return false;if(IsPiloting){spacecraft.Rebase();Physics.SyncTransforms();if(!spacecraft.CanExitSeat(player.Collision,out var local)){if(Base!=null)Base.Notice="Pilot exit is obstructed";else SurvivalNotice="Pilot exit is obstructed";return false;}modes.Switch(PlayerControlMode.FirstPerson);player.EnterShip(spacecraft,local,Vector3.forward);spacecraft.Rebase();Base?.Rebase();Orbitals?.Tick();Physics.SyncTransforms();return true;}if(!IsFirstPerson){SetFirstPerson(true);return true;}Physics.SyncTransforms();if(Base!=null&&Base.InteractModularDoor(new Ray(view.transform.position,view.transform.forward)))return true;if(InteractStation())return true;if(IsSurvival&&industry?.InteractNature()==true)return true;if(spacecraft==null)return false;Physics.SyncTransforms();int action=spacecraft.FindInteraction(view.transform.position,view.transform.forward);if(action<0)return false;if(action<spacecraft.DoorCount)return spacecraft.ToggleDoor(action);SetShipControl(true);return true;}
+        public bool Interact(){if(LocalPlayerDead)return false;if(IsFirstPerson&&InteractGroundLoot())return true;if(IsFirstPerson&&InteractRespawnPoint())return true;if(IndustrialDriving)return industry.ExitVehicle();if(RemoteView)return false;if(IsDriving)return groundVehicles.Interact();if(IsFirstPerson&&groundVehicles?.Interact()==true)return true;if(IsFirstPerson&&industry?.InteractPlaced()==true)return true;if(IsFirstPerson&&playerConstruction?.InteractDoor()==true)return true;if(!IsPiloting&&!IsFirstPerson&&(hud?.TextFocused==true||hud?.ModalOpen==true))return false;if(IsPiloting){spacecraft.Rebase();Physics.SyncTransforms();if(!spacecraft.CanExitSeat(player.Collision,out var local)){if(Base!=null)Base.Notice="Pilot exit is obstructed";else SurvivalNotice="Pilot exit is obstructed";return false;}modes.Switch(PlayerControlMode.FirstPerson);player.EnterShip(spacecraft,local,Vector3.forward);spacecraft.Rebase();Base?.Rebase();Orbitals?.Tick();Physics.SyncTransforms();return true;}if(!IsFirstPerson){SetFirstPerson(true);return true;}Physics.SyncTransforms();if(Base!=null&&Base.InteractModularDoor(new Ray(view.transform.position,view.transform.forward)))return true;if(InteractStation())return true;if(IsSurvival&&industry?.InteractNature()==true)return true;if(spacecraft==null)return false;Physics.SyncTransforms();int action=spacecraft.FindInteraction(view.transform.position,view.transform.forward);if(action<0)return false;if(action==PlanetSpacecraft.NavigationTableInteraction)return spacecraft.OpenNavigationTable();if(action<spacecraft.DoorCount)return spacecraft.ToggleDoor(action);SetShipControl(true);return true;}
         public void SetShipControl(bool enabled){if(RemoteView&&enabled||IsSurvival&&enabled&&(PlayerStatus.Health<=0||!HasRespawnCarrier))return;if(spacecraft==null)return;if(enabled&&!spacecraft.CockpitPowered){SurvivalNotice="Connect power to a cockpit before piloting";return;}if(enabled){player.SetActive(false);modes.Switch(PlayerControlMode.Spacecraft);}else if(IsSurvival){Interact();return;}else{rig.SetFocusDirection(spacecraft.Direction);modes.Switch(PlayerControlMode.RTS);rig.RefreshPose();}spacecraft.Rebase();Base?.Rebase();Orbitals?.Tick();Physics.SyncTransforms();}
 
         internal void ApplyShipRocketImpact(Vector3 direction)=>encounter?.RocketImpact(direction);
@@ -511,7 +511,7 @@ namespace MassiveArmy.Planetary
             if(!Ready)return;if(!ResidentActive){offlineConsole?.Dispose();offlineConsole=null;
                 if(!dormantResourcesReleased&&Time.realtimeSinceStartupAsDouble-dormantSince>=System.Math.Max(1,SystemRuntime?.Civilisation?.Settings.dormantResourceReleaseSeconds??15)){settlementRenderer?.ReleaseDormantResources();playerConstruction?.ReleaseViewResources();dormantResourcesReleased=true;}
                 return;
-            }if(!NetworkPresentation){TickOfflineConsole();UpdateIndustry();PreparePlayerBuilding();UpdatePersonalGameplay();UpdateOrbitals();UpdateDaylightPreview();}lighting?.Update();var keyboard=LocalPlayerDead||Networking.SurvivalNetworkSession.ChatInputCaptured||NetworkPresentation?null:Keyboard.current;
+            }if(!NetworkPresentation){TickOfflineConsole();UpdateIndustry();PreparePlayerBuilding();UpdatePersonalGameplay();UpdateOrbitals();UpdateDaylightPreview();}lighting?.Update();if(!NetworkPresentation)UpdateNavigationStation();var keyboard=LocalPlayerDead||Networking.SurvivalNetworkSession.ChatInputCaptured||NetworkPresentation||NavigationTableOpen?null:Keyboard.current;
 
             if(keyboard!=null&&Application.isFocused&&!PersonalMenuOpen&&!(hud?.TextFocused??false)){if(keyboard.numpadPlusKey.wasPressedThisFrame)ChangeSimulationSpeed(1);if(keyboard.numpadMinusKey.wasPressedThisFrame)ChangeSimulationSpeed(-1);}
             if(keyboard!=null&&keyboard.f2Key.wasPressedThisFrame)showTerrainDebug=!showTerrainDebug;
@@ -527,7 +527,7 @@ namespace MassiveArmy.Planetary
 
             bool interact=!PersonalMenuOpen&&keyboard!=null&&keyboard.fKey.wasPressedThisFrame;bool rts=keyboard!=null&&keyboard.tabKey.wasPressedThisFrame;
 
-            if(!NetworkPresentation){UpdateCitizenFollow();if(modes.Mode==PlayerControlMode.RTS){bool input=rig.InputEnabled;rig.InputEnabled=input&&!(hud?.ModalOpen??false)&&!(hud?.TextFocused??false);rig.Step(Mouse.current!=null&&(hud?.Blocks(Mouse.current.position.ReadValue())??false));rig.InputEnabled=input;}Orbitals?.Tick();spacecraft?.StepUnpiloted(Time.deltaTime);if(IsPiloting&&!LocalPlayerDead)spacecraft.Step(Time.deltaTime);else if(IsFirstPerson){spacecraft?.Rebase();respawnView?.RebaseShipContacts();Base?.Rebase();playerConstruction?.RebaseColliders();Physics.SyncTransforms();if(AutomaticPlayerStep&&!LocalPlayerDead)player.Step(Time.deltaTime,PersonalMenuOpen||PlayerBlueprintRadialOpen?(Vector2?)Vector2.zero:null,PersonalMenuOpen||PlayerBlueprintRadialOpen?(Vector2?)Vector2.zero:null);Orbitals?.Tick();}if(groundVehicles!=null)spacecraft?.Rebase();groundVehicles?.Step(VehicleMotor.LocalStepDuration(Time.deltaTime));SyncVehicleInteractionState();spacecraft?.Rebase();Base?.Rebase();Orbitals?.Tick();if(IsFirstPerson&&spacecraft!=null){Physics.SyncTransforms();shipInteraction=spacecraft.FindInteraction(view.transform.position,view.transform.forward);}if(rts)SetFirstPerson(false);else if(interact)Interact();encounter?.UpdatePresentation();if(!LocalPlayerDead)spacecraft?.StepWeapons(SimulationDelta);
+            if(!NetworkPresentation){UpdateCitizenFollow();if(modes.Mode==PlayerControlMode.RTS){bool input=rig.InputEnabled;rig.InputEnabled=input&&!(hud?.ModalOpen??false)&&!(hud?.TextFocused??false);rig.Step(Mouse.current!=null&&(hud?.Blocks(Mouse.current.position.ReadValue())??false));rig.InputEnabled=input;}Orbitals?.Tick();spacecraft?.StepUnpiloted(Time.deltaTime);if(IsPiloting&&!LocalPlayerDead)spacecraft.Step(Time.deltaTime);else if(IsFirstPerson){spacecraft?.Rebase();respawnView?.RebaseShipContacts();Base?.Rebase();playerConstruction?.RebaseColliders();Physics.SyncTransforms();if(AutomaticPlayerStep&&!LocalPlayerDead)player.Step(Time.deltaTime,PersonalMenuOpen||PlayerBlueprintRadialOpen||NavigationTableOpen?(Vector2?)Vector2.zero:null,PersonalMenuOpen||PlayerBlueprintRadialOpen||NavigationTableOpen?(Vector2?)Vector2.zero:null);spacecraft?.TickNavigationCamera();Orbitals?.Tick();}if(groundVehicles!=null)spacecraft?.Rebase();groundVehicles?.Step(VehicleMotor.LocalStepDuration(Time.deltaTime));SyncVehicleInteractionState();spacecraft?.Rebase();Base?.Rebase();Orbitals?.Tick();if(IsFirstPerson&&spacecraft!=null&&!NavigationTableOpen){Physics.SyncTransforms();shipInteraction=spacecraft.FindInteraction(view.transform.position,view.transform.forward);}if(rts)SetFirstPerson(false);else if(interact)Interact();encounter?.UpdatePresentation();if(!LocalPlayerDead)spacecraft?.StepWeapons(SimulationDelta);
 
             respawnView?.Tick();RenderGroundLoot();UpdatePlayerBuilding();}
             var mouse=NetworkPresentation?null:Mouse.current;
@@ -553,6 +553,9 @@ namespace MassiveArmy.Planetary
             spacecraft?.RenderTrajectory();spacecraft?.RenderWeapons();spacecraft?.RenderLanding();flightHudRenderer?.SetActive(IsPiloting);var vp=GL.GetGPUProjectionMatrix(view.projectionMatrix,true)*view.worldToCameraMatrix;var centre=origin.RenderPosition(definition.position);var bounds=new Bounds(centre,Vector3.one*(definition.radius+definition.ReliefBound)*2);
 
             terrainMaterial.SetFloat("_PlanetCameraAboveOcean",RenderToBody(view.transform.position).Magnitude>definition.radius+(double)definition.oceanHeight+.1?1:0);BindRenderingPrecision(terrainMaterial);PrepareTerrainPrecision();terrainMaterial.SetFloat("_PlanetPrecisionEnabled",definition.PrecisionMode==PlanetPrecisionMode.CameraRelative?0:1);terrainMaterial.SetVectorArray("_PlanetPrecisionUv",terrainPrecisionUv);terrainMaterial.SetVectorArray("_PlanetPrecisionBase",terrainPrecisionBase);
+            SystemRuntime?.UpdateSky();
+            var celestialWarp=SystemRuntime?.CelestialWarp??Vector4.zero;
+            var depthShift=CelestialWarpProjection.DepthShift(centre-view.transform.position,definition.radius,celestialWarp);
             BindSurface(terrainMaterial,definition);terrainMaterial.SetMatrix("_PlanetVP",vp);terrainMaterial.SetVector("_PlanetCenter",centre);
 
             int res=rig.Distance<definition.radius?128:rig.Distance<definition.radius*3?64:32;terrainMaterial.SetInteger("_PlanetMeshRes",res);terrainMaterial.SetInteger("_OceanOnly",0);
@@ -561,6 +564,9 @@ namespace MassiveArmy.Planetary
 
             for(int blockIndex=0;blockIndex<2;blockIndex++){var block=blockIndex==0?landProperties:oceanProperties;block.SetFloat("_PlanetPrecisionEnabled",definition.PrecisionMode==PlanetPrecisionMode.CameraRelative?0:1);block.SetVectorArray("_PlanetPrecisionUv",terrainPrecisionUv);block.SetVectorArray("_PlanetPrecisionBase",terrainPrecisionBase);block.SetMatrix("_PlanetVP",vp);block.SetVector("_PlanetCenter",centre);block.SetFloat("_PlanetRadius",definition.radius);block.SetFloat("_PlanetHeight",definition.terrainHeight);block.SetFloat("_PlanetOcean",definition.oceanHeight);block.SetFloat("_PlanetSeed",(definition.terrainSeed%1009)*.017f);block.SetInteger("_PlanetMeshRes",res);if(streamed!=null)streamed.Bind(block);if(cbt!=null){block.SetBuffer("_CbtTriangles",cbt.Triangles);block.SetInteger("_CbtGrid",cbt.Grid);}}
 
+            landProperties.SetVector("_CelestialWarp",celestialWarp);oceanProperties.SetVector("_CelestialWarp",celestialWarp);
+            landProperties.SetVector("_CelestialWarpEye",view.transform.position);oceanProperties.SetVector("_CelestialWarpEye",view.transform.position);
+            landProperties.SetVector("_CelestialBodyDepthShift",depthShift);oceanProperties.SetVector("_CelestialBodyDepthShift",depthShift);
             landProperties.SetInteger("_OceanOnly",0);
 
 
@@ -568,16 +574,16 @@ namespace MassiveArmy.Planetary
             renderResolution=res;
 
             var detailFocus=streamed!=null||cbt!=null?TerrainDetailFocus:null;
-            if(streamed!=null){streamed.BufferLayers=terrainLodBufferLayers;streamed.MergeThreshold=1-terrainLodHysteresis;streamed.Update(view,centre,terrainErrorPixels,detailFocus:detailFocus);}
+            if(streamed!=null){streamed.BufferLayers=terrainLodBufferLayers;streamed.MergeThreshold=1-terrainLodHysteresis;streamed.Update(view,centre-depthShift,terrainErrorPixels,detailFocus:detailFocus,warpView:celestialWarp.w>0);}
 
-            else if(cbt!=null){cbt.Update(view,centre,terrainErrorPixels,refine:previousTick!=SimulationTicks||(detailFocus.HasValue&&modes.Mode!=PlayerControlMode.RTS),detailFocus:detailFocus);if(showTerrainDebug)cbt.RequestTelemetry();}
+            else if(cbt!=null){cbt.Update(view,centre-depthShift,terrainErrorPixels,refine:previousTick!=SimulationTicks||(detailFocus.HasValue&&modes.Mode!=PlayerControlMode.RTS),detailFocus:detailFocus,warpView:celestialWarp.w>0);if(showTerrainDebug)cbt.RequestTelemetry();}
 
             oceanProperties.SetInteger("_OceanOnly",1);
 
             groundVehicles?.Render();if(catalogRenderer!=null)catalogRenderer.Render(view,centre,unitCount);else if(unitCount>0){BindSurface(unitMaterial,definition);BindInstancePrecision(unitMaterial);unitMaterial.SetMatrix("_PlanetVP",vp);unitMaterial.SetVector("_PlanetCenter",centre);Graphics.RenderMeshIndirect(new RenderParams(unitMaterial){camera=view,worldBounds=bounds,shadowCastingMode=ShadowCastingMode.Off},tank,arguments);}
 
-            scaledRenderer.Render(view,origin,distantBodies,definition,SystemRuntime?.DistantTerrain);
-            SystemRuntime?.UpdateSky();settlementRenderer?.Update();
+            scaledRenderer.Render(view,origin,distantBodies,definition,SystemRuntime?.DistantTerrain,celestialWarp);
+            settlementRenderer?.Update();
 
         }
 
@@ -628,7 +634,7 @@ namespace MassiveArmy.Planetary
         internal void FollowCelestialFrame(Double3 observerOffset){origin.Anchor(definition.position.Add(observerOffset));spacecraft?.FollowCelestialFrame();}
         internal void InitializeNow(){var steps=InitializeSteps();while(steps.MoveNext()){} }
         internal System.Collections.IEnumerator InitializeOverFrames(){
-            int step=0;var steps=InitializeSteps();while(true){var timer=System.Diagnostics.Stopwatch.StartNew();bool more=steps.MoveNext();timer.Stop();SystemRuntime.RecordPreparationStep(timer.Elapsed.TotalMilliseconds,step++);HideResidentChildren();if(!more)break;yield return null;}
+            int step=0;var steps=InitializeSteps();while(true){var timer=System.Diagnostics.Stopwatch.StartNew();bool more=steps.MoveNext();timer.Stop();SystemRuntime?.RecordPreparationStep(timer.Elapsed.TotalMilliseconds,step);step++;HideResidentChildren();if(!more)break;yield return null;}
         }
         readonly System.Collections.Generic.Dictionary<GameObject,bool> dormantPresentation=new System.Collections.Generic.Dictionary<GameObject,bool>();
         void HideResidentChildren(){
@@ -644,7 +650,7 @@ namespace MassiveArmy.Planetary
             if(ResidentActive==value)return;ResidentActive=value;accumulator=0;dormantSince=Time.realtimeSinceStartupAsDouble;dormantResourcesReleased=false;
             if(!value){spacecraft?.ReleaseReentryView();StopDaylightPreview();selecting=false;formationDragging=false;weatherRenderer?.ReleaseView();flightHudRenderer?.SetActive(false);spacecraft?.SetActive(false);lighting?.Dispose();lighting=null;}
             HideResidentChildren();
-            if(value&&Ready){Base?.FlushConstructionCosts();lighting=new PlanetLighting(view,transform,rig.FocusDirection);if(SystemRuntime!=null){lighting.Sun.transform.rotation=SystemRuntime.SunRotation;lighting.Update();}}
+            if(value&&Ready){if(NetworkPresentation)player.CaptureCursor=!Application.isBatchMode;Base?.FlushConstructionCosts();lighting=new PlanetLighting(view,transform,rig.FocusDirection);if(SystemRuntime!=null){lighting.Sun.transform.rotation=SystemRuntime.SunRotation;lighting.Update();}}
         }
 
         void OnDestroy(){offlineConsole?.Dispose();DisposePendingWorldPreset();shipyard?.Dispose();DisposeInventoryUi();DisposeRespawn();industry?.Dispose();DisposeProductionProbe();DisposePersonalGameplay();groundVehicles?.Dispose();weatherRenderer?.Dispose();Orbitals?.Dispose();settlementRenderer?.Dispose();headquartersHud?.Dispose();if(!NetworkPresentation)spacecraft?.Dispose();terrainRenderer?.Dispose();flightHudRenderer?.Dispose();lighting?.Dispose();encounter?.Dispose();resourceDecals?.Dispose();placementProbe?.Dispose();hud?.Dispose();Base?.Dispose();catalogRenderer?.Dispose();archetypes?.Dispose();traits?.Dispose();buildingFootprints?.Dispose();commands?.Dispose();player?.Dispose();streamed?.Dispose();cbt?.Dispose();scaledRenderer?.Dispose();navigation?.Dispose();costs?.Dispose();units?.Dispose();arguments?.Dispose();biomeColours?.Dispose();ArmyLifetime.Destroy(movement);TerrainSurfaceLibrary.Unbind(terrainMaterial);ArmyLifetime.Destroy(terrainMaterial);ArmyLifetime.Destroy(unitMaterial);ArmyLifetime.Destroy(tank);ArmyLifetime.Destroy(validationDistantBody);if(ownsDefinition)ArmyLifetime.Destroy(definition);if(view!=null)ArmyLifetime.Destroy(view.gameObject);}

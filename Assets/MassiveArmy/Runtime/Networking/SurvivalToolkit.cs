@@ -56,7 +56,14 @@ namespace MassiveArmy.Networking {
         RtsUiController networkToolkit;SurvivalToolkit networkUi;
         void RefreshNetworkToolkit(){
             if(HeadlessProbeClient||!Online||latest?.self==null)return;
-            if(networkToolkit==null){networkToolkit=new RtsUiController(transform,root=>networkUi=new SurvivalToolkit(root),DrawNetworkToolkit,()=>Online);networkToolkit.Attach();}
+            if(networkToolkit==null){
+                networkToolkit=new RtsUiController(transform,root=>{
+                    root.Clear();root.pickingMode=PickingMode.Ignore;
+                    var controls=new VisualElement();controls.StretchToParentSize();root.Add(controls);
+                    networkUi=new SurvivalToolkit(controls);
+                },DrawNetworkToolkit,()=>Online);
+                networkToolkit.Attach();
+            }
             int mode=(inventoryOpen?1:0)|(industryOpen?2:0)|(networkMenu?4:0)|(ChatInputCaptured?8:0)|(latest.self.health<=0?16:0);
             if(ClientBaseline||mode!=toolkitMode||Time.unscaledTimeAsDouble>=nextToolkitRefresh){toolkitMode=mode;nextToolkitRefresh=Time.unscaledTimeAsDouble+.1;networkToolkit.Tick();}TickOnlineInventory();
         }

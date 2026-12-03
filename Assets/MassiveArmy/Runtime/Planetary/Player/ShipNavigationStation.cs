@@ -1,0 +1,766 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.Rendering;
+using UnityEngine.UIElements;
+using Cursor = UnityEngine.Cursor;
+
+namespace MassiveArmy.Planetary
+{
+    internal sealed class ShipNavigationStation : IDisposable
+    {
+        const float Width = 2.6f, Height = 1.65f;
+        const int MarkerLimit = 40, GalaxyMarkerLimit = 97, Samples = 32;
+        static readonly int Tint = Shader.PropertyToID("_Tint"), Projection = Shader.PropertyToID("_Projection"),
+            TableMatrix = Shader.PropertyToID("_ObjectToTable"), Pulse = Shader.PropertyToID("_Pulse"), Grid = Shader.PropertyToID("_Grid");
+        static readonly Color Cyan = new Color(.12f, .82f, 1f, .76f), Amber = new Color(1f, .57f, .14f, .85f),
+            Green = new Color(.28f, 1, .57f, .85f), Violet = new Color(.69f, .24f, 1, .86f);
+
+        readonly PlanetSpacecraft ship;
+        readonly Transform table;
+        readonly Material hologram;
+        readonly MaterialPropertyBlock properties = new MaterialPropertyBlock();
+        readonly Mesh sphere, arrow;
+        readonly List<Marker> markers = new List<Marker>(MarkerLimit);
+        readonly List<(int node, double distance)> candidates = new List<(int, double)>();
+        readonly List<MeshRenderer> fittings = new List<MeshRenderer>();
+        readonly LineRenderer route, warp, orbit, brackets;
+        readonly Vector3[] line = new Vector3[Samples + 1];
+        readonly VisualElement panel;
+        readonly Label status, selection, info, announcementText;
+        readonly Button scan, scanSystem, plot, engage, cancel;
+        readonly List<string> survey;
+        readonly double galaxyScale;
+        readonly Action save;
+        readonly Action<string,string> request;
+        readonly Camera camera;
+        int lastFrame = -1;
+        float reveal, refreshAt, zoom = 1, zoomTarget = 1, enteredAt, closedAt = -1, announcementUntil, hoverAt, scanAt, lastClick;
+        int selected = -1, hovered = -1, scanning = -1, scanningSystem = -1, focus = -1, clicked = -1, overviewSystem = -1, lastLocalSystem = -1;
+        bool showMoons = true, showSignals = true, showPaths = true, dragging, leftHeld;
+        string notice;
+        Vector2 startPointer, lastPointer;
+        Vector3 mapPan, fromEye, closingEye;
+        Quaternion mapRotation = Quaternion.identity, fromRotation, closingRotation;
+        CursorLockMode oldLock;
+        bool oldCursor;
+        ShipNavigationState plan;
+        Double3 centre;
+        double scale;
+        NavigationPhase previousPhase;
+        AudioSource announcement;
+        AudioClip arrivalTone, warpTone, chargeTone;
+
+        sealed class Marker
+        {
+            internal int node;
+            internal MeshRenderer renderer;
+        }
+
+        internal bool Open { get; private set; }
+        internal Vector3 LocalPoint => table.localPosition + table.localRotation * new Vector3(0, -.06f, 0);
+
+        internal ShipNavigationStation(PlanetSpacecraft ship, Transform hull, Camera camera, Material steel,
+            VisualElement root, List<string> survey, Action save, Action<string,string> request)
+        {
+            this.ship = ship;
+            this.camera = camera;
+            this.survey = survey;
+            var catalogue = ship.NavigationCatalogue;
+            foreach (int node in catalogue.SystemNodes)
+                galaxyScale = Math.Max(galaxyScale, catalogue.Nodes[node].semiMajor * .4);
+            this.save = save;
+            this.request = request;
+            var prefab = Resources.Load<GameObject>("MassiveArmy/HolographicNavigationTable");
+            table = UnityEngine.Object.Instantiate(prefab, hull, false).transform;
+            table.name = "Holographic navigation table";
+            Reposition();
+            hologram = new Material(Resources.Load<Shader>("MassiveArmy/NavigationHologram"));
+            foreach (Transform part in table)
+            {
+                var renderer = part.GetComponent<MeshRenderer>();
+                if (renderer == null) continue;
+                bool projected = part.name.StartsWith("Projection ", StringComparison.Ordinal);
+                renderer.sharedMaterial = projected ? hologram : steel;
+                if (projected) fittings.Add(renderer);
+            }
+
+            var primitive = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            primitive.SetActive(false);
+            sphere = primitive.GetComponent<MeshFilter>().sharedMesh;
+            ArmyLifetime.Destroy(primitive);
+            arrow = new Mesh { name = "Navigation ship marker" };
+            arrow.vertices = new[] { new Vector3(0, 0, .14f), new Vector3(-.08f, -.03f, -.08f), new Vector3(.08f, -.03f, -.08f), new Vector3(0, .055f, -.03f) };
+            arrow.triangles = new[] { 0, 1, 3, 0, 3, 2, 0, 2, 1, 1, 2, 3 };
+            arrow.RecalculateNormals();
+            NewMarker(arrow);
+            route = NewLine("Conventional route", .011f);
+            warp = NewLine("Warp corridor", .013f);
+            orbit = NewLine("Known orbit", .006f);
+            brackets = NewLine("Track lock", .009f);
+
+            panel = new VisualElement { name = "ship-navigation-station" };
+            panel.style.position = Position.Absolute;
+            panel.style.top = 24;
+            panel.style.right = 24;
+            panel.style.width = 300;
+            panel.style.paddingTop = panel.style.paddingBottom = 14;
+            panel.style.paddingLeft = panel.style.paddingRight = 14;
+            panel.style.backgroundColor = new Color(.025f, .055f, .075f, .96f);
+            panel.style.color = new Color(.82f, .94f, 1);
+            panel.style.borderLeftWidth = 2;
+            panel.style.borderLeftColor = Cyan;
+            var title = AddLabel("FLIGHT NAVIGATION");
+            title.style.fontSize = 17;
+            title.style.unityFontStyleAndWeight = FontStyle.Bold;
+            status = AddLabel("");
+            selection = AddLabel("Select a body or signal");
+            selection.style.color = Amber;
+            info = AddLabel("");
+            info.style.opacity = 0;
+            scan = AddButton("Scan signal", StartScan);
+            scanSystem = AddButton("Scan local system", StartSystemScan);
+            plot = AddButton("Plot course", Plot);
+            engage = AddButton("Engage autopilot", Engage);
+            cancel = AddButton("Cancel autopilot", () => { if (request == null) ship.ReleaseNavigationControl(); else request("navigation-cancel", null); });
+            AddButton("Focus selection", () => Focus(selected));
+            AddButton("Centre on ship", () => Focus(-2));
+            AddButton("System overview", () => { overviewSystem = selected < 0 ? -1 : ship.NavigationCatalogue.Nodes[selected].system; Focus(-1); });
+            AddButton("Galaxy overview", () => Focus(-3));
+            AddToggle("Orbital paths", showPaths, value => showPaths = value);
+            AddToggle("Moons", showMoons, value => showMoons = value);
+            AddToggle("Unidentified signals", showSignals, value => showSignals = value);
+            AddLabel("Drag to pan · Right drag to rotate\nScroll to zoom · Double click to focus\nDistances and marker sizes are compressed");
+            AddButton("Close  [Esc]", Close);
+            panel.style.display = DisplayStyle.None;
+            root.Add(panel);
+            announcementText = new Label { pickingMode = PickingMode.Ignore };
+            announcementText.style.position = Position.Absolute;
+            announcementText.style.alignSelf = Align.Center;
+            announcementText.style.bottom = 120;
+            announcementText.style.color = Cyan;
+            announcementText.style.backgroundColor = new Color(.018f, .043f, .06f, .94f);
+            announcementText.style.paddingLeft = announcementText.style.paddingRight = 14;
+            announcementText.style.paddingTop = announcementText.style.paddingBottom = 8;
+            announcementText.style.display = DisplayStyle.None;
+            root.Add(announcementText);
+
+            announcement = table.gameObject.AddComponent<AudioSource>();
+            announcement.playOnAwake = false;
+            announcement.volume = catalogue.Settings.navigationAudioVolume;
+            previousPhase = ship.Navigation.phase;
+        }
+
+        internal void Reposition()
+        {
+            table.localRotation = ship.PilotLocalRotation;
+            table.localPosition = ship.NavigationTablePosition();
+        }
+
+        void NewMarker(Mesh mesh)
+        {
+            var go = new GameObject(mesh == arrow ? "Ship marker" : "Celestial marker");
+            go.transform.SetParent(table, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = go.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = hologram;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            markers.Add(new Marker { node = -1, renderer = renderer });
+        }
+
+        LineRenderer NewLine(string name, float width)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(table, false);
+            var renderer = go.AddComponent<LineRenderer>();
+            renderer.useWorldSpace = false;
+            renderer.sharedMaterial = hologram;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.startWidth = renderer.endWidth = width;
+            renderer.positionCount = 0;
+            return renderer;
+        }
+
+        Label AddLabel(string value)
+        {
+            var label = new Label(value);
+            label.style.whiteSpace = WhiteSpace.Normal;
+            label.style.marginBottom = 6;
+            panel.Add(label);
+            return label;
+        }
+
+        Button AddButton(string value, Action action)
+        {
+            var button = new Button(action) { text = value };
+            button.style.height = 26;
+            button.style.marginTop = button.style.marginBottom = 2;
+            button.style.backgroundColor = new Color(.075f, .15f, .19f);
+            button.style.borderTopWidth = button.style.borderBottomWidth = button.style.borderLeftWidth = button.style.borderRightWidth = 1;
+            var border = new Color(.18f, .39f, .47f);
+            button.style.borderLeftColor = button.style.borderRightColor = button.style.borderTopColor = button.style.borderBottomColor = border;
+            button.style.color = new Color(.79f, .93f, .98f);
+            button.RegisterCallback<PointerEnterEvent>(e => { if (button.enabledInHierarchy) button.style.backgroundColor = new Color(.11f, .25f, .31f); });
+            button.RegisterCallback<PointerLeaveEvent>(e => button.style.backgroundColor = new Color(.075f, .15f, .19f));
+            panel.Add(button);
+            return button;
+        }
+
+        void AddToggle(string value, bool initial, Action<bool> changed)
+        {
+            var toggle = new Toggle(value) { value = initial };
+            toggle.RegisterValueChangedCallback(e => { changed(e.newValue); refreshAt = 0; });
+            panel.Add(toggle);
+        }
+
+        internal bool Begin()
+        {
+            if (Open || !ship.CockpitPowered) return false;
+            oldLock = Cursor.lockState;
+            oldCursor = Cursor.visible;
+            fromEye = ship.RenderToLocal(camera.transform.position);
+            fromRotation = Quaternion.Inverse(ship.Rotation) * camera.transform.rotation;
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+            Open = true;
+            enteredAt = Time.unscaledTime;
+            clicked = -1;
+            var mouse = Mouse.current;
+            lastPointer = mouse?.position.ReadValue() ?? Vector2.zero;
+            leftHeld = mouse?.leftButton.isPressed == true;
+            panel.style.display = DisplayStyle.Flex;
+            panel.BringToFront();
+            refreshAt = 0;
+            return true;
+        }
+
+        internal void Close()
+        {
+            if (!Open) return;
+            Open = false;
+            closedAt = Time.unscaledTime;
+            closingEye = ship.RenderToLocal(camera.transform.position);
+            closingRotation = Quaternion.Inverse(ship.Rotation) * camera.transform.rotation;
+            dragging = false;
+            hovered = -1;
+            panel.style.display = DisplayStyle.None;
+            Cursor.lockState = oldLock;
+            Cursor.visible = oldCursor;
+            refreshAt = 0;
+        }
+
+        internal bool TickCamera()
+        {
+            if (!Open)
+            {
+                float closing = (Time.unscaledTime - closedAt) / .22f;
+                if (closing >= 1) return false;
+                var eyeLocal = ship.RenderToLocal(camera.transform.position);
+                var playerRotation = Quaternion.Inverse(ship.Rotation) * camera.transform.rotation;
+                float blend = Mathf.SmoothStep(0, 1, closing);
+                ship.PresentNavigationCamera(Vector3.Lerp(closingEye, eyeLocal, blend),
+                    Quaternion.Slerp(closingRotation, playerRotation, blend));
+                return true;
+            }
+            if (Keyboard.current?.escapeKey.wasPressedThisFrame == true || !ship.CockpitPowered) { Close(); return false; }
+            var eye = table.localPosition + table.localRotation * new Vector3(0, 2.75f, -3.2f);
+            var look = Quaternion.LookRotation(table.localPosition + Vector3.up * .55f - eye, Vector3.up);
+            var t = Mathf.SmoothStep(0, 1, (Time.unscaledTime - enteredAt) / .38f);
+            ship.PresentNavigationCamera(Vector3.Lerp(fromEye, eye, t), Quaternion.Slerp(fromRotation, look, t));
+            HandlePointer();
+            return true;
+        }
+
+        void HandlePointer()
+        {
+            var mouse = Mouse.current;
+            if (mouse == null) return;
+            var current = mouse.position.ReadValue();
+            var left = mouse.leftButton;
+            bool held = left.isPressed;
+            bool pressed = left.wasPressedThisFrame || held && !leftHeld;
+            bool released = left.wasReleasedThisFrame || !held && leftHeld;
+            leftHeld = held;
+            bool overPanel = panel.panel != null && panel.worldBound.Contains(RuntimePanelUtils.ScreenToPanel(panel.panel, new Vector2(current.x, Screen.height - current.y)));
+            if (pressed)
+            {
+                clicked = overPanel ? -2 : Pick(current);
+                startPointer = current;
+                dragging = false;
+            }
+            var delta = current - lastPointer;
+            lastPointer = current;
+            if (!overPanel)
+            {
+                if (held && clicked == -1 && (current - startPointer).sqrMagnitude > 36) dragging = true;
+                if (mouse.middleButton.isPressed || dragging && held)
+                {
+                    mapPan = Vector3.ClampMagnitude(mapPan + new Vector3(delta.x, 0, delta.y) * .0035f, 2);
+                    refreshAt = 0;
+                }
+                if (mouse.rightButton.isPressed)
+                {
+                    mapRotation = Quaternion.Euler(-delta.y * .35f, delta.x * .35f, 0) * mapRotation;
+                    refreshAt = 0;
+                }
+                float wheel = mouse.scroll.ReadValue().y;
+                if (wheel != 0) zoomTarget = Mathf.Clamp(zoomTarget * (wheel > 0 ? 1.3f : 1 / 1.3f), .35f, 35);
+                if (released && !dragging && (current - startPointer).sqrMagnitude <= 36 && clicked >= 0)
+                {
+                    if (selected == clicked && Time.unscaledTime - lastClick < .32f) Focus(clicked);
+                    if (selected != clicked) plan = default;
+                    selected = clicked;
+                    lastClick = Time.unscaledTime;
+                    refreshAt = 0;
+                }
+            }
+            if (released) clicked = -1;
+            int picked = overPanel ? -1 : Pick(current);
+            if (picked != hovered) { hovered = picked; hoverAt = Time.unscaledTime; refreshAt = 0; }
+        }
+
+        int Pick(Vector2 point)
+        {
+            int best = -1;
+            float distance = 22 * 22;
+            for (int i = 1; i < markers.Count; i++)
+            {
+                var marker = markers[i];
+                if (!marker.renderer.enabled) continue;
+                var local = marker.renderer.transform.localPosition;
+                if (local.y > Height * reveal) continue;
+                // The navigation camera reanchors the origin before the hull is rebased for rendering.
+                var shipLocal = table.localPosition + table.localRotation * Vector3.Scale(table.localScale, local);
+                var screen = camera.WorldToScreenPoint(ship.LocalToRender(shipLocal));
+                float d = ((Vector2)screen - point).sqrMagnitude;
+                if (screen.z > 0 && d < distance) { distance = d; best = marker.node; }
+            }
+            return best;
+        }
+
+        internal bool Known(GalaxyModel galaxy, int node) => PlanetNavigationSensors.Known(galaxy, node, survey);
+
+        bool Located(int node) => survey.Contains(ship.NavigationCatalogue.Nodes[node].LocatedKey);
+
+        string Name(GalaxyModel galaxy, int node) => Known(galaxy, node) ? galaxy.Nodes[node].name :
+            galaxy.Nodes[node].kind + " signal " + (node + 1).ToString("D3");
+
+        void StartScan()
+        {
+            if (selected < 0 || scanning >= 0 || scanningSystem >= 0) return;
+            request?.Invoke("navigation-scan", ship.NavigationCatalogue.Nodes[selected].stableId);
+            scanning = selected;
+            scanAt = Time.unscaledTime;
+            notice = null;
+            refreshAt = 0;
+        }
+
+        void StartSystemScan()
+        {
+            var galaxy = ship.NavigationCatalogue;
+            if (scanning >= 0 || scanningSystem >= 0 || !ship.CockpitPowered || InWarp) return;
+            int local = galaxy.LocalNavigationSystem(ship.Position.RelativeTo(galaxy.Origin));
+            if (local < 0 || PlanetNavigationSensors.SystemSurveyed(galaxy, local, survey)) return;
+            request?.Invoke("navigation-system-scan", null);
+            scanningSystem = local;
+            scanAt = Time.unscaledTime;
+            selected = -1;
+            plan = default;
+            notice = null;
+            overviewSystem = -1;
+            Focus(-1);
+        }
+
+        bool InWarp => ship.CruiseActive || ship.Navigation.phase == NavigationPhase.Warp;
+
+        void Plot()
+        {
+            var galaxy = ship.NavigationCatalogue;
+            if (selected < 0 || galaxy == null) return;
+            if (ship.TryPlotNavigation(galaxy.Nodes[selected].stableId, !Known(galaxy, selected), out plan, out notice))
+                notice = plan.hybrid ? "Conventional departure, warp, conventional approach" : "Conventional flight";
+            else plan = default;
+            refreshAt = 0;
+        }
+
+        void Engage()
+        {
+            if (request != null) { if (plan.destination != null) request("navigation-engage", plan.destination); return; }
+            if (plan.destination != null && !ship.EngageNavigation(plan.destination, plan.observation, out notice))
+                plan = default;
+            refreshAt = 0;
+        }
+
+        void Focus(int node)
+        {
+            focus = node;
+            zoomTarget = node == -3 || node == -1 ? 1 : node == -2 ? 4 : 6;
+            mapPan = Vector3.zero;
+            mapRotation = Quaternion.identity;
+            refreshAt = 0;
+        }
+
+        internal void Tick()
+        {
+            if (lastFrame == Time.frameCount || !table.gameObject.activeInHierarchy) return;
+            lastFrame = Time.frameCount;
+            var galaxy = ship.NavigationCatalogue;
+            if (galaxy == null) return;
+            float now = Time.unscaledTime;
+            reveal = Mathf.MoveTowards(reveal, ship.CockpitPowered ? 1 : 0, Time.unscaledDeltaTime * 1.7f);
+            zoom = Mathf.Lerp(zoom, zoomTarget, 1 - Mathf.Exp(-Time.unscaledDeltaTime * 9));
+            foreach (var fitting in fittings)
+                Style(fitting, fitting.name == "Projection surface" ? new Color(.08f, .48f, .7f, .17f) : Cyan, 0,
+                    fitting.name == "Projection surface" ? 1 : 0);
+            var state = ship.Navigation;
+            if (state.phase != previousPhase)
+            {
+                previousPhase = state.phase;
+                string update = state.phase switch
+                {
+                    NavigationPhase.Departure => "Autopilot engaged · departing",
+                    NavigationPhase.Charging => "Warp drive charging",
+                    NavigationPhase.Warp => "Warp transit engaged",
+                    NavigationPhase.Approach when state.hybrid && state.warpProgress >= 1 => "Conventional propulsion restored",
+                    NavigationPhase.Arrived or NavigationPhase.HoldingObservation or NavigationPhase.Cancelled or NavigationPhase.Faulted => state.message,
+                    _ => null
+                };
+                if (update != null)
+                {
+                    announcementText.text = update;
+                    announcementUntil = now + 4;
+                }
+                UpdateWarpAudio(state.phase, galaxy.Settings.navigationChargeSeconds);
+                if ((state.phase == NavigationPhase.Arrived || state.HoldingObservation) && table.gameObject.activeInHierarchy)
+                {
+                    ship.AnnounceNavigationArrival(state.message);
+                    PlayArrival();
+                }
+            }
+            announcementText.style.display = now < announcementUntil && ship.NavigationObserverAboard ? DisplayStyle.Flex : DisplayStyle.None;
+            if (now < refreshAt) return;
+            refreshAt = now + (Open ? .045f : .35f);
+            var here = ship.Position.RelativeTo(galaxy.Origin);
+            int local = InWarp ? -1 : galaxy.LocalNavigationSystem(here);
+            if (local >= 0 && local != lastLocalSystem)
+            {
+                if (lastLocalSystem >= 0) overviewSystem = -1;
+                lastLocalSystem = local;
+            }
+            int system = focus == -1 && overviewSystem >= 0 ? overviewSystem : local;
+            centre = focus >= 0 ? DisplayPosition(galaxy, focus, here) : focus == -3 ? default : focus == -2 || system < 0 ? here : galaxy.Current[galaxy.SystemNodes[system]].position;
+            scale = focus >= 0 ? Math.Max(10000, galaxy.Nodes[focus].radius * 30) :
+                focus == -3 ? galaxyScale : focus == -2 || system < 0 ? 500000 : Math.Max(100000, galaxy.NavigationSystemExtent(system) * .4);
+            scale /= zoom;
+            candidates.Clear();
+            for (int i = 0; i < galaxy.Nodes.Length; i++)
+            {
+                var body = galaxy.Nodes[i];
+                if (body.kind == CelestialKind.Barycentre || body.kind == CelestialKind.BlackHole || !showMoons && body.kind == CelestialKind.Moon) continue;
+                if (focus == -3 && body.kind != CelestialKind.Star || focus == -1 && system >= 0 && body.system != system) continue;
+                if (!Known(galaxy, i) && (!showSignals || focus != -3 && !Located(i)
+                    && (galaxy.Current[i].position - here).Magnitude > PlanetNavigationSensors.Range(galaxy, i, false))) continue;
+                candidates.Add((i, (galaxy.Current[i].position - centre).Magnitude));
+            }
+            candidates.Sort(CompareDistance);
+            var shipMarker = markers[0].renderer;
+            shipMarker.enabled = reveal > 0;
+            shipMarker.transform.localPosition = Map(here);
+            shipMarker.transform.localRotation = mapRotation * ship.Rotation;
+            Style(shipMarker, Green, .25f);
+            int count = 1;
+            int limit = focus == -3 ? GalaxyMarkerLimit : MarkerLimit;
+            foreach (var candidate in candidates)
+            {
+                int node = candidate.node;
+                if (count == limit) break;
+                var point = Map(DisplayPosition(galaxy, node, here));
+                if (Mathf.Abs(point.x) > Width * .5f || Mathf.Abs(point.z) > Width * .5f || point.y < 0 || point.y > Height) continue;
+                if (count == markers.Count) NewMarker(sphere);
+                var marker = markers[count++];
+                marker.node = node;
+                marker.renderer.enabled = reveal > 0;
+                marker.renderer.transform.localPosition = point;
+                bool known = Known(galaxy, node);
+                var body = galaxy.Nodes[node];
+                bool active = state.Active && state.destination == body.stableId;
+                float size = focus == -3 ? .046f : body.kind == CelestialKind.Star ? .085f :
+                    !known ? .045f : .047f + .025f * Mathf.Clamp01((float)(body.radius / 200000));
+                marker.renderer.transform.localScale = Vector3.one * (node == hovered ? size * 1.2f : size);
+                var tint = node == hovered ? Color.white : active ? Green : node == selected || !known ? Amber : Cyan;
+                Style(marker.renderer, tint, active || !known ? .85f : .15f);
+            }
+            for (int i = count; i < markers.Count; i++) markers[i].renderer.enabled = false;
+            UpdatePaths(galaxy, here, state);
+            if (Open || scanning >= 0 || scanningSystem >= 0) UpdateReadouts(galaxy, here, local, now, state);
+        }
+
+        static int CompareDistance((int node, double distance) a, (int node, double distance) b) => a.distance.CompareTo(b.distance);
+
+        Double3 DisplayPosition(GalaxyModel galaxy, int node, Double3 here)
+        {
+            var real = galaxy.Current[node].position;
+            if (Known(galaxy, node)) return real;
+            var reference = focus == -1 || focus == -3 ? centre : here;
+            var delta = real - reference;
+            double distance = delta.Magnitude;
+            if (distance < 1) return reference;
+            double bin = Located(node) ? 1.03 : focus == -3 ? 1.08 : 1.42;
+            return reference + delta * (Math.Pow(bin, Math.Round(Math.Log(distance, bin))) / distance);
+        }
+
+        Vector3 Map(Double3 point)
+        {
+            var delta = point - centre;
+            double distance = delta.Magnitude;
+            if (distance > 0)
+                delta *= Math.Log(1 + distance / scale) / distance * .63;
+            var projected = delta.Float;
+            projected.y *= .58f;
+            return new Vector3(0, .77f, 0) + mapRotation * projected + mapPan;
+        }
+
+        void Style(Renderer renderer, Color colour, float pulse, float grid = 0)
+        {
+            var t = renderer.transform;
+            properties.SetMatrix(TableMatrix, Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale));
+            properties.SetColor(Tint, colour);
+            properties.SetVector(Projection, new Vector4(Width * .5f, Height, reveal, 2.3f));
+            properties.SetFloat(Pulse, pulse);
+            properties.SetFloat(Grid, grid);
+            renderer.SetPropertyBlock(properties);
+        }
+
+        void UpdatePaths(GalaxyModel galaxy, Double3 here, ShipNavigationState state)
+        {
+            var preview = state.Active ? state : plan;
+            route.positionCount = warp.positionCount = orbit.positionCount = brackets.positionCount = 0;
+            if (showPaths && preview.destination != null && !preview.observation)
+            {
+                if (preview.phase == NavigationPhase.Warp)
+                    SetTrack(warp, here, preview.exit, Violet);
+                else if (preview.phase == NavigationPhase.Approach || preview.phase == NavigationPhase.Verifying)
+                {
+                    int target = ship.FindNavigationNode(preview.destination);
+                    var centre = galaxy.Current[target].position;
+                    var radial = here - centre;
+                    var insertion = centre + radial * (preview.radius / Math.Max(1, radial.Magnitude));
+                    SetTrack(route, here, state.Active ? insertion : preview.exit, state.Active ? Green : Amber);
+                }
+                else
+                {
+                    SetTrack(route, here, preview.entry, state.Active ? Green : Amber);
+                    SetTrack(warp, preview.entry, preview.exit, Violet);
+                }
+            }
+
+            if (showPaths && selected >= 0 && Known(galaxy, selected))
+            {
+                var node = galaxy.Nodes[selected];
+                if (node.parent >= 0 && node.semiMajor > 0)
+                {
+                    var parent = galaxy.Current[node.parent].position;
+                    double minor = node.semiMajor * Math.Sqrt(1 - node.eccentricity * node.eccentricity);
+                    for (int i = 0; i <= Samples; i++)
+                    {
+                        double angle = i * Math.PI * 2 / Samples;
+                        line[i] = Map(parent + Double3.Rotate(node.plane, new Double3(
+                            node.semiMajor * (Math.Cos(angle) - node.eccentricity), 0, minor * Math.Sin(angle))));
+                    }
+                    orbit.positionCount = line.Length;
+                    orbit.SetPositions(line);
+                    Style(orbit, Cyan, 0);
+                }
+            }
+            if (hovered >= 0)
+            {
+                var p = Map(DisplayPosition(galaxy, hovered, here));
+                for (int i = 0; i <= Samples; i++)
+                {
+                    float a = i * Mathf.PI * 2 / Samples;
+                    line[i] = p + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * .112f;
+                }
+                brackets.positionCount = line.Length;
+                brackets.SetPositions(line);
+                Style(brackets, Color.white, .5f);
+            }
+        }
+
+        void SetTrack(LineRenderer renderer, Double3 start, Double3 end, Color colour)
+        {
+            for (int i = 0; i <= Samples; i++) line[i] = Map(start + (end - start) * (i / (double)Samples));
+            renderer.positionCount = line.Length;
+            renderer.SetPositions(line);
+            Style(renderer, colour, 0);
+        }
+
+        void UpdateReadouts(GalaxyModel galaxy, Double3 here, int localSystem, float now, ShipNavigationState state)
+        {
+            double Distance(int node) => (galaxy.Current[node].position - here).Magnitude;
+            if (scanning >= 0)
+            {
+                double distance = Distance(scanning);
+                double range = PlanetNavigationSensors.Range(galaxy, scanning, Located(scanning));
+                if (!ship.CockpitPowered || distance > range)
+                {
+                    notice = "Signal is beyond scan range";
+                    scanning = -1;
+                }
+                else if (now - scanAt >= galaxy.Settings.navigationScanSeconds * (1 + distance / range))
+                {
+                    bool located = Located(scanning);
+                    if (request != null)
+                    {
+                        notice = null;
+                        scanning = -1;
+                        return;
+                    }
+                    var body = galaxy.Nodes[scanning];
+                    survey.Add(located ? body.IdentifiedKey : body.LocatedKey);
+                    save?.Invoke();
+                    notice = located ? "Signal identified" : "Signal located";
+                    scanning = -1;
+                    plan = default;
+                }
+            }
+
+            if (scanningSystem >= 0)
+            {
+                bool surveyed = PlanetNavigationSensors.SystemSurveyed(galaxy, scanningSystem, survey);
+                if (request == null && localSystem == scanningSystem && ship.CockpitPowered &&
+                    now - scanAt >= galaxy.Settings.navigationScanSeconds &&
+                    PlanetNavigationSensors.CompleteSystemScan(galaxy, scanningSystem, here, survey))
+                {
+                    save?.Invoke();
+                    surveyed = true;
+                }
+                if (surveyed || localSystem != scanningSystem || !ship.CockpitPowered ||
+                    now - scanAt > galaxy.Settings.navigationScanSeconds + 5)
+                {
+                    notice = surveyed ? "System surveyed · planets charted" : "System scan interrupted";
+                    scanningSystem = -1;
+                }
+            }
+
+            string phase = state.phase == NavigationPhase.Idle ? "Manual flight" : state.HoldingObservation ? "Holding observation point" : state.phase.ToString();
+            string timing = state.EnRoute ? $"\nElapsed {state.elapsed:0}s · ETA ~{Math.Max(0, state.estimate - state.elapsed):0}s" : "";
+            if (state.phase == NavigationPhase.Warp) timing += $"\nWarp transit {state.warpProgress:P0}";
+            status.text = $"{phase} · {ship.SpeedReadout}{timing}";
+            if (scanningSystem >= 0) status.text += "\nScanning local system…";
+            else if (localSystem >= 0 && !PlanetNavigationSensors.SystemSurveyed(galaxy, localSystem, survey))
+                status.text += "\nLocal system uncharted";
+            int destination = ship.FindNavigationNode(state.destination);
+            if (destination >= 0)
+            {
+                double kilometres = Known(galaxy, destination) ? Distance(destination) / 1000 : Math.Round(Distance(destination) / 10000) * 10;
+                status.text += $"\n{Name(galaxy, destination)} · {kilometres:N0} km";
+            }
+            if (!string.IsNullOrEmpty(state.message)) status.text += "\n" + state.message;
+            if (state.arrival.Valid && destination >= 0)
+            {
+                var orbit = ship.MonitorNavigationOrbit(destination);
+                if (orbit.Valid && orbit.Bound)
+                    status.text += $"\n{(ship.OrbitalVelocityHoldEnabled ? "Orbit hold" : "Passive orbit")} · Periapsis {orbit.Periapsis / 1000:N1} km · Apoapsis {orbit.Apoapsis / 1000:N1} km";
+                else status.text += "\nShip has left the arrival orbit";
+            }
+            selection.text = "Select a body or signal";
+            if (selected >= 0)
+            {
+                selection.text = Describe(galaxy, selected, Distance(selected));
+                if (plan.destination != null && !state.EnRoute) selection.text += $"\nPlanned duration ~{plan.estimate:0}s";
+                if (scanning == selected) selection.text += "\nScanning signal…";
+            }
+            if (notice != null) selection.text += "\n" + notice;
+            info.style.opacity = hovered >= 0 ? Mathf.Clamp01((now - hoverAt - .28f) / .18f) : 0;
+            info.text = hovered >= 0 && hovered != selected ? Describe(galaxy, hovered, Distance(hovered)) : "";
+            bool scannerFree = scanning < 0 && scanningSystem < 0 && ship.CockpitPowered && !InWarp;
+            scan.SetEnabled(scannerFree && selected >= 0 && !Known(galaxy, selected));
+            scanSystem.SetEnabled(scannerFree && localSystem >= 0 && !PlanetNavigationSensors.SystemSurveyed(galaxy, localSystem, survey));
+            plot.SetEnabled(selected >= 0 && (Known(galaxy, selected) || Located(selected)) && !state.EnRoute);
+            engage.SetEnabled(plan.destination != null && !state.EnRoute);
+            cancel.SetEnabled(state.Active);
+        }
+
+        string Describe(GalaxyModel galaxy, int node, double distance)
+        {
+            if (!Known(galaxy, node))
+                return Name(galaxy, node) + (Located(node) ? $"\nLocated · ~{Math.Round(distance / 10000) * 10:N0} km" : "\nUnidentified · scan to locate");
+            var body = galaxy.Nodes[node];
+            string type = body.kind == CelestialKind.Star ? body.stellarClass.ToString() : body.kind.ToString();
+            string description = $"{body.name} · {type}\n{distance / 1000:N0} km away · radius {body.radius / 1000:N1} km" +
+                $"\nMass {body.Mass:E2} kg · gravity {body.SurfaceGravity:0.00} m/s²";
+            if (body.parent >= 0 && body.meanMotion > 0)
+            {
+                double speed = (galaxy.Current[node].velocity - galaxy.Current[body.parent].velocity).Magnitude;
+                description += $"\nOrbital speed {speed / 1000:N2} km/s · period {2 * Math.PI / body.meanMotion / 60:N0} min";
+                if (Known(galaxy, body.parent)) description += $"\nParent {galaxy.Nodes[body.parent].name}";
+            }
+            return description;
+        }
+
+        void UpdateWarpAudio(NavigationPhase phase, float chargeSeconds)
+        {
+            if (!table.gameObject.activeInHierarchy || announcement.volume <= 0) return;
+            announcement.Stop();
+            announcement.loop = phase == NavigationPhase.Warp;
+            if (phase == NavigationPhase.Warp)
+                announcement.clip = warpTone ??= DriveTone("Warp field", 1, true);
+            else if (phase == NavigationPhase.Charging)
+                announcement.clip = chargeTone ??= DriveTone("Warp charge", Mathf.Clamp(chargeSeconds, .25f, 6), false);
+            else return;
+            announcement.Play();
+        }
+
+        static AudioClip DriveTone(string name, float duration, bool repeating)
+        {
+            const int rate = 22050;
+            var samples = new float[Mathf.RoundToInt(rate * duration)];
+            for (int i = 0; i < samples.Length; i++)
+            {
+                float time = i / (float)rate;
+                float envelope = repeating ? .12f : .23f * Mathf.Min(1, time * 9) * Mathf.Min(1, (duration - time) * 9);
+                float cycles = repeating ? 58 * time : 75 * time + 19 * time * time;
+                samples[i] = (Mathf.Sin(cycles * 2 * Mathf.PI) + .32f * Mathf.Sin(cycles * 6 * Mathf.PI)) * envelope;
+            }
+            var clip = AudioClip.Create(name, samples.Length, 1, rate, false);
+            clip.SetData(samples, 0);
+            return clip;
+        }
+
+        void PlayArrival()
+        {
+            if (arrivalTone == null)
+            {
+                const int rate = 22050;
+                var samples = new float[rate];
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    float time = i / (float)rate;
+                    float noteTime = time % .25f;
+                    float frequency = time < .25f ? 440 : time < .5f ? 554.37f : 659.25f;
+                    samples[i] = Mathf.Sin(time * frequency * Mathf.PI * 2) *
+                        Mathf.Min(1, noteTime * 55) * Mathf.Exp(-noteTime * 14) * .5f;
+                }
+                arrivalTone = AudioClip.Create("Navigation arrival", rate, 1, rate, false);
+                arrivalTone.SetData(samples, 0);
+            }
+            announcement.PlayOneShot(arrivalTone);
+        }
+
+        public void Dispose()
+        {
+            Close();
+            panel.RemoveFromHierarchy();
+            announcementText.RemoveFromHierarchy();
+            ArmyLifetime.Destroy(arrivalTone);
+            ArmyLifetime.Destroy(warpTone);
+            ArmyLifetime.Destroy(chargeTone);
+            ArmyLifetime.Destroy(arrow);
+            ArmyLifetime.Destroy(hologram);
+            ArmyLifetime.Destroy(table.gameObject);
+        }
+    }
+}
+

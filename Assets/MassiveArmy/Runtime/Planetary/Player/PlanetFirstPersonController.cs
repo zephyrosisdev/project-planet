@@ -22,6 +22,10 @@ namespace MassiveArmy.Planetary
         internal void EnterBodyPosition(Double3 feet,Vector3 facing){Enter(feet.Float.normalized,facing);position=feet;PresentPlanet();}
         internal void FollowVehicleObserver(Double3 feet,Vector3 facing){station=null;attached=false;position=feet;forward=facing;verticalSpeed=0;pitch=0;}
         public void EnterShip(PlanetSpacecraft value,Vector3 feet,Vector3 facing){station=null;ship=value;attached=true;eva=false;shipPosition=feet;forward=Vector3.ProjectOnPlane(facing,Vector3.up).normalized;if(forward.sqrMagnitude<.1f)forward=Vector3.forward;verticalSpeed=0;carrierVelocity=Vector3.zero;pitch=0;grounded=true;Environment.Pressurized=ship.PressurizedAt(feet);SetActive(true);PresentShip();}
+        internal Vector3 ShipFacing=>forward;
+        internal float ShipPitch=>pitch;
+        internal void RestoreShipView(PlanetSpacecraft value,Vector3 feet,Vector3 facing,float viewPitch){EnterShip(value,feet,facing);pitch=viewPitch;PresentShip();}
+        internal void TransferShipView(PlanetFirstPersonController other,PlanetSpacecraft value){EnterShip(value,other.shipPosition,other.forward);pitch=other.pitch;verticalSpeed=other.verticalSpeed;PresentShip();}
         public void Resume(){SetActive(true);if(station!=null)PresentStation();else if(attached)PresentShip();else PresentPlanet();}
         public void SetActive(bool enabled){active=enabled;avatar.SetActive(enabled);if(CaptureCursor){Cursor.lockState=enabled?CursorLockMode.Locked:CursorLockMode.None;Cursor.visible=!enabled;}}
         void Attach(){eva=false;shipPosition=ship.BodyToLocal(position);forward=Quaternion.Inverse(ship.Rotation)*forward;forward=Vector3.ProjectOnPlane(forward,Vector3.up).normalized;attached=true;verticalSpeed=0;carrierVelocity=Vector3.zero;}

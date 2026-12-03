@@ -7,6 +7,8 @@ using UnityEngine.UIElements;
 namespace MassiveArmy {
     public sealed partial class BattleApp {
         VisualElement multiplayerPage;Label multiplayerStatus;ScrollView serverRows;TextField relayInput;int serverQueryGeneration;
+        Planetary.PlanetDevelopment preparedNetworkPlanet;
+        Coroutine networkPlanetPreparation;
         void ShowMultiplayer(){
             if(multiplayerPage!=null){multiplayerPage.RemoveFromHierarchy();multiplayerPage=null;}
             multiplayerPage=new VisualElement();multiplayerPage.style.position=Position.Absolute;multiplayerPage.style.left=40;multiplayerPage.style.top=40;multiplayerPage.style.right=40;multiplayerPage.style.bottom=40;multiplayerPage.style.backgroundColor=new Color(.025f,.04f,.065f,.99f);multiplayerPage.style.paddingLeft=24;multiplayerPage.style.paddingTop=24;menuUi.Add(multiplayerPage);
@@ -32,6 +34,47 @@ namespace MassiveArmy {
             if(planetSession.definition!=null)ArmyLifetime.Destroy(planetSession.definition);
             var template=ScriptableObject.CreateInstance<Planetary.PlanetDefinition>();JsonUtility.FromJsonOverwrite(definitionJson,template);planetSession.ConfigureDefinition(template,template.terrainSeed);ArmyLifetime.Destroy(template);
             planetSession.configuredRadius=planetSession.definition.radius;planetSession.terrainSeed=planetSession.definition.terrainSeed;planetSession.returnToMenu=()=>{_ = session.Disconnect();};session.BindWorld(planetSession);
+        }
+
+        internal void PrepareNetworkPlanet(Planetary.PlanetDefinition definition,float scale,SurvivalNetworkSession session){
+            var prepared=preparedNetworkPlanet!=null?preparedNetworkPlanet.definition:null;
+            if(prepared!=null&&prepared.bodyId==definition.bodyId&&prepared.terrainSeed==definition.terrainSeed
+                &&prepared.radius==definition.radius&&prepared.terrainHeight==definition.terrainHeight&&prepared.oceanHeight==definition.oceanHeight)return;
+            CancelNetworkPlanetPreparation();
+            var host=new GameObject("Preparing "+definition.displayName);host.transform.SetParent(transform,false);
+            var world=host.AddComponent<Planetary.PlanetDevelopment>();
+            world.NetworkPresentation=world.DeferredInitialization=world.streamedTerrain=true;world.ResidentActive=false;
+            world.ConfigureDefinition(definition);world.configuredRadius=definition.radius;world.terrainSeed=definition.terrainSeed;world.systemSizeMultiplier=scale;
+            world.returnToMenu=()=>{_ = session.Disconnect();};
+            preparedNetworkPlanet=world;
+            networkPlanetPreparation=StartCoroutine(PrepareNetworkPlanetFrames(world));
+        }
+        internal bool HasPreparedNetworkPlanet=>preparedNetworkPlanet!=null;
+        System.Collections.IEnumerator PrepareNetworkPlanetFrames(Planetary.PlanetDevelopment world){
+            var steps=world.InitializeOverFrames();
+            while(true){
+                bool more;
+                try{more=steps.MoveNext();}
+                catch(Exception error){Debug.LogException(error);preparedNetworkPlanet=null;networkPlanetPreparation=null;ArmyLifetime.Destroy(world.gameObject);yield break;}
+                if(!more)break;
+                yield return steps.Current;
+            }
+            networkPlanetPreparation=null;
+        }
+        internal bool ActivatePreparedNetworkPlanet(int body,SurvivalNetworkSession session){
+            if(preparedNetworkPlanet==null||!preparedNetworkPlanet.Ready||preparedNetworkPlanet.definition.bodyId!=body)return false;
+            var old=planetSession;
+            planetSession=preparedNetworkPlanet;preparedNetworkPlanet=null;
+            if(old!=null)old.SetResidentActive(false);
+            session.BindWorld(planetSession);planetSession.SetResidentActive(true);
+            if(old!=null)ArmyLifetime.Destroy(old.gameObject);
+            return true;
+        }
+        internal void CancelNetworkPlanetPreparation(){
+            if(networkPlanetPreparation!=null)StopCoroutine(networkPlanetPreparation);
+            networkPlanetPreparation=null;
+            if(preparedNetworkPlanet!=null)ArmyLifetime.Destroy(preparedNetworkPlanet.gameObject);
+            preparedNetworkPlanet=null;
         }
         internal void ReturnFromNetwork(){ReturnMenu();View.enabled=true;ShowMultiplayer();}
     }

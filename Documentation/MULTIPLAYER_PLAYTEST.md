@@ -68,12 +68,15 @@ existing content-2 saves remain supported.
 
 ## Host
 
-1. Keep the complete server folder together, including its data folder and DLLs.
-2. In `server.json`, set a recognizable `displayName` and `maxPlayers` to `2`.
-   Keep the same `worldId`, `instanceId` and `seed` when resuming that world.
-3. Run `RunServer.bat`. Wait for `Server ready` and the Relay join code.
-4. Leave the server running while either player is playing. Relay handles the
-   connection; neither player needs to host gameplay inside their client.
+1. Extract `Server.zip`. For an update, stop the server and extract the archive
+   over the existing installation so its contents land in the same `Server` folder.
+2. Run `RunServer.bat`. A fresh installation creates `server.json` from the
+   bundled defaults. Existing configurations and save paths are kept.
+3. Wait for `Server ready` and the Relay join code. Leave the server running
+   while either player is playing.
+
+If startup fails, the launcher keeps the console open and writes the error
+to `server-startup.log` beside the configuration.
 
 With an empty `savePath`, server saves are separate from offline saves under
 `%USERPROFILE%\AppData\LocalLow\DefaultCompany\project-rts\Servers\<worldId>\<instanceId>`.

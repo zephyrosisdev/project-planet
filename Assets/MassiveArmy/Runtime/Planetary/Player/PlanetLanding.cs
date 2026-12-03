@@ -14,7 +14,7 @@ namespace MassiveArmy.Planetary
         public bool AutoFlightActive {get;private set;}
         public float AutoFlightProgress=>AutoFlightActive?Mathf.Clamp01(autoElapsed/autoDuration):0;
         Double3 autoStart,autoEnd;Quaternion autoRotation,autoEndRotation;float autoElapsed,autoDuration;bool autoTakeoff;
-        Double3 AutoPoint(float t){float eased=t*t*(3-2*t);return autoTakeoff?autoStart+(autoEnd-autoStart)*eased:LandingCurve(autoStart,autoEnd,eased);}
+        Double3 AutoPoint(double t){double eased=t*t*(3-2*t);return autoTakeoff?autoStart+(autoEnd-autoStart)*eased:LandingCurve(autoStart,autoEnd,eased);}
         void BeginAutoFlight(Double3 end,Quaternion rotation,bool takeoff){
             autoStart=pose.position;autoEnd=end;autoRotation=pose.rotation;autoEndRotation=rotation;autoTakeoff=takeoff;autoElapsed=0;
             autoDuration=takeoff?3.5f:Mathf.Clamp((float)(end-autoStart).Magnitude/45f,3.5f,12);
@@ -26,7 +26,8 @@ namespace MassiveArmy.Planetary
             float elapsed=Mathf.Min(autoDuration,autoElapsed+dt),t=elapsed/autoDuration;
             var next=AutoPoint(t);float r=Mathf.Clamp01(t/.7f);r=r*r*(3-2*r);var rotation=Quaternion.Slerp(autoRotation,autoEndRotation,r);
             // Check both orientations while the hull turns, and the terrain footprint at the next pose.
-            Physics.SyncTransforms();bool safe=HullSweep(pose.position,next,pose.rotation)&&HullSweep(pose.position,next,rotation);
+            if(!simulationOnly)Physics.SyncTransforms();
+            bool safe=HullSweep(pose.position,next,pose.rotation)&&HullSweep(pose.position,next,rotation);
             for(int z=-1;z<=1&&safe;z++)for(int x=-1;x<=1;x++){
                 var local=new Double3(x*26,-8,z*50);var foot=next+Double3.Rotate(rotation,local);
                 double clearance=FootClearance(foot);
@@ -60,8 +61,18 @@ namespace MassiveArmy.Planetary
             if(Speed>LandingMaxSpeed||GroundClearance>LandingMaxAltitude){LandingAvailable=false;LandingStatus="LANDING UNAVAILABLE · SLOW / DESCEND";return false;}
             BeginAutoFlight(LandingPosition,LandingRotation,false);Rebase();return true;
         }
-        Double3 LandingCurve(Double3 start,Double3 end,float t){var up=end.Float.normalized;var horizontal=end-start;horizontal-=new Double3(up)*Vector3.Dot(horizontal.Float,up);var a=start+horizontal*.35;var b=end+new Double3(up)*Math.Min(180,Math.Max(20,(start-end).Magnitude*.3));double q=1-t;return start*(q*q*q)+a*(3*q*q*t)+b*(3*q*t*t)+end*(t*t*t);}
-        bool CheckApproach(Double3 end,Quaternion rotation){var previous=pose.position;for(int i=1;i<=16;i++){var p=LandingCurve(pose.position,end,i/16f);if(!HullSweep(previous,p,rotation))return false;
+        static Double3 LandingCurve(Double3 start,Double3 end,double t){
+            var up=new Double3(PlanetPrecisionPolicy.Direction(end));
+            var delta=end-start;
+            var horizontal=delta-up*CruiseDot(delta,up);
+            // Evaluate the metre-scale curve around the starting point. The
+            // interpolation weights never multiply the full planet radius.
+            var a=horizontal*.35;
+            var b=delta+up*Math.Min(180,Math.Max(20,delta.Magnitude*.3));
+            double q=1-t;
+            return start+a*(3*q*q*t)+b*(3*q*t*t)+delta*(t*t*t);
+        }
+        bool CheckApproach(Double3 end,Quaternion rotation){var previous=pose.position;for(int i=1;i<=16;i++){var p=LandingCurve(pose.position,end,i/16d);if(!HullSweep(previous,p,rotation))return false;
                 for(int z=-1;z<=1;z++)for(int x=-1;x<=1;x++){if(x!=0&&z==0||x==0&&z!=0)continue;var foot=p+Double3.Rotate(rotation,new Double3(x*26,-8,z*50));var direction=foot.Float.normalized;if(foot.Magnitude<SimulationDefinition.radius+surface.SampleHeight(direction)-.35)return false;}
                 previous=p;}return true;}
         public void RefreshLandingPreview(bool force=false){if(AutoFlightActive)return;if(!force&&Time.unscaledTime<nextLandingRefresh)return;nextLandingRefresh=Time.unscaledTime+.2f;LandingAvailable=false;

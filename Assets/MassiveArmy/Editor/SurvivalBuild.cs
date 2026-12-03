@@ -16,6 +16,8 @@ namespace MassiveArmy.EditorTools {
         public static void Client()=>Build(false);
         [MenuItem("Massive Army/Build/Windows Dedicated Server")]
         public static void Server()=>Build(true);
+        public static void PlaytestClient(string output)=>Build(false,output:output);
+        public static void PlaytestServer(string output)=>Build(true,output:output);
         public static void GraphicsProbeClient()=>Build(false,true);
         public static void WeatherTraceClient()=>Build(false,false,true);
         public static void NaturePresentationClients(){GraphicsProbeClient();WeatherTraceClient();}
@@ -25,13 +27,13 @@ namespace MassiveArmy.EditorTools {
         public static void TestClockProbeBuild(){Server();GraphicsProbeClient();}
         public static void ShipRecallValidation(){Server();GraphicsProbeClient();WeatherTraceClient();}
         public static void ShipLandingPresentationValidation(){Server();WeatherTraceClient();}
-        static void Build(bool server,bool graphicsProbe=false,bool weatherTrace=false){
+        static void Build(bool server,bool graphicsProbe=false,bool weatherTrace=false,string output=null){
             var worldPreset=MassiveArmy.Planetary.SurvivalWorldPreset.Load();
             const BuildTarget target=BuildTarget.StandaloneWindows64;
             if(!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Standalone,target))throw new InvalidOperationException("Install Windows Build Support for this Unity editor");
             string variations=Path.Combine(EditorApplication.applicationContentsPath,"PlaybackEngines/WindowsStandaloneSupport/Variations");
             if(server&&(!Directory.Exists(variations)||Directory.GetDirectories(variations,"win64_server*mono").Length==0))throw new InvalidOperationException("Install Windows Dedicated Server Build Support for Unity "+Application.unityVersion);
-            string output=weatherTrace?"Builds/WeatherTraceClient/SyntheticFront.exe":graphicsProbe?"TestResults/Multiplayer/GraphicsProbeClient/SyntheticFrontGraphicsProbe.exe":server?"Builds/WindowsServer/SyntheticFrontServer.exe":"Builds/WindowsClient/SyntheticFront.exe";
+            output??=weatherTrace?"Builds/WeatherTraceClient/SyntheticFront.exe":graphicsProbe?"TestResults/Multiplayer/GraphicsProbeClient/SyntheticFrontGraphicsProbe.exe":server?"Builds/WindowsServer/SyntheticFrontServer.exe":"Builds/WindowsClient/SyntheticFront.exe";
             Directory.CreateDirectory(Path.GetDirectoryName(output));
             // An empty server scene prevents any offline/render bootstrap from running.
             const string serverScene="Assets/MassiveArmy/Generated/SurvivalServer.unity";

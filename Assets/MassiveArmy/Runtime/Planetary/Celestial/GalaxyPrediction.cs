@@ -7,15 +7,15 @@ namespace MassiveArmy.Planetary
     public sealed class GalaxyPrediction
     {
         public const int Samples=160;
-        public readonly Double3[] Positions=new Double3[Samples];
-        public readonly Double3[] PrimaryPositions=new Double3[Samples];
-        readonly Double3[] pending=new Double3[Samples],primaryPending=new Double3[Samples];
+        public readonly Double3[] FramePositions=new Double3[Samples];
+        readonly Double3[] pending=new Double3[Samples];
         readonly CelestialState[] states;
         readonly GalaxyModel model;
         readonly Stopwatch timer=new Stopwatch();
         int step,reference,pendingPrimary,pendingSecond,pendingFrame;Double3 p,v;double startTime,time,spacing;
-        bool running;float next;UniversePosition anchor;
+        bool running;float next;
         public int Count {get;private set;}
+        public int Revision {get;private set;}
         public int Primary {get;private set;}
         public int Secondary {get;private set;}
         public int FrameNode {get;private set;}
@@ -26,7 +26,6 @@ namespace MassiveArmy.Planetary
         public double HorizonLimit {get;private set;}
         // At equal surface gravity, orbital period grows with sqrt(radius).
         internal static double ScaledHorizon(double configured,double radius)=>Math.Max(60,configured)*Math.Sqrt(Math.Max(1,radius/60000.0));
-        public UniversePosition Anchor=>anchor;
         public double Timestamp {get;private set;}
         public bool Impact {get;private set;}
         bool pendingImpact,pendingBound;string pendingStatus;double referenceSurface,orbitPeriod;PlanetSurface referenceTerrain;OrbitHoldForecast pendingHold;
@@ -51,17 +50,23 @@ namespace MassiveArmy.Planetary
             }
             if(!running)return;timer.Restart();
             while(step<Samples){
-                double target=startTime+step*spacing;
+                // Keep the same horizon and sample budget, with denser points
+                // where the near-field line is most visible from the cockpit.
+                double target=startTime+step*spacing*(.25+.75*step/(Samples-1d));
                 while(time<target-1e-8){model.Evaluate(time,states);double h=Math.Min(target-time,model.SafeStep(states[reference].position+p,states));if(pendingHold.enabled&&pendingHold.node>=0){h=Math.Min(h,5);var centre=states[pendingHold.node];var radial=states[reference].position+p-centre.position;var velocity=v+states[reference].velocity-centre.velocity;var desired=PlanetSpacecraft.OrbitHoldTarget(radial,velocity,pendingHold.heading,pendingHold.right,model.Nodes[pendingHold.node].mu,pendingHold.radius,pendingHold.planeNormal);v+=PlanetSpacecraft.OrbitVelocityImpulse(radial,desired,velocity,pendingHold.acceleration,h);}model.Integrate(ref p,ref v,reference,time,h,new Double3());time+=h;
                     var integrated=model.IntegrationStates;var point=integrated[reference].position+p;
-                    if(CheckImpact(point,integrated)){pending[step]=point;primaryPending[step]=integrated[pendingFrame].position;step++;Publish();MaxSliceMs=Math.Max(MaxSliceMs,timer.Elapsed.TotalMilliseconds);return;}
+                    if(CheckImpact(point,integrated)){StoreSample(integrated);Publish();MaxSliceMs=Math.Max(MaxSliceMs,timer.Elapsed.TotalMilliseconds);return;}
                     if(timer.Elapsed.TotalMilliseconds>=model.Settings.predictionBudgetMs){MaxSliceMs=Math.Max(MaxSliceMs,timer.Elapsed.TotalMilliseconds);return;}}
-                model.Evaluate(time,states);var absolute=states[reference].position+p;pending[step]=absolute;primaryPending[step]=states[pendingFrame].position;step++;
+                model.Evaluate(time,states);var absolute=states[reference].position+p;StoreSample(states);
                 CheckImpact(absolute,states);
                 if(pendingImpact||step==Samples){Publish();break;}
                 if(timer.Elapsed.TotalMilliseconds>=model.Settings.predictionBudgetMs)break;
             }
             MaxSliceMs=Math.Max(MaxSliceMs,timer.Elapsed.TotalMilliseconds);
+        }
+        void StoreSample(CelestialState[] ephemeris)
+        {
+            pending[step++]=p+(ephemeris[reference].position-ephemeris[pendingFrame].position);
         }
         bool CheckImpact(Double3 point,CelestialState[] ephemeris){
             for(int i=0;i<model.Nodes.Length;i++){var node=model.Nodes[i];if(node.kind==CelestialKind.Barycentre)continue;
@@ -72,8 +77,8 @@ namespace MassiveArmy.Planetary
             }return false;
         }
         void Publish(){
-            Count=step;Array.Copy(pending,Positions,step);Array.Copy(primaryPending,PrimaryPositions,step);Primary=pendingPrimary;Secondary=pendingSecond;FrameNode=pendingFrame;PrimaryShare=pendingShare;Impact=pendingImpact;Horizon=time-startTime;Timestamp=startTime;anchor=model.Origin;Status=pendingStatus;MaintainedOrbit=pendingHold.enabled;FullOrbitWindow=pendingBound&&Horizon>=orbitPeriod*.999;
-            if(!Impact&&Count>1){double initial=(Positions[0]-PrimaryPositions[0]).Magnitude,final=(Positions[Count-1]-PrimaryPositions[Count-1]).Magnitude;
+            Count=step;Revision++;Array.Copy(pending,FramePositions,step);Primary=pendingPrimary;Secondary=pendingSecond;FrameNode=pendingFrame;PrimaryShare=pendingShare;Impact=pendingImpact;Horizon=time-startTime;Timestamp=startTime;Status=pendingStatus;MaintainedOrbit=pendingHold.enabled;FullOrbitWindow=pendingBound&&Horizon>=orbitPeriod*.999;
+            if(!Impact&&Count>1){double initial=FramePositions[0].Magnitude,final=FramePositions[Count-1].Magnitude;
                 if(final>initial*1.5)Status="OUTBOUND / ENCOUNTER POSSIBLE";
                 else if(pendingBound&&final<initial*1.5&&PrimaryShare>=.95)Status=(MaintainedOrbit?"POWERED ORBIT HOLD":"PREDICTED BOUND")+(FullOrbitWindow?" · FULL ORBIT WINDOW":" · PARTIAL ORBIT WINDOW");
             }

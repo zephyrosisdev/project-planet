@@ -23,7 +23,15 @@ namespace MassiveArmy.Networking {
                 check(same,"Saved body definitions and prescribed celestial motion restore independently of rendering or visibility");
                 client=SurvivalUniverse.FromManifest(original.Manifest("region-test"));client.Advance(1234.5);bool manifestMatches=true;foreach(var body in original.Bodies)manifestMatches&=client.Definition(body.bodyId)!=null&&client.Definition(body.bodyId).position.RelativeTo(body.position).Magnitude<.01;
                 check(manifestMatches&&JsonUtility.ToJson(original.Manifest("region-test")).Length<16384,"Bounded discovery manifest reconstructs the same celestial frames on a client without render resources");
+                SurvivalNetworkSession.RunSystemSurveyChecks(check,original,client);
                 var updated=JsonUtility.ToJson(original.Definition(original.Bodies[1].bodyId));check(client.ApplyDefinition(updated).bodyId==original.Bodies[1].bodyId,"An authoritative region definition updates an existing stable client identity");
+                const double sphereRadius=12000000;
+                double edge=sphereRadius/Math.Tan(PlanetRtsCamera.VerticalFieldOfView*Math.PI/360)/PlanetSystemDefinition.DetailScreenFraction;
+                double cutover=Math.Sqrt(sphereRadius*sphereRadius+edge*edge);
+                check(PlanetSystemDefinition.MeetsScreenFraction(sphereRadius,cutover-1,PlanetRtsCamera.VerticalFieldOfView,PlanetSystemDefinition.DetailScreenFraction)
+                    &&!PlanetSystemDefinition.MeetsScreenFraction(sphereRadius,cutover+1,PlanetRtsCamera.VerticalFieldOfView,PlanetSystemDefinition.DetailScreenFraction)
+                    &&PlanetSystemDefinition.MeetsScreenFraction(sphereRadius,cutover+1,PlanetRtsCamera.VerticalFieldOfView,PlanetSystemDefinition.PreparationScreenFraction),
+                    "Detailed terrain prepares before the projected planet covers a third of the viewport height");
                 var p=new Double3(4,original.Definition(1).radius+10,5);var v=new Double3(1,2,3);var start=p;var velocity=v;int target=original.Bodies[1].bodyId;original.Reframe(1,target,ref p,ref v);original.Reframe(target,1,ref p,ref v);
                 check((p-start).Magnitude<.01&&(v-velocity).Magnitude<1e-6,"Body reference changes conserve canonical position and velocity through a round trip");
                 bool refused=false;try{SurvivalUniverse.Restore(world.universe,"wrong-world",73129);}catch(InvalidDataException){refused=true;}
@@ -88,6 +96,88 @@ namespace MassiveArmy.Networking {
                     check(matches,"Migrated client manifest reconstructs the same terrain and sea level for every body");
                 }
             }finally{if(backup!=null)File.Delete(backup);}
+        }
+    }
+
+    public sealed partial class SurvivalNetworkSession
+    {
+        internal static void RunSystemSurveyChecks(Action<bool,string> check, SurvivalUniverse server, SurvivalUniverse client)
+        {
+            var host = new GameObject("System survey authority fixture");
+            var session = host.AddComponent<SurvivalNetworkSession>();
+            var world = new IndustrialWorld { multiplayer = new SurvivalSessionState { worldId = "survey-fixture" } };
+            using var store = new IndustrialAuthority(world);
+            session.authority = store;
+            session.universe = server;
+            session.Config = new SurvivalServerConfig { instanceId = "region-test" };
+            var definition = server.Definition(1);
+            session.surfaces.Add(1, new PlanetSurface(definition));
+            var layout = ShipModules.Starter(1);
+            world.ships.Add(layout);
+            var table = PlanetSpacecraft.NavigationTablePosition(layout.modules.Find(module => module.definition == "cockpit"));
+            var ship = new SurvivalShipState { entity = layout.id, owner = 1 };
+            world.Register(1,new FramePose { body = 1 });
+            world.Register(2,new FramePose { body = 1 });
+            var player = new SurvivalPlayerRecord { actor = 1, identity = "survey-owner", attachedShip = ship.entity };
+            var guest = new SurvivalPlayerRecord { actor = 2, identity = "survey-guest", attachedShip = ship.entity };
+            world.multiplayer.players.AddRange(new[] { player, guest });
+            world.multiplayer.ships.Add(ship);
+            var motion = new SurvivalMotion { actor = 1, interior = true, pose = new FramePose { body = 1, frame = ship.entity, x = table.x, y = table.y, z = table.z } };
+            var peer = new Peer { record = player, motion = motion };
+            session.peers.Add(1, peer);
+            var action = new SurvivalAction { entity = ship.entity, kind = "navigation-system-scan" };
+            var galaxy = server.Galaxy;
+            int remote = Array.Find(galaxy.PlanetNodes, node => galaxy.Nodes[node].system == 1);
+            int other = Array.Find(galaxy.PlanetNodes, node => galaxy.Nodes[node].system == 2);
+            var atRemoteStar = galaxy.Current[galaxy.SystemNodes[1]].position;
+            double duration = galaxy.Settings.navigationScanSeconds;
+            try
+            {
+                Place(default);
+                check(session.ApplyNavigationAction(peer,action)!=null && player.navigationSurvey.Count==0,
+                    "A system scan cannot start in interstellar space");
+                Place(atRemoteStar);
+                check(galaxy.LocalNavigationSystem(session.NavigationShipPosition(ship))==1 && ship.pose.body==1 &&
+                    !PlanetNavigationSensors.Known(galaxy,remote,player.navigationSurvey),
+                    "A ship anchored to the home planet can arrive in an uncharted remote system");
+                check(session.ApplyNavigationAction(new Peer { record = guest, motion = motion },action)!=null &&
+                    session.ApplyNavigationAction(peer,action)==null && session.ApplyNavigationAction(peer,action)!=null,
+                    "Only the ship owner at its navigation table can start one scan at a time");
+                session.StepNavigationScans();
+                check(player.navigationSurvey.Count==0,"System scan results wait for the server's scan timer");
+                Place(default);
+                world.multiplayer.simulationSeconds = duration;
+                session.StepNavigationScans();
+                check(player.navigationSurvey.Count==0,"Leaving the system before the scan completes yields no discoveries");
+                Place(atRemoteStar);
+                check(session.ApplyNavigationAction(peer,action)==null,"An interrupted system scan can be retried");
+                world.multiplayer.simulationSeconds += duration;
+                session.StepNavigationScans();
+                var restored = IndustrialAuthority.Restore(IndustrialAuthority.Snapshot(world));
+                var record = restored.multiplayer.players[0];
+                var received = JsonUtility.FromJson<SurvivalSnapshot>(JsonUtility.ToJson(new SurvivalSnapshot { vitals = record }));
+                bool allLocalVisible = Array.TrueForAll(client.Galaxy.PlanetNodes, node => client.Galaxy.Nodes[node].system != 1 ||
+                    PlanetNavigationSensors.Known(client.Galaxy,node,received.vitals.navigationSurvey));
+                check(record.navigationSurvey.Count==1 && allLocalVisible &&
+                    PlanetNavigationSensors.Known(client.Galaxy,client.Galaxy.PlanetNodes[0],received.vitals.navigationSurvey) &&
+                    !PlanetNavigationSensors.Known(client.Galaxy,other,received.vitals.navigationSurvey) &&
+                    !PlanetNavigationSensors.Known(galaxy,remote,guest.navigationSurvey) && session.ApplyNavigationAction(peer,action)!=null,
+                    "One private survey entry persists through checkpoint and snapshot, charts every local planet, retains Home and leaves other systems uncharted");
+            }
+            finally
+            {
+                session.DisposeShipSimulations();
+                session.universe = null;
+                session.authority = null;
+                DestroyImmediate(host);
+            }
+
+            void Place(Double3 galaxyPosition)
+            {
+                var offset = galaxyPosition - galaxy.Current[galaxy.NodeFor(definition)].position;
+                ship.pose = new FramePose { body = 1, x = offset.x, y = offset.y, z = offset.z };
+                ship.physics = JsonUtility.ToJson(new PlanetShipSimulationSnapshot { pose = new SpacePose { position = offset, rotation = Quaternion.identity } });
+            }
         }
     }
 }

@@ -44,6 +44,7 @@ namespace MassiveArmy.Networking {
                 second=new PlanetSpacecraft(definition,ShipModules.Starter(1),(a,b,q)=>true);second.RestoreSimulation(checkpoint);
                 for(int i=0;i<120;i++)second.StepSimulation(dt,Vector3.zero,Vector3.zero,false,false,false,false,false);
                 var replay=second.CaptureSimulation();Check((expected.pose.position-replay.pose.position).Magnitude<1e-7&&(expected.pose.linearVelocity-replay.pose.linearVelocity).Magnitude<1e-7&&Quaternion.Angle(expected.pose.rotation,replay.pose.rotation)<.001f,"Mid-takeoff snapshot replay reproduces pose and velocity");
+                CheckLandingTiming(Check);
                 var freefall=JsonUtility.FromJson<PlanetShipSimulationSnapshot>(JsonUtility.ToJson(expected));freefall.assist=false;freefall.pose.linearVelocity=default;second.RestoreSimulation(freefall);
                 for(int i=0;i<60;i++)second.StepSimulation(dt,Vector3.zero,Vector3.zero,false,false,false,false,false);
                 Check(second.CaptureSimulation().pose.linearVelocity.y<-18,"Unassisted network flight uses planetary gravity");
@@ -152,6 +153,40 @@ namespace MassiveArmy.Networking {
             finally{first?.Dispose();second?.Dispose();vehicle?.Dispose();replayVehicle?.Dispose();if(definition!=null)UnityEngine.Object.DestroyImmediate(definition);Directory.CreateDirectory("TestResults/Multiplayer");File.WriteAllText("TestResults/Multiplayer/unity-simulation-checks.json",JsonUtility.ToJson(report,true));}
             LastRunPassed=report.status=="PASS";
             Debug.Log("Survival network simulation checks: "+report.status+" ("+report.checks+")");
+        }
+        static void CheckLandingTiming(Action<bool,string> check){
+            var body=ScriptableObject.CreateInstance<PlanetDefinition>();
+            body.radius=12000000;
+            body.terrainHeight=0;
+            body.oceanHeight=-35;
+            body.stampTerrain=false;
+            try{
+                using var normal=new PlanetSpacecraft(body,ShipModules.Starter(1),(a,b,q)=>true);
+                using var accelerated=new PlanetSpacecraft(body,ShipModules.Starter(1),(a,b,q)=>true);
+                var start=new PlanetShipSimulationSnapshot{
+                    pose=new SpacePose{position=new Double3(0,body.radius+260,0),rotation=Quaternion.identity},assist=true
+                };
+                normal.RestoreSimulation(start);
+                accelerated.RestoreSimulation(start);
+                const float dt=1f/30;
+                const int scale=8;
+                double largestStep=0;
+                int normalTouchdown=0,acceleratedTouchdown=0;
+                for(int tick=1;tick<=240;tick++){
+                    var before=accelerated.Pose.position;
+                    normal.StepSimulation(dt,Vector3.zero,Vector3.zero,false,false,false,false,tick==1);
+                    for(int step=0;step<scale;step++)
+                        accelerated.StepSimulation(dt,Vector3.zero,Vector3.zero,false,false,false,false,tick==1&&step==0,automaticFlightDt:dt/scale);
+                    largestStep=Math.Max(largestStep,(accelerated.Pose.position-before).Magnitude);
+                    if(tick==30)check(normal.AutoFlightActive&&accelerated.AutoFlightActive&&!accelerated.Landed,
+                        "Space starts a continuous landing on a 100x planet, even with the 8x test clock");
+                    if(normalTouchdown==0&&normal.Landed)normalTouchdown=tick;
+                    if(acceleratedTouchdown==0&&accelerated.Landed)acceleratedTouchdown=tick;
+                }
+                check(normalTouchdown>30&&acceleratedTouchdown>30&&Math.Abs(normalTouchdown-acceleratedTouchdown)<=1&&
+                    (normal.Pose.position-accelerated.Pose.position).Magnitude<.001&&largestStep<4,
+                    "Normal and accelerated clocks reach the same landing site over the same real time without snapping");
+            }finally{UnityEngine.Object.DestroyImmediate(body);}
         }
     }
 }

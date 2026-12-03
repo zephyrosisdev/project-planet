@@ -27,7 +27,7 @@ namespace MassiveArmy.Networking {
         string LandAtCamp(Peer peer,long campId,int pad){
             var ship=peer.motion.ship;var camp=authority.World.Camp(campId);if(ship==null||ship.owner!=peer.record.actor||ship.pilot!=peer.record.actor||peer.record.controlledShip!=ship.entity)return "Only the owner in the pilot seat can request pad landing";
             if(camp==null||camp.pose.body!=ship.pose.body||pad<0||pad>=camp.pads.Count)return "Landing pad unavailable";
-            if(ship.landed||ship.autoFlight||ship.dockedStation!=0||ship.collisionRadius>60)return "Use a free-flying ship that fits the 120 m pad";
+            if(ship.landed||ship.autoFlight||ship.navigating||ship.dockedStation!=0||ship.collisionRadius>60)return "Use a free-flying ship that fits the 120 m pad";
             long occupant=PadOccupant(camp,pad);if(occupant!=0&&occupant!=ship.entity)return "Pad is occupied or reserved by another ship";
             if(ship.recallReadyTick>clock.Tick)return "Landing requests are cooling down";
             if(!SealForTakeoff(ship))return "Clear the rear hatch and ramp before automatic flight";

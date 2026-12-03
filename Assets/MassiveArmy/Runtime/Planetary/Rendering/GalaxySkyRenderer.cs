@@ -23,8 +23,8 @@ namespace MassiveArmy.Planetary
             backdrop=new GalaxyBackdrop(galaxy);
         }
         internal bool NeedsRefresh(UniversePosition observer,double clock)=>!initialized||clock-lastRefresh>=Math.Max(1,galaxy.Settings.skyRefreshSeconds)&&((observer.RelativeTo(anchor).Magnitude>=galaxy.Settings.skyTravelThreshold)||clock-lastRefresh>=60);
-        internal void Update(Camera view,UniversePosition observer,PlanetDefinition foreground){
-            backdrop.Update(view,observer);
+        internal void Update(Camera view,UniversePosition observer,PlanetDefinition foreground,Vector4 celestialWarp=default){
+            backdrop.Update(view,observer,celestialWarp);
             double clock=Time.realtimeSinceStartupAsDouble;bool refresh=NeedsRefresh(observer,clock);
             if(refresh){anchor=observer;lastRefresh=clock;initialized=true;RefreshCount++;
                 for(int i=0;i<count;i++){var body=galaxy.Nodes[nodes[i]];var d=galaxy.Origin.Add(galaxy.Current[nodes[i]].position).RelativeTo(anchor).Float;
@@ -41,10 +41,13 @@ namespace MassiveArmy.Planetary
             }
             if(refresh)buffer.SetData(records);else if(lastDirty>=firstDirty)buffer.SetData(records,firstDirty,firstDirty,lastDirty-firstDirty+1);
             material.SetVector("_GalaxyObserverDelta",observer.RelativeTo(anchor).Float);
+            material.SetVector("_CelestialWarp",celestialWarp);
             material.SetMatrix("_GalaxyVP",GL.GetGPUProjectionMatrix(view.projectionMatrix,true)*view.worldToCameraMatrix);
             material.SetVector("_GalaxyCamera",view.transform.position);material.SetVector("_GalaxyRight",view.transform.right);material.SetVector("_GalaxyUp",view.transform.up);
             material.SetVector("_GalaxyScreen",new Vector4(view.pixelWidth,view.pixelHeight,Mathf.Tan(view.fieldOfView*Mathf.Deg2Rad*.5f),0));
-            var foregroundOffset=foreground.position.RelativeTo(observer).Float;material.SetVector("_GalaxyForeground",new Vector4(foregroundOffset.x,foregroundOffset.y,foregroundOffset.z,foreground.radius+Mathf.Max(foreground.ReliefBound,foreground.oceanHeight)));
+            var foregroundOffset=foreground.position.RelativeTo(observer).Float;
+            foregroundOffset-=CelestialWarpProjection.DepthShift(foregroundOffset,foreground.radius,celestialWarp);
+            material.SetVector("_GalaxyForeground",new Vector4(foregroundOffset.x,foregroundOffset.y,foregroundOffset.z,foreground.radius+Mathf.Max(foreground.ReliefBound,foreground.oceanHeight)));
         }
         public void Draw(CommandBuffer cmd){if(initialized){backdrop.Draw(cmd);cmd.DrawProcedural(Matrix4x4.identity,material,0,MeshTopology.Triangles,6,count);}}
         public void Dispose(){backdrop.Dispose();buffer.Dispose();ArmyLifetime.Destroy(material);}

@@ -75,9 +75,22 @@ namespace MassiveArmy.Planetary
             for(int i=VisibleBodies-1;i>at;i--){bodies[i]=bodies[i-1];distances[i]=distances[i-1];}bodies[at]=body;distances[at]=distance;}
         bool Properties(MaterialPropertyBlock block,PlanetDefinition body,UniversePosition observer,Camera view){
             var settings=body.weather??(body.weather=new PlanetWeather());settings.Layer(body,out float bottom,out float thickness);
-            var eye=observer.RelativeTo(body.position);var centre=body.position.RelativeTo(observer).Float;float outer=body.radius+Mathf.Max(body.atmosphereHeight,settings.HasClouds?bottom+thickness:0),z=Vector3.Dot(centre,view.transform.forward),tan=Mathf.Tan(view.fieldOfView*Mathf.Deg2Rad*.5f),aspect=(float)width/height;
-            var viewCentre=new Vector3(Vector3.Dot(centre,view.transform.right),Vector3.Dot(centre,view.transform.up),z);
-            if(!PlanetWeatherProjection.Bounds(viewCentre,outer,tan,aspect,out var bounds))return false;
+            var eye=observer.RelativeTo(body.position);var centre=body.position.RelativeTo(observer).Float;float outer=body.radius+Mathf.Max(body.atmosphereHeight,settings.HasClouds?bottom+thickness:0),tan=Mathf.Tan(view.fieldOfView*Mathf.Deg2Rad*.5f),aspect=(float)width/height;
+            var celestialWarp=world.SystemRuntime?.CelestialWarp??Vector4.zero;
+            var depthShift=CelestialWarpProjection.DepthShift(centre,body.radius,celestialWarp);
+            centre-=depthShift;
+            eye+=new Double3(depthShift);
+            var visualCentre=centre;
+            float visualRadius=outer;
+            if(celestialWarp.w>0&&centre.magnitude>outer){
+                float distance=centre.magnitude;
+                visualCentre=CelestialWarpProjection.Direction(centre/distance,celestialWarp)*distance;
+                // Pad the warped cap for the maximum angular stretch of the lens.
+                float halfAngle=Mathf.Asin(outer/distance);
+                visualRadius=distance*Mathf.Sin(Mathf.Min(Mathf.PI*.5f,halfAngle*(1+CelestialWarpProjection.AngularStrength*celestialWarp.w)+.002f));
+            }
+            var viewCentre=new Vector3(Vector3.Dot(visualCentre,view.transform.right),Vector3.Dot(visualCentre,view.transform.up),Vector3.Dot(visualCentre,view.transform.forward));
+            if(!PlanetWeatherProjection.Bounds(viewCentre,visualRadius,tan,aspect,out var bounds))return false;
             float diameter=body.radius/Mathf.Max(1,centre.magnitude)*height/Mathf.Tan(view.fieldOfView*Mathf.Deg2Rad*.5f);
             double altitude=eye.Magnitude-body.radius;
             float cloudDistance=(float)Math.Max(0,Math.Max(bottom-altitude,altitude-bottom-thickness));
@@ -86,7 +99,8 @@ namespace MassiveArmy.Planetary
             // distance; non-resident worlds still cap their cost at four samples.
             if(near>0)VolumetricBodies++;if(body==world.definition)LocalAtmosphereDrawn=true;
             double clock=world.SystemRuntime?.Civilisation?.RenderTime??world.SystemRuntime?.WeatherTime??world.SimulationTicks*BattleSettings.Tick;double phase=clock*settings.windSpeed/body.radius%(Math.PI*2);uint seed=PlanetWeather.Hash(unchecked((uint)body.terrainSeed));
-            block.Clear();block.SetFloat("_WeatherNativeDouble",world.NativePlanetDoublesFor(body)?1:0);block.SetFloat("_WeatherPrecisionEnabled",1);block.SetVector("_WeatherLightSize",new Vector4(lightCache.width,lightCache.height,lightCache.volumeDepth,0));block.SetFloat("_WeatherEyeAltitude",(float)((body.position.RelativeTo(observer).Magnitude-body.radius)/body.radius));block.SetVector("_WeatherBounds",bounds);block.SetVector("_WeatherCentre",centre/body.radius);block.SetFloat("_WeatherRadius",body.radius);block.SetFloat("_WeatherLocal",body==world.definition?1:0);
+            block.Clear();block.SetFloat("_WeatherNativeDouble",world.NativePlanetDoublesFor(body)?1:0);block.SetFloat("_WeatherPrecisionEnabled",1);block.SetVector("_WeatherLightSize",new Vector4(lightCache.width,lightCache.height,lightCache.volumeDepth,0));block.SetFloat("_WeatherEyeAltitude",(float)(altitude/body.radius));block.SetVector("_WeatherBounds",bounds);block.SetVector("_WeatherCentre",centre/body.radius);block.SetFloat("_WeatherRadius",body.radius);block.SetFloat("_WeatherLocal",body==world.definition?1:0);
+            block.SetVector("_CelestialWarp",celestialWarp);
             block.SetVector("_WeatherAtmosphere",new Vector4(body.atmosphereHeight/body.radius,settings.haze*Mathf.Sqrt(Mathf.Clamp(body.surfacePressure,0,4)),bottom/body.radius,thickness/body.radius));
             SetAirProperties(block,body);
             // Preserve broad cloud coverage across detail changes. Only erosion

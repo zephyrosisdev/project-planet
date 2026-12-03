@@ -47,6 +47,19 @@ namespace MassiveArmy.Networking {
                 check(session.visualCorrection.Magnitude>session.Config.shipSnap&&session.visualShipCorrection.Magnitude>session.Config.shipSnap,
                     "A visual correction burst alone does not bypass the ship snap confirmation policy");
                 var a=State(50,100,0,0,false);var b=State(51,104,100,0,false);check(Math.Abs(SurvivalClientPresentation.Sample(a,b,.5f,Vector2.zero,default).pose.x-50)<.001,"Adjacent input samples interpolate even when server tick alignment changes");
+                var warp=State(52,105,1000000,12,false);
+                initial.navigation=new ShipNavigationState{phase=NavigationPhase.Warp};
+                warp.ship.navigating=true;
+                warp.ship.physics=JsonUtility.ToJson(initial);
+                session.predicted=warp;
+                session.ReconcilePresentation(b);
+                check(session.visualCorrection.Magnitude==0&&session.visualShipCorrection.Magnitude==0,
+                    "Warp entry cannot pull the cockpit and hull back toward a pre-warp snapshot");
+                session.predicted=State(53,106,2000000,12,false);
+                session.ReconcilePresentation(warp);
+                check(session.visualCorrection.Magnitude==0&&session.visualShipCorrection.Magnitude==0,
+                    "Warp exit clears display offsets inherited from transit predictions");
+                initial.navigation=default;
                 session.ResetPresentation();check(session.previousRenderState==null&&session.visualCorrection.Magnitude==0&&session.visualShipCorrection.Magnitude==0&&Quaternion.Angle(session.visualShipRotationCorrection,Quaternion.identity)<.001,"Authorized frame changes clear all camera and ship correction offsets");
                 var confirmed=new SurvivalMotion{actor=1,tick=100,sequence=50,epoch=4,pose=new FramePose{body=1,y=150000},ship=new SurvivalShipState{entity=10,owner=1,pilot=1,landed=false,pose=new FramePose{body=1,y=150000},physics=JsonUtility.ToJson(initial)}};var authoritative=confirmed.Copy();var future=confirmed.Copy();future.tick++;future.sequence++;
                 string unchanged=JsonUtility.ToJson(authoritative);

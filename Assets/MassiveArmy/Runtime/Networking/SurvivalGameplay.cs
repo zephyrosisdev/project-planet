@@ -7,7 +7,7 @@ using UnityEngine.InputSystem;
 namespace MassiveArmy.Networking {
     public sealed partial class SurvivalNetworkSession {
         bool inventoryOpen,industryOpen,networkMenu;Vector2 inventoryScroll,craftScroll;double nextGather;
-        internal bool ClientMenuOpen=>droidMenuOpen||inventoryOpen||industryOpen||networkMenu||campMenuOpen||latest?.self!=null&&latest.self.health<=0;
+        internal bool ClientMenuOpen=>clientNavigationCraft?.NavigationTableOpen==true||droidMenuOpen||inventoryOpen||industryOpen||networkMenu||campMenuOpen||latest?.self!=null&&latest.self.health<=0;
         internal bool NetworkMenuOpen=>networkMenu;
         PersonalItemCatalogue serverItems;
         FramePose? spawnPose;
@@ -42,7 +42,7 @@ namespace MassiveArmy.Networking {
         void GameplayInput(){
             if(!Online||latest?.self==null||blueprintWheelOpen||blueprintCancelFrame==Time.frameCount||ChatInputCaptured||!Application.isFocused)return;
             var keys=Keyboard.current;if(keys==null)return;
-            if(latest.self.health<=0)return;
+            if(latest.self.health<=0||clientNavigationCraft?.NavigationTableOpen==true)return;
             if(CraftingTextCaptured){if(keys.escapeKey.wasPressedThisFrame){industryOpen=campMenuOpen=false;UpdateNetworkCursor();}return;}
             if(!ClientMenuOpen&&Config.allowTestTimeControls){if(keys.numpadPlusKey.wasPressedThisFrame)Submit(new SurvivalAction{kind="test-time-scale",count=SurvivalServerConfig.AdjacentTestTimeScale(Config.testTimeScale,1)});else if(keys.numpadMinusKey.wasPressedThisFrame)Submit(new SurvivalAction{kind="test-time-scale",count=SurvivalServerConfig.AdjacentTestTimeScale(Config.testTimeScale,-1)});}
             DroidMenuInput(keys);
@@ -54,7 +54,7 @@ namespace MassiveArmy.Networking {
             if(keys.escapeKey.wasPressedThisFrame){if(placingMachine!=null){placingMachine=null;placementPose=null;return;}if(inventoryOpen||industryOpen||campMenuOpen){inventoryOpen=industryOpen=campMenuOpen=false;}else networkMenu=!networkMenu;UpdateNetworkCursor();}
             if(!ClientMenuOpen&&keys.fKey.wasPressedThisFrame){
                 if(predicted?.vehicle!=null)Submit(new SurvivalAction{kind="exit-driver"});
-                else if(predicted?.ship!=null){if(latest.vitals.controlledShip!=0)Submit(new SurvivalAction{kind="leave-pilot"});else {var interaction=InteriorInteraction();if(interaction!=null)Submit(interaction);}}
+                else if(predicted?.ship!=null){if(latest.vitals.controlledShip!=0)Submit(new SurvivalAction{kind="leave-pilot"});else {if(TryOpenClientNavigation())return;var interaction=InteriorInteraction();if(interaction!=null)Submit(interaction);}}
                 else {if(ClientHarvestNature())return;IndustrialMachine nearest=null;double range=12;foreach(var m in clientMachines.Values)if(m.Definition.Vehicle&&m.owner==ActorId&&ClientDistance(m.pose)<range){nearest=m;range=ClientDistance(m.pose);}if(nearest!=null)Submit(new SurvivalAction{kind="enter-driver",entity=nearest.id});else {var exterior=ExteriorShipInteraction();if(exterior!=null){Submit(exterior);return;}SurvivalShipState ship=null;double shipRange=12;foreach(var candidate in clientShips.Values)if(candidate.entity!=0&&latest.self.pose.Distance(ClientShipEntry(candidate))<shipRange){ship=candidate;shipRange=latest.self.pose.Distance(ClientShipEntry(candidate));}if(ship!=null)Submit(new SurvivalAction{kind="board-passenger",entity=ship.entity});}}
             }
             // Disembark by walking down the ramp; no local teleport shortcut.

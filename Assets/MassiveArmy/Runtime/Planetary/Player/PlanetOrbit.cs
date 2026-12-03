@@ -4,6 +4,7 @@ using UnityEngine;
 namespace MassiveArmy.Planetary
 {
     /// <summary>Osculating two-body orbit in double planet-local coordinates; no army state.</summary>
+    [Serializable]
     public struct PlanetOrbit
     {
         public bool Valid,Bound;

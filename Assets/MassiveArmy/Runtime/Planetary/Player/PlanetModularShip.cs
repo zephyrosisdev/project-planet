@@ -48,7 +48,7 @@ namespace MassiveArmy.Planetary {
             }
             vehicleBays=bays.ToArray();moduleVisualMesh=visualGeometry.Build("Batched socketed ship sections");moduleContactMesh=contacts.Build("Connected ship walkable contacts");root.AddComponent<MeshFilter>().sharedMesh=moduleVisualMesh;root.AddComponent<MeshRenderer>().sharedMaterial=modularMaterial;root.AddComponent<MeshCollider>().sharedMesh=moduleContactMesh;
             moduleGlassMesh=glazing.Build("Modular cockpit glazing");var glassObject=new GameObject("Cockpit windows");glassObject.transform.SetParent(modularRoot,false);glassObject.AddComponent<MeshFilter>().sharedMesh=moduleGlassMesh;var glassRenderer=glassObject.AddComponent<MeshRenderer>();glassRenderer.sharedMaterial=window;glassRenderer.shadowCastingMode=ShadowCastingMode.Off;
-            assemblyRevision=assembly.revision;BuildShipPowerMesh();
+            assemblyRevision=assembly.revision;BuildShipPowerMesh();navigationStation?.Reposition();
         }
         internal static Vector3 PowerPoint(ShipModuleRecord module){var socket=ShipModules.Socket(module,"power");return Local(socket==null?ShipModules.Transform(module.pose,ShipModules.P(0,1.5,0)):ShipModules.Transform(module.pose,socket.pose));}
         void BuildShipPowerMesh(){
