@@ -7,7 +7,21 @@ namespace MassiveArmy.Planetary
     public enum StellarClass { RedDwarf,YellowDwarf,BlueStar,RedGiant,WhiteDwarf }
     public sealed class CelestialBody
     {
-        public string stableId;
+        string identity;
+        public string stableId
+        {
+            get => identity;
+            set
+            {
+                identity = value;
+                LocatedKey = value + ":located";
+                IdentifiedKey = value + ":identified";
+                if (kind == CelestialKind.Barycentre) SystemSurveyKey = value + ":system-surveyed";
+            }
+        }
+        internal string LocatedKey { get; private set; }
+        internal string IdentifiedKey { get; private set; }
+        internal string SystemSurveyKey { get; private set; }
         public double Mass=>mu/6.67430e-11;
         public double SurfaceGravity=>radius>0?mu/(radius*radius):0;
         public double rotationRate;
@@ -32,6 +46,7 @@ namespace MassiveArmy.Planetary
         public readonly Vector3 HomeSunDirection;
         public UniversePosition Origin {get;private set;}
         public double Time {get;private set;}
+        internal float WorldScale {get;}
         readonly Dictionary<int,int> planetLookup=new Dictionary<int,int>();
         readonly CelestialState[] scratch;
         internal CelestialState[] IntegrationStates=>scratch;
@@ -39,7 +54,7 @@ namespace MassiveArmy.Planetary
         readonly double[] systemMass,systemExtent;
         public GalaxyModel(GalaxyDefinition settings,PlanetSystemDefinition local,PlanetDefinition home,out PlanetDefinition[] planets,Vector3? startingSunDirection=null)
         {
-            Settings=settings;uint random=unchecked((uint)(settings.seed^local.seed^home.terrainSeed))|1;
+            Settings=settings;WorldScale=local.RuntimeSizeMultiplier;uint random=unchecked((uint)(settings.seed^local.seed^home.terrainSeed))|1;
             uint Next(){random^=random<<13;random^=random>>17;random^=random<<5;return random;}
             double Value()=>(Next()>>8)/16777216.0;
             int systems=Mathf.Clamp(settings.starSystems,2,256),perSystem=Mathf.Clamp(settings.planetsPerSystem,1,6);
@@ -76,7 +91,7 @@ namespace MassiveArmy.Planetary
                 }
                 systemSources[s]=sources.ToArray();foreach(int i in sources)systemMass[s]+=nodes[i].mu;
             }
-            Nodes=nodes.ToArray();PlanetNodes=indices.ToArray();planets=defs.ToArray();Current=new CelestialState[Nodes.Length];scratch=new CelestialState[Nodes.Length];
+            Nodes=nodes.ToArray();foreach(var node in Nodes)node.stableId=$"{nameSeed}:celestial:{node.id}";PlanetNodes=indices.ToArray();planets=defs.ToArray();Current=new CelestialState[Nodes.Length];scratch=new CelestialState[Nodes.Length];
             HomeSunDirection=(startingSunDirection??new Vector3(1,.12f,1.3f)).normalized;
             Evaluate(0,Current);var homeOffset=Current[PlanetNodes[0]].position-Current[SystemNodes[0]].position;
             var daylight=Quaternion.FromToRotation(homeOffset.Float.normalized,-HomeSunDirection);
@@ -86,6 +101,23 @@ namespace MassiveArmy.Planetary
             Publish(0,planets);
         }
         public int NodeFor(PlanetDefinition body)=>planetLookup.TryGetValue(body.bodyId,out int index)?index:-1;
+        internal double NavigationSystemExtent(int system) => systemExtent[system];
+        internal int LocalNavigationSystem(Double3 position)
+        {
+            int nearest = -1;
+            double best = double.PositiveInfinity;
+            for (int system = 0; system < SystemNodes.Length; system++)
+            {
+                var offset = Current[SystemNodes[system]].position - position;
+                double distanceSquared = offset.x * offset.x + offset.y * offset.y + offset.z * offset.z;
+                if (distanceSquared >= best) continue;
+                nearest = system;
+                best = distanceSquared;
+            }
+            if (nearest < 0) return -1;
+            double limit = NavigationSystemExtent(nearest) * 2;
+            return best <= limit * limit ? nearest : -1;
+        }
         public void Evaluate(double time,CelestialState[] states){
             for(int i=0;i<Nodes.Length;i++){
                 var body=Nodes[i];var state=body.parent<0?new CelestialState():states[body.parent];
@@ -113,13 +145,17 @@ namespace MassiveArmy.Planetary
         }
         public Double3 RelativeAcceleration(Double3 local,int reference,double time){Evaluate(time,scratch);return Acceleration(scratch[reference].position+local,scratch)-scratch[reference].acceleration;}
         // Velocity Verlet with a bounded substep chosen from the strongest local dynamical timescale.
-        public void Integrate(ref Double3 p,ref Double3 v,int reference,double time,double dt,Double3 thrust){
+        public void Integrate(ref Double3 p,ref Double3 v,int reference,double time,double dt,Double3 thrust,
+            CelestialState[] startStates=null,CelestialState[] endStates=null){
             double remaining=dt;
-            while(remaining>1e-9){Evaluate(time,scratch);var absolute=scratch[reference].position+p;double h=Math.Min(remaining,SafeStep(absolute,scratch));
+            while(remaining>1e-9){Evaluate(time,scratch);
+                if(startStates!=null&&remaining==dt)Array.Copy(scratch,startStates,scratch.Length);
+                var absolute=scratch[reference].position+p;double h=Math.Min(remaining,SafeStep(absolute,scratch));
                 var a=Acceleration(absolute,scratch)-scratch[reference].acceleration+thrust;var next=p+v*h+a*(h*h*.5);
                 Evaluate(time+h,scratch);var b=Acceleration(scratch[reference].position+next,scratch)-scratch[reference].acceleration+thrust;
                 p=next;v+=(a+b)*(h*.5);remaining-=h;time+=h;
             }
+            if(endStates!=null)Array.Copy(scratch,endStates,scratch.Length);
         }
         public double SafeStep(Double3 p,CelestialState[] states){double h=600;
             for(int i=0;i<Nodes.Length;i++){if(Nodes[i].mu<=0)continue;double r=Math.Max(Nodes[i].radius,(states[i].position-p).Magnitude);h=Math.Min(h,.025*Math.Sqrt(r*r*r/Nodes[i].mu));}return Math.Max(.01,h);

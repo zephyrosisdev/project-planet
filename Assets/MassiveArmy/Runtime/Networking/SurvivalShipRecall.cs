@@ -17,7 +17,7 @@ namespace MassiveArmy.Networking {
             if(ship.pose.body!=actor.pose.body)return "Ship recall currently requires you and your ship to be at the same planet";
             if(ship.dockedStation!=0)return "Undock the ship before recalling it";
             if(ship.pilot!=0||world.multiplayer.players.Exists(p=>p.attachedShip==ship.entity))return "Ship recall requires an empty ship, including disconnected occupants";
-            if(ship.recalling||ship.autoFlight)return "Your ship is already on an automatic flight";
+            if(ship.recalling||ship.autoFlight||ship.navigating)return "Your ship is already on an automatic flight";
             if(ship.recallReadyTick>clock.Tick)return "Ship recall is cooling down";
             var surface=surfaces[actor.pose.body];var feet=SurvivalVehicleSimulation.Position(actor.pose);var ground=surface.ProjectToSurface(feet,.05);
             if((feet-ground).Magnitude>3||surface.SampleHeight(feet)<=surface.Definition.oceanHeight+.2)return "Call your ship from dry ground";

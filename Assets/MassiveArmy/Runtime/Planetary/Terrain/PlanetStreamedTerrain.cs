@@ -114,12 +114,15 @@ namespace MassiveArmy.Planetary
             foreach(var p in leaves){DeepestLevel=Mathf.Max(DeepestLevel,p.level);if(Visible(p,out _))descriptors[ResidentPatches++]=p.Descriptor;}
             if(ResidentPatches>0)patches.SetData(descriptors,0,0,ResidentPatches);Revision++;
         }
-        public void Update(Camera camera,Vector3 planetRenderCentre,float errorPixels=2,bool force=false,Vector3? detailFocus=null)
+        bool lastWarpView;
+        public void Update(Camera camera,Vector3 planetRenderCentre,float errorPixels=2,bool force=false,Vector3? detailFocus=null,bool warpView=false)
         {
             observer=camera.transform.position-planetRenderCentre;keepObserverDetail=detailFocus.HasValue;detailObserver=detailFocus??observer;error=Mathf.Max(.25f,errorPixels);
-            if(!force&&hasView&&(lastDetailObserver-detailObserver).sqrMagnitude<.01f&&(lastPosition-observer).sqrMagnitude<.01f&&Quaternion.Angle(lastRotation,camera.transform.rotation)<.02f&&lastProjection.Equals(camera.projectionMatrix)&&lastPixelHeight==camera.pixelHeight&&lastRadius==definition.radius&&lastHeight==definition.ReliefBound&&lastTerrainRevision==definition.Edits.Revision&&lastOcean==definition.oceanHeight&&lastError==error&&lastBufferLayers==BufferLayers&&lastMergeThreshold==MergeThreshold){ReadTelemetry();return;}
+            if(!force&&hasView&&lastWarpView==warpView&&(lastDetailObserver-detailObserver).sqrMagnitude<.01f&&(lastPosition-observer).sqrMagnitude<.01f&&Quaternion.Angle(lastRotation,camera.transform.rotation)<.02f&&lastProjection.Equals(camera.projectionMatrix)&&lastPixelHeight==camera.pixelHeight&&lastRadius==definition.radius&&lastHeight==definition.ReliefBound&&lastTerrainRevision==definition.Edits.Revision&&lastOcean==definition.oceanHeight&&lastError==error&&lastBufferLayers==BufferLayers&&lastMergeThreshold==MergeThreshold){ReadTelemetry();return;}
             hasView=true;lastPosition=observer;lastDetailObserver=detailObserver;lastRotation=camera.transform.rotation;lastProjection=camera.projectionMatrix;lastPixelHeight=camera.pixelHeight;lastRadius=definition.radius;lastHeight=definition.ReliefBound;lastTerrainRevision=definition.Edits.Revision;lastOcean=definition.oceanHeight;lastError=error;lastBufferLayers=BufferLayers;lastMergeThreshold=MergeThreshold;
             GeometryUtility.CalculateFrustumPlanes(camera,planes);
+            if(warpView)CelestialWarpProjection.WidenTerrainFrustum(camera,planes);
+            lastWarpView=warpView;
             for(int i=0;i<6;i++)gpuPlanes[i]=new Vector4(planes[i].normal.x,planes[i].normal.y,planes[i].normal.z,planes[i].distance+Vector3.Dot(planes[i].normal,planetRenderCentre));
             PlanetDevelopment.BindSurface(shader,definition);shader.SetVectorArray("_Planes",gpuPlanes);shader.SetVector("_Observer",observer);shader.SetVector("_DetailObserver",detailObserver);shader.SetFloat("_DetailSafety",keepObserverDetail?2:0);shader.SetFloat("_Projection",camera.pixelHeight/(2*Mathf.Tan(camera.fieldOfView*Mathf.Deg2Rad*.5f)));shader.SetFloat("_Error",error);
             shader.SetFloat("_LodBufferLayers",Mathf.Clamp(BufferLayers,0,8));shader.SetFloat("_MergeThreshold",Mathf.Clamp(MergeThreshold,.5f,.95f));

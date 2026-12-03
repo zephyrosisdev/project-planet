@@ -13,7 +13,8 @@ namespace MassiveArmy.Planetary
         Vector2 previousMouse;
         Camera view;
         OrbitalAssetState followedOrbital;CivilisationRuntime orbitalSimulation;
-        public void Initialize(PlanetSurface surface,FloatingOrigin origin){Surface=surface;Origin=origin;view=GetComponent<Camera>();view.orthographic=false;view.fieldOfView=48;Place();}
+        internal const float VerticalFieldOfView=48;
+        public void Initialize(PlanetSurface surface,FloatingOrigin origin){Surface=surface;Origin=origin;view=GetComponent<Camera>();view.orthographic=false;view.fieldOfView=VerticalFieldOfView;Place();}
         void Aim(Vector3 direction){var next=direction.normalized;tangent=Quaternion.FromToRotation(FocusDirection,next)*tangent;FocusDirection=next;}
         public void SetFocusDirection(Vector3 direction){followedOrbital=null;orbitalSimulation=null;Aim(direction);}
         public void FollowOrbital(OrbitalAssetState asset,CivilisationRuntime simulation){followedOrbital=asset;orbitalSimulation=simulation;Distance=asset.kind==OrbitalPayloadKind.SurveySatellite?120:600;Pitch=30;Place();}

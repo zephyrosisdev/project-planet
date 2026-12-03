@@ -27,7 +27,29 @@ namespace MassiveArmy.EditorTools {
             Directory.CreateDirectory("TestResults/Planetary/FlightWeather");File.WriteAllText("TestResults/Planetary/FlightWeather/editor.json",JsonUtility.ToJson(report,true));if(report.status!="PASS")throw new InvalidOperationException(report.error);Debug.Log("Flight/weather PASS: "+report.checks.Count+" checks");
         }
         static void ValidateTrajectory(Action<bool,string> check){var material=new Material(Resources.Load<Shader>("MassiveArmy/PlanetTrajectory"));var buffer=new GraphicsBuffer(GraphicsBuffer.Target.Structured,16,16);var points=new Vector4[16];for(int i=0;i<16;i++){float t=i/15f;points[i]=new Vector4((t-.5f)*12,Mathf.Sin(t*Mathf.PI*2)*3,20,1);}buffer.SetData(points);var target=new RenderTexture(512,512,0,RenderTextureFormat.ARGBFloat);target.Create();var image=new Texture2D(512,512,TextureFormat.RGBAFloat,false);var previous=RenderTexture.active;
-            try{material.SetBuffer("_ArcPoints",buffer);material.SetBuffer("_ArcTrail",buffer);material.SetVector("_ArcOrigin",Vector3.zero);material.SetVector("_ArcScreen",new Vector4(512,512,.1f,16));material.SetColor("_ArcColour",Color.green);material.SetInteger("_ArcSubdivisions",4);material.SetMatrix("_ArcVP",GL.GetGPUProjectionMatrix(Matrix4x4.Perspective(60,1,.1f,1000),true)*Matrix4x4.Scale(new Vector3(1,1,-1)));RenderTexture.active=target;GL.Clear(false,true,Color.clear);check(material.SetPass(0),"Procedural trajectory ribbon shader compiles");Graphics.DrawProceduralNow(MeshTopology.Triangles,15*4*6);image.ReadPixels(new Rect(0,0,512,512),0,0);image.Apply();int visible=0,soft=0;foreach(var pixel in image.GetPixels()){if(pixel.g>.005f)visible++;if(pixel.g>.01f&&pixel.g<.4f)soft++;}check(visible>200&&soft>50,"Smoothed GPU trajectory renders visible anti-aliased edges without VFX simulation");
+            try{material.SetBuffer("_ArcPoints",buffer);material.SetBuffer("_ArcPreviousPoints",buffer);material.SetVector("_ArcBlend",new Vector4(0,0,0,1));material.SetBuffer("_ArcTrail",buffer);material.SetVector("_ArcOrigin",Vector3.zero);material.SetVector("_ArcScreen",new Vector4(512,512,.1f,16));material.SetColor("_ArcColour",Color.green);material.SetInteger("_ArcSubdivisions",4);material.SetMatrix("_ArcVP",GL.GetGPUProjectionMatrix(Matrix4x4.Perspective(60,1,.1f,1000),true)*Matrix4x4.Scale(new Vector3(1,1,-1)));RenderTexture.active=target;GL.Clear(false,true,Color.clear);check(material.SetPass(0),"Procedural trajectory ribbon shader compiles");Graphics.DrawProceduralNow(MeshTopology.Triangles,15*4*6);image.ReadPixels(new Rect(0,0,512,512),0,0);image.Apply();int visible=0,soft=0;foreach(var pixel in image.GetPixels()){if(pixel.g>.005f)visible++;if(pixel.g>.01f&&pixel.g<.4f)soft++;}check(visible>200&&soft>50,"Smoothed GPU trajectory renders visible anti-aliased edges without VFX simulation");
+                using(var earlier=new GraphicsBuffer(GraphicsBuffer.Target.Structured,16,16)){
+                    var prior=new Vector4[16];
+                    for(int i=0;i<16;i++){
+                        points[i]=new Vector4((i-7.5f)*.6f,2,20,i*.6f);
+                        prior[i]=new Vector4(points[i].x,-2,20,points[i].w);
+                    }
+                    buffer.SetData(points);earlier.SetData(prior);
+                    material.SetBuffer("_ArcPreviousPoints",earlier);
+                    float AverageRow(float blend){
+                        material.SetVector("_ArcBlend",new Vector4(0,0,0,blend));
+                        GL.Clear(false,true,Color.clear);material.SetPass(0);
+                        Graphics.DrawProceduralNow(MeshTopology.Triangles,15*4*6);
+                        image.ReadPixels(new Rect(0,0,512,512),0,0);image.Apply();
+                        var pixels=image.GetPixels();double sum=0,intensity=0;
+                        for(int i=0;i<pixels.Length;i++){sum+=(i/512)*pixels[i].g;intensity+=pixels[i].g;}
+                        return (float)(sum/intensity);
+                    }
+                    float previousRow=AverageRow(0),midpoint=AverageRow(.5f),currentRow=AverageRow(1);
+                    check(Math.Abs(previousRow-currentRow)>60&&Math.Abs(midpoint-(previousRow+currentRow)*.5f)<2,
+                        "New and previous forecasts blend through a midpoint without jumping");
+                    material.SetBuffer("_ArcPreviousPoints",buffer);
+                }
                 for(int i=0;i<16;i++)points[i]=new Vector4(0,0,20+i*200,i*200);buffer.SetData(points);material.SetVector("_ArcMarkers",new Vector4(200,100,15,0));material.SetVector("_ArcMarkerUp",Vector3.up);material.SetInteger("_ArcTrailCount",0);
                 GL.Clear(false,true,Color.clear);material.SetPass(0);Graphics.DrawProceduralNow(MeshTopology.Triangles,15*4*6+48*2*6);image.ReadPixels(new Rect(0,0,512,512),0,0);image.Apply();int bars=0;for(int y=0;y<512;y++)for(int x=0;x<512;x++)if(Math.Abs(x-256)>12&&image.GetPixel(x,y).g>.005f)bars++;check(bars>30,"Paired holographic path bars render outside the central trajectory stroke");
                 var trail=new GraphicsBuffer(GraphicsBuffer.Target.Structured,16,16);try{var back=new Vector4[16];for(int i=0;i<16;i++)back[i]=new Vector4(0,0,-120-i*200,1);trail.SetData(back);material.SetBuffer("_ArcTrail",trail);material.SetInteger("_ArcTrailCount",16);material.SetMatrix("_ArcVP",GL.GetGPUProjectionMatrix(Matrix4x4.Perspective(60,1,.1f,10000),true)*Matrix4x4.Scale(new Vector3(1,1,-1))*Matrix4x4.Rotate(Quaternion.Euler(0,180,0)));GL.Clear(false,true,Color.clear);material.SetPass(0);Graphics.DrawProceduralNow(MeshTopology.Triangles,15*4*6+(48+16)*2*6);image.ReadPixels(new Rect(0,0,512,512),0,0);image.Apply();bars=0;foreach(var pixel in image.GetPixels())if(pixel.g>.005f)bars++;check(bars>30,"Looking aft renders the actual traversed marker trail behind the ship");}finally{trail.Dispose();}

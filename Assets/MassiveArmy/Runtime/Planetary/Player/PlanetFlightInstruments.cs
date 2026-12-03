@@ -38,7 +38,7 @@ namespace MassiveArmy.Planetary {
             // Subtract the celestial origins before adding ship-local values.
             radial=flight.position+(source.position-target.position);
             velocity=flight.linearVelocity+(source.velocity-target.velocity);
-            radius=model.Nodes[instrumentPlanet].radius;name=model.Nodes[instrumentPlanet].name;
+            radius=model.Nodes[instrumentPlanet].radius;name=NavigationKnown(model,instrumentPlanet)?model.Nodes[instrumentPlanet].name:"Unidentified";
         }
         void UpdateFlightInstruments(Vector2 centre,Double3 radial,Double3 velocity,double radius,string name){if(altimeterLabel==null)return;double altitude=radial.Magnitude-radius;var up=radial.Float.normalized;bool near=altitude<radius*20;var tint=new Color(.3f,1,.75f,.8f);var draw=progradeDrawing.Lines;
             void Line(Vector2 a,Vector2 b)=>draw.Add((a,b,tint));

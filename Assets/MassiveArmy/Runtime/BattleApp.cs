@@ -334,6 +334,7 @@ namespace MassiveArmy
         public void BeginBenchmark(bool resetCamera=true) { Paused=false;forming=dragging=biomeOpen=false;Battle.CancelPreview();if(resetCamera)rig.ResetOverview();Telemetry.Begin(View); }
         void DisposeBattle()
         {
+            CancelNetworkPlanetPreparation();
             if(planetSession!=null){ArmyLifetime.Destroy(planetSession.gameObject);planetSession=null;if(View!=null)View.enabled=true;if(ui?.Root!=null)ui.Root.style.display=UnityEngine.UIElements.DisplayStyle.Flex;}
             progressUpdates.Clear();contextKey=buildKey="";closedBuilding=null;selectionPanelClosed=false;contextUi?.Clear();if(constructionList!=null)constructionList.itemsSource=null;
             if(volumetricFog!=null)volumetricFog.Detach();volumetricFog=null;

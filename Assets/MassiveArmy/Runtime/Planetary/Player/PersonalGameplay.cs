@@ -10,7 +10,7 @@ namespace MassiveArmy.Planetary {
         PersonalItemCatalogue personalItems;PersonalGameplayHud personalHud;RtsUiController survivalUi;
         RtsBuilding personalVenue;ResidentState personalSpeaker;ColonyState personalColony;
         double nextVenue,nextCompanion,nextSearch,nextUse;float usingItem;string usingKey,heldKey;GameObject heldItem;Material heldMaterial;bool heldOwnMaterial;
-        internal bool PersonalMenuOpen=>Networking.SurvivalNetworkSession.ChatInputCaptured||ShipyardOpen||LocalPlayerDead||GroundLootOpen||RespawnPointMenuOpen||personalHud?.Open==true||IndustrialMenuOpen;
+        internal bool PersonalMenuOpen=>NavigationTableOpen||Networking.SurvivalNetworkSession.ChatInputCaptured||ShipyardOpen||LocalPlayerDead||GroundLootOpen||RespawnPointMenuOpen||personalHud?.Open==true||IndustrialMenuOpen;
         internal PlayerInventory PersonalInventory=>player.Inventory;
         internal PlayerEnvironmentState PersonalVitals=>player.Environment;
         internal PersonalItemCatalogue PersonalItems=>personalItems??=PersonalItemCatalogue.Load();
@@ -23,7 +23,7 @@ namespace MassiveArmy.Planetary {
             if(!IsFirstPerson&&!IsDriving){usingItem=0;if(personalHud.Open)personalHud.Close();if(heldItem!=null)heldItem.SetActive(false);return;}
             var inventory=player.Inventory;if(!inventory.PersonalInitialised){inventory.PersonalInitialised=true;inventory.Add("ration",3);inventory.Add("water",3);inventory.Add("bandage",2);inventory.Assign(0,"repair-tool");inventory.Assign(1,"ration");inventory.Assign(2,"water");inventory.Assign(3,"bandage");}
             if(!inventory.BlueprintGranted){if(inventory.Add("building-blueprint",1)){inventory.BlueprintGranted=true;for(int slot=4;slot<10;slot++)if(inventory.Hotbar[slot]==null){inventory.Assign(slot,"building-blueprint");break;}}}
-            var keyboard=Keyboard.current;var mouse=Mouse.current;
+            var keyboard=NavigationTableOpen?null:Keyboard.current;var mouse=NavigationTableOpen?null:Mouse.current;
             if(!IsSurvival&&Time.unscaledTime>=nextVenue){nextVenue=Time.unscaledTime+.3;personalVenue=null;personalColony=null;float best=float.MaxValue;
                 foreach(var building in Base.Buildings)if(!building.removed&&building.Complete&&Venue(building)!=null){float gap=CubeSphere.ArcDistance(player.Direction,CubeSphere.Decode(building.position),definition.radius);if(gap<best&&gap<Mathf.Max(12,Base.FootprintRadius(building.definition)+8)){best=gap;personalVenue=building;personalColony=Base.Settlements[building.team];}}
             }

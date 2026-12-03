@@ -33,7 +33,7 @@ namespace MassiveArmy.Networking {
         void RenderEntities(){
             if(clientWorld==null||!clientWorld.Ready)return;
             if(playerMaterial==null){var shader=Shader.Find("HDRP/Lit");playerMaterial=new Material(shader);playerMaterial.SetColor("_BaseColor",Color.cyan);machineMaterial=new Material(shader);machineMaterial.SetColor("_BaseColor",new Color(.35f,.4f,.45f));depositMaterial=new Material(shader);depositMaterial.SetColor("_BaseColor",new Color(.7f,.4f,.15f));}
-            PresentCamps();PresentNature();shipMeshesBuiltThisFrame=0;PrepareShipPoses();if(predicted?.ship==null)clientWorld.SetNetworkCraft(null,false);
+            PresentCamps();PresentNature();var previousNavigationCraft=clientNavigationCraft;shipMeshesBuiltThisFrame=0;PrepareShipPoses();if(predicted?.ship==null)clientWorld.SetNetworkCraft(null,false);clientNavigationCraft=null;
             foreach(var pair in visible){var entity=pair.Value;if(entity.kind=="machine"&&clientMachines.TryGetValue(pair.Key/8,out var virtualMachine)&&virtualMachine.integratedLogistics)continue;if(entity.pose.body!=clientWorld.definition.bodyId||(entity.kind=="ship-layout"||entity.kind=="factory-link"||entity.kind=="building"||entity.kind=="camp"||entity.kind=="nature"))continue;
                 if(entity.kind=="ship"&&clientShipAssemblies.TryGetValue(pair.Key/8,out var fullLayout)&&clientShips.TryGetValue(pair.Key/8,out var fullState)){
                     if(!craftViews.TryGetValue(pair.Key,out var craft)){craft=clientWorld.CreateNetworkCraft();craftViews.Add(pair.Key,craft);}
@@ -43,6 +43,10 @@ namespace MassiveArmy.Networking {
                     var pose=presentedShips[state.entity];
                     var physics=PresentationPhysics(state);
                     craft.PresentNetwork(fullLayout,physics,state.rearOpen,state.innerOpen,pilot,pose.point,pose.rotation);
+                    if(predicted?.ship?.entity==state.entity&&state.owner==ActorId&&networkToolkit?.Root!=null){
+                        AttachClientNavigation(craft,state.entity);
+                        if(!pilot&&predicted.interior)clientNavigationCraft=craft;
+                    }
                     if(pilot&&!ClientMenuOpen&&!ChatInputCaptured&&Application.isFocused)craft.NetworkNavigationInput();
                     if(entityViews.Remove(pair.Key,out var obsolete))Destroy(obsolete);
                     continue;
@@ -89,16 +93,18 @@ namespace MassiveArmy.Networking {
                 if(!parented&&(entity.kind=="player"||entity.kind=="ship"||entity.kind=="machine")&&predicted?.ship?.entity!=pair.Key/8&&predicted?.vehicle?.entity!=pair.Key/8&&entityPositions.TryGetValue(pair.Key,out var previous))target=previous+(target-previous)*(1-System.Math.Exp(-15*Time.unscaledDeltaTime));
                 entityPositions[pair.Key]=target;var up=playerUp??PlanetPrecisionPolicy.Direction(target);go.transform.position=clientWorld.RenderBodyPosition(target)+up*(entity.kind=="player"?.9f:entity.kind=="machine"?1.25f:entity.kind=="respawn-point"?.2f:entity.kind=="loot"?.4f:0);go.transform.rotation=craftRotation??Quaternion.FromToRotation(Vector3.up,up)*Quaternion.Euler(0,entity.pose.yaw,0);
             }
+            if(previousNavigationCraft!=clientNavigationCraft)previousNavigationCraft?.CloseNavigationTable();
             var lostCraft=new List<long>();foreach(var pair in craftViews)if(!visible.TryGetValue(pair.Key,out var present)||present.kind!="ship"){pair.Value.Dispose();lostCraft.Add(pair.Key);}foreach(long id in lostCraft){craftViews.Remove(id);visualShipPhysics.Remove(id);}
             RenderPlacement();RenderBlueprint();RenderFactoryLinks();RenderBuildings();
             var removed=new List<long>();foreach(var pair in entityViews)if(!visible.ContainsKey(pair.Key)){Destroy(pair.Value);removed.Add(pair.Key);}foreach(long id in removed){entityViews.Remove(id);entityPositions.Remove(id);renderedShipLayouts.Remove(id);renderedShipDoors.Remove(id);}
         }
-        void ClearEntityViews(){DisposeNature();DisposeCamps();visualShipPhysics.Clear();clientWorld?.SetNetworkCraft(null,false);foreach(var craft in craftViews.Values)craft.Dispose();craftViews.Clear();clientStations.Clear();if(stationMesh!=null)Destroy(stationMesh);stationMesh=null;ClearParentPresentations();ClearFactoryViews();ClearBuildings();if(placementGhost!=null)Destroy(placementGhost);placementGhost=null;placingMachine=null;placementPose=null;foreach(var view in entityViews.Values)if(view!=null)Destroy(view);entityViews.Clear();entityPositions.Clear();if(playerMaterial!=null)Destroy(playerMaterial);if(machineMaterial!=null)Destroy(machineMaterial);if(depositMaterial!=null)Destroy(depositMaterial);if(shipMaterial!=null)Destroy(shipMaterial);foreach(var mesh in combinedShips.Values)Destroy(mesh);combinedShips.Clear();renderedShipLayouts.Clear();renderedShipDoors.Clear();proxyCube=null;}
+        void ClearEntityViews(){clientNavigationCraft=null;DisposeNature();DisposeCamps();visualShipPhysics.Clear();clientWorld?.SetNetworkCraft(null,false);foreach(var craft in craftViews.Values)craft.Dispose();craftViews.Clear();clientStations.Clear();if(stationMesh!=null)Destroy(stationMesh);stationMesh=null;ClearParentPresentations();ClearFactoryViews();ClearBuildings();if(placementGhost!=null)Destroy(placementGhost);placementGhost=null;placingMachine=null;placementPose=null;foreach(var view in entityViews.Values)if(view!=null)Destroy(view);entityViews.Clear();entityPositions.Clear();if(playerMaterial!=null)Destroy(playerMaterial);if(machineMaterial!=null)Destroy(machineMaterial);if(depositMaterial!=null)Destroy(depositMaterial);if(shipMaterial!=null)Destroy(shipMaterial);foreach(var mesh in combinedShips.Values)Destroy(mesh);combinedShips.Clear();renderedShipLayouts.Clear();renderedShipDoors.Clear();proxyCube=null;}
         void DrawNetworkToolkit(){
             if(HeadlessProbeClient||!Online||latest?.self==null)return;
             networkUi.Begin();
             networkUi.Box(new Rect(12,12,550,90),"SURVIVAL ONLINE · "+Status+" · "+TestTimeLabel+"\nHealth "+latest.self.health.ToString("0")+" · O₂ "+latest.vitals.oxygen.ToString("0")+" · Food "+latest.vitals.hunger.ToString("0")+" · Water "+latest.vitals.thirst.ToString("0")+"\nEnter text chat · Hold "+Bindings.pushToTalk+" proximity voice · Escape menu");
             string controls=predicted?.vehicle!=null?"DRIVER · W/S drive · A/D steer · Space brake · F exit":predicted?.ship!=null?(latest.vitals.controlledShip!=0?"PILOT · WASD thrust · R/C vertical · Q/E roll · Space land/takeoff · "+Bindings.pilotAssist+" assist · G gear · B brake · J dock/undock · F leave seat":"ABOARD · WASD walk · Space jump · F hatch/pilot seat · walk down ramp to disembark"):"WASD walk · F harvest/interact · LMB equipped tool/weapon · I inventory · F4 crafting · F8 ship droids";
+            if(predicted?.ship?.navigating==true&&latest.vitals.controlledShip!=0)controls="AUTOPILOT ACTIVE · B cancel and brake · F leave seat";
             networkUi.Label(new Rect(12,104,networkUi.ViewWidth-24,30),string.IsNullOrEmpty(latest.motion.notice)?controls:latest.motion.notice);
             if(placingMachine!=null)networkUi.Label(new Rect(12,136,800,30),"PLACE "+placingMachine+" · LMB place · R rotate · RMB cancel");
             if(predicted?.ship==null){foreach(var ship in clientShips.Values)if(ship.owner==ActorId){networkUi.Label(new Rect(12,166,800,30),"Your ship boarding ramp: "+latest.self.pose.Distance(ClientShipEntry(ship)).ToString("0")+" m");break;}}

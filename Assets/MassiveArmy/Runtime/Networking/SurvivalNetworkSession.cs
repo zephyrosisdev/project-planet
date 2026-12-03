@@ -30,7 +30,7 @@ namespace MassiveArmy.Networking {
 #endif
         internal SurvivalChat Chat=>chat;
         internal bool HeadlessProbeClient;PlanetDefinition headlessDefinition;
-        internal bool ClientSimulationReady=>HeadlessProbeClient?headlessDefinition!=null:clientWorld!=null&&clientWorld.Ready;
+        internal bool ClientSimulationReady=>HeadlessProbeClient?headlessDefinition!=null:pendingNetworkPlanet==null&&clientWorld!=null&&clientWorld.Ready;
         internal PlanetDefinition ClientSimulationDefinition=>HeadlessProbeClient?headlessDefinition:clientWorld?.definition;
         public bool IsServer=>manager!=null&&manager.IsServer;
         public bool Connected=>manager!=null&&manager.IsConnectedClient;
@@ -57,6 +57,7 @@ namespace MassiveArmy.Networking {
         internal SurvivalSnapshot Latest=>latest;internal IReadOnlyDictionary<long,SurvivalEntity> Visible=>visible;
         internal SurvivalMotion Predicted=>predicted;internal PlanetDevelopment ClientWorld=>clientWorld;
         internal sealed class Peer {
+            internal string scanSignal;internal double scanReady;internal int scanSystem=-1;internal long scanShip;
             public SurvivalInput tickInput;public SurvivalPlayerRecord record;public SurvivalMotion motion;public SurvivalInputQueue input=new SurvivalInputQueue();
             public SurvivalMessageBudget messages=new SurvivalMessageBudget();
             public Queue<SurvivalAction> actions=new Queue<SurvivalAction>();public long newestAction;public int actionsThisWindow;public long actionWindow;
@@ -346,7 +347,7 @@ namespace MassiveArmy.Networking {
                 if(!body.BreathableAt((float)altitude)&&!ShipPressurized(peer)){peer.record.oxygen=Math.Max(0,peer.record.oxygen-dt*.5);if(peer.record.oxygen<=0&&!actor.GodMode)actor.health=Math.Max(0,actor.health-dt*5);}
                 if(actor.health<=0){DropDeadSurvivor(peer.record);ReleaseDriver(peer);SurvivalShipAuthority.Release(authority.World,peer.record);}
             }
-            metrics.Measure(SurvivalNetworkMetrics.Phase.Players,stage);stage=metrics.Begin();StepUnoccupiedVehicles(dt);StepServerShips(dt);CompleteEvaTransitions();metrics.Measure(SurvivalNetworkMetrics.Phase.Craft,stage);
+            metrics.Measure(SurvivalNetworkMetrics.Phase.Players,stage);stage=metrics.Begin();StepUnoccupiedVehicles(dt);StepServerShips(dt);StepNavigationScans();CompleteEvaTransitions();metrics.Measure(SurvivalNetworkMetrics.Phase.Craft,stage);
             industryElapsed+=dt;if(industryElapsed>=.1){stage=metrics.Begin();authority.Step();UpdateDroids();metrics.Measure(SurvivalNetworkMetrics.Phase.Industry,stage);industryElapsed-=.1;}
             stage=metrics.Begin();ProcessNetworkDeaths();metrics.Measure(SurvivalNetworkMetrics.Phase.Death,stage);
         }
@@ -369,6 +370,11 @@ namespace MassiveArmy.Networking {
                     case "station-invite":case "station-revoke":actionError=InviteStation(peer,action.entity,action.count,action.kind=="station-invite");break;
                     case "ship-invite":actionError=SurvivalShipAuthority.Invite(authority.World,actor.id,action.entity,action.count,true);break;
                     case "ship-revoke":actionError=SurvivalShipAuthority.Invite(authority.World,actor.id,action.entity,action.count,false);break;
+                    case "navigation-scan":
+                    case "navigation-system-scan":
+                    case "navigation-engage":
+                    case "navigation-cancel":
+                        actionError=ApplyNavigationAction(peer,action);break;
                     case "ship-recall":actionError=RecallShip(peer,action.entity);break;
                     case "ship-takeoff":actionError=RequestShipTakeoff(peer,action.entity);break;
                     case "ship-recall-cancel":actionError=CancelShipRecall(peer,action.entity);break;
@@ -588,7 +594,9 @@ namespace MassiveArmy.Networking {
         }
         internal void BindWorld(PlanetDevelopment world){clientWorld=world;world.ConfigureNetworkUniverse(universe.Settings,universe.Galaxy,universe.Bodies);if(chat==null){chat=gameObject.AddComponent<SurvivalChat>();chat.Bind(this);}}
         void ClientTick(){
-            if(closing||!Online||!ClientSimulationReady)return;
+            if(closing||!Online)return;
+            if(!HeadlessProbeClient)UpdateNetworkPlanetPreparation();
+            if(!ClientSimulationReady)return;
             if(deferredClientMotion){
                 deferredClientMotion=false;
                 ReconcileMotion(latest);
@@ -658,7 +666,7 @@ namespace MassiveArmy.Networking {
                 Send(InputMessage,NetworkManager.ServerClientId,input,NetworkDelivery.UnreliableSequenced);
             }
             if(ClientDiagnosticsEnabled)clientDiagnostics.End("SimulationAndInput",clientStarted);long presentationStarted=ClientDiagnosticsEnabled?clientDiagnostics.Begin():0;
-            PresentClientFrame(blocked,elapsed,frameLook,presentedMovement);RenderEntities();if(ClientDiagnosticsEnabled)clientDiagnostics.End("Presentation",presentationStarted);
+            PresentClientFrame(blocked,elapsed,frameLook,presentedMovement);RenderEntities();PresentClientNavigation();if(ClientDiagnosticsEnabled)clientDiagnostics.End("Presentation",presentationStarted);
             long uiStarted=ClientDiagnosticsEnabled?clientDiagnostics.Begin():0;RefreshNetworkToolkit();if(ClientDiagnosticsEnabled){clientDiagnostics.End("UI",uiStarted);clientDiagnostics.End("ClientTick",clientStarted);}
         }
         void RememberInput(SurvivalInput input){
@@ -697,6 +705,7 @@ namespace MassiveArmy.Networking {
                 var previousServices=services;services=null;if(previousServices!=null)try{await previousServices.Leave();}catch(Exception e){failure??=e;}
                 if(chatCleanup!=null)await chatCleanup;if(previousChat!=null)Destroy(previousChat);
                 DisposeUniverse();peers.Clear();connectedActors.Clear();admitted.Clear();retiringConnections.Clear();visible.Clear();ClearLargeSnapshots();ClearEntityViews();DisposeVehicleSimulations();DisposeShipSimulations();unacknowledged.Clear();predictionHistory.Clear();predicted=null;latest=null;deferredClientMotion=false;visualMotion=null;ResetPresentation();pendingLook=Vector2.zero;lookWasBlocked=true;totalLookX=totalLookY=0;inputSequence=0;actionSequence=0;connectedAt=0;clientAccumulator=0;lastClientStepAt=0;inventoryOpen=industryOpen=networkMenu=false;DisposeNetworkToolkit();
+                pendingNetworkPlanet=null;nextNetworkPreparation=0;app?.CancelNetworkPlanetPreparation();
                 if(returnToMenu&&app!=null)app.ReturnFromNetwork();clientWorld=null;if(headlessDefinition!=null)Destroy(headlessDefinition);headlessDefinition=null;
             }finally{closing=false;}
             if(failure!=null)throw new InvalidOperationException("Session cleanup failed",failure);

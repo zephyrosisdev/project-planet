@@ -4,10 +4,16 @@ Shader "MassiveArmy/Pilot predicted trajectory" {SubShader {Tags {"Queue"="Trans
  #pragma target 5.0
  #pragma vertex Vert
  #pragma fragment Frag
- StructuredBuffer<float4> _ArcPoints;float3 _ArcOrigin;float4 _ArcScreen;float4x4 _ArcVP;float4 _ArcColour;uint _ArcSubdivisions;float4 _ArcMarkers;float3 _ArcMarkerUp;StructuredBuffer<float4> _ArcTrail;uint _ArcTrailCount;
+ StructuredBuffer<float4> _ArcPoints,_ArcPreviousPoints;float3 _ArcOrigin;float4 _ArcScreen,_ArcBlend,_ArcHeadCorrection;float4x4 _ArcVP;float4 _ArcColour;uint _ArcSubdivisions;float4 _ArcMarkers;float3 _ArcMarkerUp;StructuredBuffer<float4> _ArcTrail;uint _ArcTrailCount;
  struct Varying{float4 position:SV_POSITION;float alpha:TEXCOORD0;float edge:TEXCOORD1;};
- float3 Curve(uint segment,float t){uint count=(uint)_ArcScreen.w;float3 a=_ArcPoints[segment].xyz,b=_ArcPoints[segment+1].xyz;
- float3 before=_ArcPoints[segment>0?segment-1:0].xyz,after=_ArcPoints[min(segment+2,count-1)].xyz;
+ float3 ArcNode(uint index){
+  float4 waypoint=_ArcPoints[index];
+  if(_ArcBlend.w<1)waypoint.xyz=lerp(_ArcPreviousPoints[index].xyz+_ArcBlend.xyz,waypoint.xyz,_ArcBlend.w);
+  if(_ArcHeadCorrection.w>0)waypoint.xyz+=_ArcHeadCorrection.xyz*(1-smoothstep(0,_ArcHeadCorrection.w,waypoint.w));
+  return waypoint.xyz;
+ }
+ float3 Curve(uint segment,float t){uint count=(uint)_ArcScreen.w;float3 a=ArcNode(segment),b=ArcNode(segment+1);
+ float3 before=ArcNode(segment>0?segment-1:0),after=ArcNode(min(segment+2,count-1));
  float lengthAB=length(b-a);float3 ta=(b-before)*.5,tb=(after-a)*.5;ta*=min(1,lengthAB/max(.001,length(ta)));tb*=min(1,lengthAB/max(.001,length(tb)));
  float t2=t*t,t3=t2*t;return (2*t3-3*t2+1)*a+(t3-2*t2+t)*ta+(-2*t3+3*t2)*b+(t3-t2)*tb;}
  Varying Vert(uint id:SV_VertexID){uint segment=id/6,corner=id%6;const uint ends[6]={0,0,1,0,1,1};const float sides[6]={-1,1,1,-1,1,-1};float3 wa,wb;float width=3,alpha=.48;
@@ -15,7 +21,7 @@ Shader "MassiveArmy/Pilot predicted trajectory" {SubShader {Tags {"Queue"="Trans
  else{uint bar=(id-lineVertices)/6,gate=bar/2;float distance=_ArcMarkers.y+gate*_ArcMarkers.x;uint count=(uint)_ArcScreen.w;
  if(gate<48&&distance>_ArcPoints[count-1].w){Varying hidden;hidden.position=float4(2,2,2,1);hidden.alpha=0;hidden.edge=0;return hidden;}
  uint lo=0,hi=count-1;[unroll]for(uint search=0;search<8;search++){if(hi>lo+1){uint mid=(lo+hi)/2;if(_ArcPoints[mid].w<distance)lo=mid;else hi=mid;}}
- float t=saturate((distance-_ArcPoints[lo].w)/max(.001,_ArcPoints[hi].w-_ArcPoints[lo].w));float3 tangent=normalize(_ArcPoints[hi].xyz-_ArcPoints[lo].xyz);
+ float t=saturate((distance-_ArcPoints[lo].w)/max(.001,_ArcPoints[hi].w-_ArcPoints[lo].w));float3 tangent=normalize(ArcNode(hi)-ArcNode(lo));
  float3 marker=Curve(lo,t);if(gate>=48){uint k=gate-48;marker=_ArcTrail[k].xyz;tangent=k+1<_ArcTrailCount?normalize(_ArcTrail[k].xyz-_ArcTrail[k+1].xyz):tangent;}
  float3 right=cross(tangent,_ArcMarkerUp);if(dot(right,right)<.001)right=cross(tangent,abs(tangent.x)>.9?float3(0,1,0):float3(1,0,0));right=normalize(right);float3 up=normalize(cross(right,tangent));
  float size=_ArcMarkers.z;float3 center=_ArcOrigin+marker+right*((bar%2)==0?-size:size);wa=center-up*size*.45;wb=center+up*size*.45;width=2;alpha=.65;}

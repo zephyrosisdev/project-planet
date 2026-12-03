@@ -114,8 +114,11 @@ namespace MassiveArmy.Networking {
         internal void UpdatePowerEnvironments(IndustrialWorld world,IEnumerable<int> occupied){foreach(int body in occupied){var definition=Definition(body);if(definition==null)continue;var light=SunDirection(body);double wind=definition.hasAtmosphere?Math.Max(0,Math.Min(1,(definition.weather?.windSpeed??0)/25.0)):0;world.SetPowerEnvironment(body,light.x,light.y,light.z,wind);}}
         internal void Advance(double time){if(!SurvivalServerConfig.Finite(time)||time<0)throw new ArgumentOutOfRangeException(nameof(time));Galaxy?.Publish(time,Bodies);}
         internal int ClosestRegion(int current,Double3 local){
-            if(Galaxy==null||Definition(current)==null)return current;int reference=Galaxy.NodeFor(Definition(current));var absolute=Galaxy.Current[reference].position+local;int chosen=current;double best=(absolute-Galaxy.Current[reference].position).Magnitude-Definition(current).radius;
-            foreach(var body in Bodies){if(body.bodyId==current)continue;double altitude=(absolute-Galaxy.Current[Galaxy.NodeFor(body)].position).Magnitude-body.radius;if(altitude<best&&altitude<=settings.DetailAltitude(body)){best=altitude;chosen=body.bodyId;}}return chosen;
+            if(Galaxy==null||Definition(current)==null)return current;int reference=Galaxy.NodeFor(Definition(current));var absolute=Galaxy.Current[reference].position+local;double best=local.Magnitude-Definition(current).radius;
+            PlanetDefinition nearest=null;
+            foreach(var body in Bodies){if(body.bodyId==current)continue;double altitude=(absolute-Galaxy.Current[Galaxy.NodeFor(body)].position).Magnitude-body.radius;
+                if(altitude<best){best=altitude;nearest=body;}}
+            return nearest!=null&&(best<=settings.DetailAltitude(nearest)||PlanetSystemDefinition.MeetsScreenFraction(nearest.radius,best+nearest.radius,PlanetRtsCamera.VerticalFieldOfView,PlanetSystemDefinition.DetailScreenFraction))?nearest.bodyId:current;
         }
         internal void Reframe(int from,int to,ref Double3 position,ref Double3 velocity){
             if(from==to)return;if(Galaxy==null||Definition(from)==null||Definition(to)==null)throw new InvalidOperationException("Unknown celestial reference frame");

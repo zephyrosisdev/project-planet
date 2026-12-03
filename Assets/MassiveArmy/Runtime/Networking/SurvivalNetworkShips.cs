@@ -99,19 +99,19 @@ namespace MassiveArmy.Networking {
             var snapshot=simulation.ship.CaptureSimulation();state.physics=JsonUtility.ToJson(snapshot);simulation.restored=state.physics;
             var p=snapshot.pose.position;state.pose.x=p.x;state.pose.y=p.y;state.pose.z=p.z;var q=snapshot.pose.rotation;
             state.rotationX=q.x;state.rotationY=q.y;state.rotationZ=q.z;state.rotationW=q.w;state.velocityX=snapshot.pose.linearVelocity.x;state.velocityY=snapshot.pose.linearVelocity.y;state.velocityZ=snapshot.pose.linearVelocity.z;state.spinX=snapshot.pose.angularVelocity.x;state.spinY=snapshot.pose.angularVelocity.y;state.spinZ=snapshot.pose.angularVelocity.z;
-            state.landed=snapshot.landed;state.autoFlight=snapshot.autoFlight;
+            state.landed=snapshot.landed;state.autoFlight=snapshot.autoFlight;state.navigating=snapshot.navigation.Active;
             state.recalling=snapshot.recallActive;if(state.recalling||!string.IsNullOrEmpty(state.recallStatus))state.recallStatus=simulation.ship.LandingStatus;
         }
         bool SimulateShip(SurvivalShipState state,ShipAssembly assembly,PlanetDefinition definition,SurvivalInput input,float dt,double? simulationTime=null){
             if(IsServer&&!shipTickBudget.TryAdvance(simulationStep,state.entity))return false;
             if(state.dockedStation!=0){StepDockedShip(state,simulationTime??StationTime());return false;}
             var simulation=GetShipSimulation(state,assembly,definition);simulation.queryTime=simulationTime??StationTime();simulation.queryElapsed=dt;var previous=simulation.ship.CaptureSimulation();if(state.landingCamp!=0&&simulation.ship.AutoFlightActive&&!simulation.ship.RecallPowered)simulation.ship.CancelRecall("PAD FLIGHT STOPPED · NO POWER");
-            simulation.ship.StepSimulation(dt,new Vector3(input.x,input.z,input.y),new Vector3(Mathf.Clamp(-input.lookY*.035f/.12f,-1,1),Mathf.Clamp(input.lookX*.035f/.12f,-1,1),input.roll),input.brake,input.boost,input.toggleAssist,input.toggleGear,input.jump,input.cruise,input.matchOrbit,input.toggleLock,input.toggleOrbit);
+            simulation.ship.StepSimulation(dt,new Vector3(input.x,input.z,input.y),new Vector3(Mathf.Clamp(-input.lookY*.035f/.12f,-1,1),Mathf.Clamp(input.lookX*.035f/.12f,-1,1),input.roll),input.brake,input.boost,input.toggleAssist,input.toggleGear,input.jump,input.cruise,input.matchOrbit,input.toggleLock,input.toggleOrbit,previous.navigation.Active?simulation.queryTime:double.NaN,automaticFlightDt:dt/Config.testTimeScale);
             var next=simulation.ship.CaptureSimulation();
             bool blocked=!ShipPathClear(state.entity,state.pose.body,previous.pose.position,next.pose.position,state.collisionRadius,simulation.queryTime,dt);
             if(blocked){
                 if(previous.autoFlight&&previous.autoTakeoff&&previous.autoElapsed==0)previous.landed=true;
-                previous.pose.linearVelocity=default;previous.angularVelocity=Vector3.zero;previous.autoFlight=previous.recallActive=false;simulation.ship.RestoreSimulation(previous);if(state.recalling)simulation.ship.CancelRecall("RECALL STOPPED · PATH BLOCKED");
+                previous.pose.linearVelocity=default;previous.angularVelocity=Vector3.zero;previous.autoFlight=previous.recallActive=false;simulation.ship.RestoreSimulation(previous);if(state.recalling)simulation.ship.CancelRecall("RECALL STOPPED · PATH BLOCKED");simulation.ship.CancelNavigation("Autopilot stopped at an obstruction",true);
             }
             CaptureShip(state,simulation);
             return previous.autoFlight&&previous.autoTakeoff&&(blocked||!next.autoFlight&&next.autoElapsed<next.autoDuration);
@@ -145,7 +145,7 @@ namespace MassiveArmy.Networking {
             foreach(var ship in authority.World.multiplayer.ships){
                 // Detailed flight only near connected players. Persistent industrial
                 // work and analytic celestial/station orbits have independent clocks.
-                bool active=ship.recalling;foreach(var peer in peers.Values){var actor=authority.World.Actor(peer.record.actor);if(peer.record.attachedShip==ship.entity||actor.pose.Distance(ship.pose)<=Config.proxyRadius){active=true;break;}}
+                bool active=ship.recalling||ship.navigating;foreach(var peer in peers.Values){var actor=authority.World.Actor(peer.record.actor);if(peer.record.attachedShip==ship.entity||actor.pose.Distance(ship.pose)<=Config.proxyRadius){active=true;break;}}
                 if(!active&&ship.dockedStation==0)continue;
                 if(ship.pilot==0&&(!ship.landed||ship.autoFlight))SimulateShip(ship,authority.World.Ship(ship.owner),surfaces[ship.pose.body].Definition,default,dt);
                 TransitionShipRegion(ship);

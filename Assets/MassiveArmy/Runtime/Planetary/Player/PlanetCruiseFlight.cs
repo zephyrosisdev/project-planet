@@ -28,7 +28,7 @@ namespace MassiveArmy.Planetary
             double boundary=CruiseBoundary;
             if(pose.position.Magnitude<=boundary+2)return false;
             if(!CruiseActive){cruiseReturnVelocity=pose.linearVelocity;CruiseActive=true;nextOrbitRefresh=0;nextArcRefresh=0;}
-            if(RotationLocked){angularVelocity=Vector3.zero;pose.rotation=LockedAttitude(pose.position);}
+            if(RotationLocked){angularVelocity=Vector3.zero;if(!observationRotationLock)pose.rotation=LockedAttitude(pose.position);}
             else {angularVelocity=Vector3.MoveTowards(angularVelocity,turn*35,(FlightAssistEnabled?90:70)*dt);pose.rotation=(pose.rotation*Quaternion.Euler(angularVelocity*dt)).normalized;}
             var velocity=Double3.Rotate(pose.rotation,new Double3(0,0,simulationOnly?simulationLimits.warpSpeed:CruiseSpeed));var delta=velocity*dt;var from=pose.position;
             double length=delta.Magnitude;var direction=delta*(1/length);double along=-CruiseDot(from,direction);
@@ -46,8 +46,7 @@ namespace MassiveArmy.Planetary
             var intended=next;StationCollision(from,ref next,ref velocity);
             if((next-intended).Magnitude>.001){CruiseActive=false;}
             pose.position=next;pose.linearVelocity=velocity;
-            if(RotationLocked)pose.rotation=LockedAttitude(next);
-            pose.angularVelocity=RotationLocked?Double3.Cross(next,velocity).Float/(float)(next.Magnitude*next.Magnitude):pose.rotation*(angularVelocity*Mathf.Deg2Rad);shipFrame.Pose=pose;
+            if(RotationLocked)UpdateLockedAttitude();else pose.angularVelocity=pose.rotation*(angularVelocity*Mathf.Deg2Rad);shipFrame.Pose=pose;
             if(stopped){EndCruise();cruiseInhibited=true;}if(destination>=0)runtime.InterceptArrival(destination,SimulationDefinition.position.Add(next),!startedInside);return true;
         }
     }

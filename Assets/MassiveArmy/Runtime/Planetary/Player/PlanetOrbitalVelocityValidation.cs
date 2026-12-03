@@ -69,7 +69,7 @@ namespace MassiveArmy.Planetary {
                 check(forecast.Status.Contains("PARTIAL")&&!forecast.FullOrbitWindow,"A deliberately short forecast cap explicitly labels a partial orbit rather than claiming a complete circle");
                 settings.predictionHorizon=1800;forecast.Invalidate();for(int i=0;i<20000&&forecast.Count==0;i++)forecast.Tick(home,state,false,plan);
                 check(forecast.FullOrbitWindow&&!forecast.Impact,"The normal forecast covers one complete maintained orbit when within its bounded horizon");
-                var first=forecast.Positions[0]-forecast.PrimaryPositions[0];var last=forecast.Positions[forecast.Count-1]-forecast.PrimaryPositions[forecast.Count-1];
+                var first=forecast.FramePositions[0];var last=forecast.FramePositions[forecast.Count-1];
                 Debug.Log($"Powered forecast radius {radius:F3}, first {first.Magnitude:F3}, last {last.Magnitude:F3}, closing error {(last-first).Magnitude:F3}, horizon {forecast.Horizon:F3}, primary {model.Nodes[forecast.FrameNode].name}");check((last-first).Magnitude<radius*.01,"The displayed powered trajectory returns around the planet to within one percent of its start radius");
                 var systemHost=new GameObject("Inactive multi-body orbit hold fixture");systemHost.SetActive(false);var runtime=systemHost.AddComponent<PlanetSystemRuntime>();var previousBody=owner.definition;var previousSystem=owner.SystemRuntime;
                 try{

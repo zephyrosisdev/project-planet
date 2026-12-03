@@ -9,8 +9,13 @@ foreach($target in $targets){foreach($required in @($target.exe,'UnityPlayer.dll
 $clientAssembly=Join-Path $clientSourcePath 'SyntheticFront_Data/Managed/Assembly-CSharp.dll'
 if([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($clientAssembly)).Contains('SurvivalSessionProbe')){throw 'The client contains opt-in session diagnostics; use the normal client build'}
 if($IncludeWeatherTrace -and ![Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($clientAssembly)).Contains('WeatherHistory')){throw 'Weather recording requires a WeatherTraceClient build'}
-$output=Join-Path $taskRoot ('Builds/Playtest-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss'))
-if(Test-Path -LiteralPath $output){throw 'Playtest output already exists'}
+$packageName='Playtest-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')
+$publishRoot=Join-Path $taskRoot 'Builds'
+$published=[IO.Path]::GetFullPath((Join-Path $publishRoot $packageName))
+$output=[IO.Path]::GetFullPath((Join-Path $taskRoot ('TestResults/Builds/Packaging/'+$packageName)))
+$workspacePrefix=$taskRoot.TrimEnd([IO.Path]::DirectorySeparatorChar)+[IO.Path]::DirectorySeparatorChar
+if(!$published.StartsWith($workspacePrefix,[StringComparison]::OrdinalIgnoreCase) -or !$output.StartsWith($workspacePrefix,[StringComparison]::OrdinalIgnoreCase)){throw 'Playtest packaging paths must stay inside the project'}
+if((Test-Path -LiteralPath $output) -or (Test-Path -LiteralPath $published)){throw 'Playtest output already exists'}
 [IO.Directory]::CreateDirectory($output)|Out-Null
 $protocol=[regex]::Match((Get-Content -LiteralPath (Join-Path $taskRoot 'Assets/MassiveArmy/Runtime/Industrial/IndustrialMultiplayer.cs') -Raw),'const int Protocol=(\d+)');if(!$protocol.Success){throw 'Could not identify the source protocol'}
 $content=[regex]::Match((Get-Content -LiteralPath (Join-Path $taskRoot 'Assets/MassiveArmy/Runtime/Industrial/IndustrialMultiplayer.cs') -Raw),'const string Content="([^"]+)"');if(!$content.Success){throw 'Could not identify the source content version'}
@@ -35,14 +40,10 @@ foreach($target in $targets){
         $config=Get-Content -LiteralPath (Join-Path $taskRoot 'Server/server.example.json') -Raw|ConvertFrom-Json
         $config.maxPlayers=2;$config.displayName='Friends Survival';$config.worldId='friends-survival';$config.instanceId='friends-1';$config.savePath=''
         if($WorldScale -gt 0){$config.systemSizeMultiplier=$WorldScale;$config.worldId="friends-survival-$($WorldScale)x";$config.instanceId="friends-$($WorldScale)x";$config.displayName="Friends Survival $($WorldScale)x"}
-        $config|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $destination 'server.json') -Encoding utf8
-        Copy-Item -LiteralPath (Join-Path $taskRoot 'Tools/MultiplayerChecks/RunServerLargeWorld.ps1'),(Join-Path $taskRoot 'Tools/MultiplayerChecks/RunServer-LargeWorld.bat') -Destination $destination
-        @'
-@echo off
-setlocal
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0RunServerLargeWorld.ps1" %*
-exit /b %errorlevel%
-'@|Set-Content -LiteralPath (Join-Path $destination 'RunServer.bat') -Encoding ascii
+        $config|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $destination 'server.defaults.json') -Encoding utf8
+        $serverTools=Join-Path $taskRoot 'Tools/MultiplayerChecks'
+        Copy-Item -LiteralPath (Join-Path $serverTools 'RunServerLargeWorld.ps1'),(Join-Path $serverTools 'RunServer-LargeWorld.bat') -Destination $destination
+        Copy-Item -LiteralPath (Join-Path $serverTools 'RunServer-LargeWorld.bat') -Destination (Join-Path $destination 'RunServer.bat')
         # Large-world testing includes the test clock in its single launcher.
         # IncludeTestClock remains accepted for existing packaging commands.
     }
@@ -59,20 +60,9 @@ if($Zip){
         $hash=(Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
         "$hash  $($target.name).zip"|Set-Content -LiteralPath ($archive+'.sha256') -Encoding ascii
     }
-    # Overlay updates preserve the host's existing world identity and settings.
-    $serverRoot=Join-Path $output 'Server';$prefix=$serverRoot.TrimEnd('\')+'\'
-    $update=Join-Path $output 'ServerUpdate.zip'
-    $bundle=[IO.Compression.ZipFile]::Open($update,[IO.Compression.ZipArchiveMode]::Create)
-    try{
-        foreach($file in Get-ChildItem -LiteralPath $serverRoot -Recurse -File){
-            $relative=$file.FullName.Substring($prefix.Length).Replace('\','/')
-            if($relative -ieq 'server.json' -or $relative -imatch '^server\.large-.*\.json$' -or $relative -ieq 'world-preset.example.json'){continue}
-            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($bundle,$file.FullName,$relative,[IO.Compression.CompressionLevel]::Optimal)|Out-Null
-        }
-        $entry=$bundle.CreateEntry('UPDATE_SERVER.txt');$instructions=[IO.StreamWriter]::new($entry.Open())
-        try{$instructions.WriteLine('Stop the server, then extract this archive directly into your existing Server folder. It contains no server.json or world-preset.example.json. Keep your existing server.large-100.json and other configuration files. Run RunServer.bat after updating. New installations should use Server.zip.')}finally{$instructions.Dispose()}
-    }finally{$bundle.Dispose()}
-    $hash=(Get-FileHash -LiteralPath $update -Algorithm SHA256).Hash
-    "$hash  ServerUpdate.zip"|Set-Content -LiteralPath ($update+'.sha256') -Encoding ascii
 }
-Write-Output $output
+# Publish only after both archives and their checksums exist. The standalone
+# launchers can create logs and save files as soon as users see the dated folder.
+[IO.Directory]::CreateDirectory($publishRoot)|Out-Null
+Move-Item -LiteralPath $output -Destination $published
+Write-Output $published

@@ -8,6 +8,7 @@ namespace MassiveArmy.Industrial {
         public double oxygen=100,hunger=100,thirst=100,verticalSpeed,walkVelocityX,walkVelocityY,walkVelocityZ;
         public bool eva;public double evaVelocityX,evaVelocityY,evaVelocityZ,evaSuitX,evaSuitY,evaSuitZ;
         public long evaBoardReadyTick;
+        public List<string> navigationSurvey=new List<string>();
         public int shipSeat=-1;public bool initialSpawnPending,interiorWalking;public FramePose interiorPose;
         public float pitch; public long controlledEntity,controlledShip,attachedShip,pendingVehicleExit,lastActionSequence,nextUseTick,nextGatherTick,nextAttackTick; public uint acknowledgedInput;
     }

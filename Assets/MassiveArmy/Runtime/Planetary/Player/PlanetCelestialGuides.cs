@@ -15,7 +15,7 @@ namespace MassiveArmy.Planetary {
         internal int NavigationTargetNode=>approachTarget;
         internal int ApproachTargetForValidation=>approachTarget;
         internal bool BodyDirectionVisibleForValidation {get;private set;}
-        bool KnownBody(GalaxyModel model,int node){var b=model.Nodes[node];var observer=world.ObserverPosition.RelativeTo(model.Origin);
+        bool KnownBody(GalaxyModel model,int node){if(world.IsSurvival)return NavigationKnown(model,node);var b=model.Nodes[node];var observer=world.ObserverPosition.RelativeTo(model.Origin);
             // Encountered worlds remain navigable before survey/terrain handoff completes.
             if(b.planet>=0&&(model.Current[node].position-observer).Magnitude-b.radius<world.SystemRuntime.Settings.PreparationAltitude(world.SystemRuntime.Bodies[b.planet]))return true;
             if(b.system!=model.Nodes[model.NodeFor(world.definition)].system)return false;

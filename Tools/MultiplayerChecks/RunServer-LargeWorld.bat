@@ -1,4 +1,6 @@
 @echo off
 setlocal
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0RunServerLargeWorld.ps1" %*
-exit /b %errorlevel%
+set "SERVER_RESULT=%errorlevel%"
+if not "%SERVER_RESULT%"=="0" pause
+exit /b %SERVER_RESULT%

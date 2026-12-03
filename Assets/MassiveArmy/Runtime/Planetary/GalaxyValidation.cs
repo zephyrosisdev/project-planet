@@ -77,8 +77,8 @@ namespace MassiveArmy.Planetary
             var sky=runtime.SkyForValidation;int refreshes=sky.RefreshCount;Check(sky.StarCount==report.stars+1,"Sky renderer represents the generated stars and black hole exactly once");
             var backdrop=sky.BackdropForValidation;
             Check(backdrop.StarCount==30000,"Thirty thousand decorative stars do not expand the gravity or travel catalogue");
-            Check(backdrop.Ready&&backdrop.BakeCount>0,"Progressive volumetric nebula cache completes successfully");
-            Check(backdrop.TextureBytes==2097152,"Two nebula caches use a bounded 2 MiB of GPU texels");
+            Check(backdrop.Ready&&backdrop.BakeCount==1,"Fixed galaxy-space nebula density produces the first view");
+            Check(backdrop.TextureBytes==2301952,"Nebula density and view use a bounded texture budget");
             galaxy.Settings.backgroundStars=0;galaxy.Settings.nebulaBrightness=0;yield return null;Capture("sky-control",false);
             galaxy.Settings.backgroundStars=30000;yield return null;Capture("sky-stars",false);
             galaxy.Settings.nebulaBrightness=.8f;yield return null;Capture("sky-nebula",false);
@@ -89,9 +89,11 @@ namespace MassiveArmy.Planetary
             galaxy.Settings.backgroundStars=30000;galaxy.Settings.nebulaBrightness=.8f;yield return null;
             int bakes=backdrop.BakeCount;
             for(int i=0;i<30;i++)yield return null;
-            Check(backdrop.BakeCount==bakes,"Stationary observers reuse the volumetric nebula cache");
-            Check(!backdrop.NeedsBake(world.ObserverPosition.Add(new Double3(1e9,0,0)),Time.realtimeSinceStartupAsDouble),"Nebula travel refresh obeys its minimum interval");
-            Check(backdrop.NeedsBake(world.ObserverPosition.Add(new Double3(1e9,0,0)),Time.realtimeSinceStartupAsDouble+61),"Substantial travel schedules a new galaxy-space cloud integration");
+            Check(backdrop.BakeCount==bakes,"Stationary observers reuse the galaxy-space nebula density");
+            int views=backdrop.ViewCount;
+            backdrop.Update(world.View,world.ObserverPosition.Add(new Double3(galaxy.Settings.galaxyRadius*.001,0,0)));
+            Check(backdrop.ViewCount==views+1&&backdrop.BakeCount==bakes,"Small movements update the nebula view immediately without replacing the density volume");
+            backdrop.Update(world.View,world.ObserverPosition);
             Check(sky.RefreshCount==refreshes,"A stationary observer does not rebuild the distant star catalogue every frame");
             Check(!sky.NeedsRefresh(world.ObserverPosition.Add(new Double3(1e8,0,0)),Time.realtimeSinceStartupAsDouble),"Large travel still obeys the sky refresh minimum interval");
             Check(sky.NeedsRefresh(world.ObserverPosition.Add(new Double3(1e8,0,0)),Time.realtimeSinceStartupAsDouble+61),"Travel and time trigger a distant sky refresh");

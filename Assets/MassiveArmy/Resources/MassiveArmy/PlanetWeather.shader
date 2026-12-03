@@ -3,6 +3,8 @@ Shader "MassiveArmy/Planet weather" {
  HLSLINCLUDE
  #pragma multi_compile _ PLANET_GPU_DOUBLE
  #include "UnityCG.cginc"
+ #include "CelestialWarp.hlsl"
+ float4 _CelestialWarp;
  // HDRP can allocate camera depth as an array even for a non-XR camera.
  #if defined(WEATHER_DEPTH_ARRAY)
  Texture2DArray<float> _WeatherSceneDepth;
@@ -212,12 +214,13 @@ Shader "MassiveArmy/Planet weather" {
   #if UNITY_UV_STARTS_AT_TOP
   ndc.y=-ndc.y;
   #endif
-  float3 ray=normalize(_WeatherForward+_WeatherRight*(ndc.x*_WeatherView.x*_WeatherView.y)+_WeatherUp*(ndc.y*_WeatherView.y*_WeatherView.z));
-  float2 atmosphere;if(!SphereAltitude(ray,max(_WeatherAtmosphere.x,_WeatherAtmosphere.z+_WeatherAtmosphere.w),atmosphere))return WeatherOutput(0,1);float start=max(CabinExit(ray)/_WeatherRadius,max(0,atmosphere.x)),end=atmosphere.y;
+  float3 displayRay=normalize(_WeatherForward+_WeatherRight*(ndc.x*_WeatherView.x*_WeatherView.y)+_WeatherUp*(ndc.y*_WeatherView.y*_WeatherView.z));
+  float3 ray=CelestialUnwarpDirection(displayRay,_CelestialWarp);
+  float2 atmosphere;if(!SphereAltitude(ray,max(_WeatherAtmosphere.x,_WeatherAtmosphere.z+_WeatherAtmosphere.w),atmosphere))return WeatherOutput(0,1);float start=max(CabinExit(displayRay)/_WeatherRadius,max(0,atmosphere.x)),end=atmosphere.y;
   // Use the actual integration-to-camera ratio: Ultra is full resolution,
   // High is 3/4 and overrides can vary. A fixed x2 samples unrelated depth.
   float2 depthRatio=_WeatherFullSize.xy/max(1,_WeatherHalfSize.xy);
-  int2 pixel=clamp(int2(i.position.xy*depthRatio),int2(0,0),int2(_WeatherFullSize.xy)-1);float forward=max(.001,dot(ray,_WeatherForward));
+  int2 pixel=clamp(int2(i.position.xy*depthRatio),int2(0,0),int2(_WeatherFullSize.xy)-1);float forward=max(.001,dot(displayRay,_WeatherForward));
   float rawLocal=_WeatherLocalDepth.Load(int3(pixel,0));float stop=NearDepth(int2(i.position.xy))/forward;
   {float raw=SceneDepth(pixel);if(HasDepth(raw)&&abs(raw-rawLocal)>1e-10){float scaled=Eye(raw)/forward;float physical=scaled<10000?10000*scaled/max(.0001,10000-scaled):1e20;stop=min(stop,physical);}}
   float shadow=GroundCloudShadow(ray,stop);

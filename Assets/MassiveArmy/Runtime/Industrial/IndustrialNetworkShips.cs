@@ -3,6 +3,7 @@ using System.Collections.Generic;
 
 namespace MassiveArmy.Industrial {
     [Serializable] public sealed class SurvivalShipState {
+        public bool navigating;
         public long entity,owner,pilot,dockedStation;public FramePose pose;
         public long landingCamp;public int landingPad=-1;
         public double velocityX,velocityY,velocityZ;

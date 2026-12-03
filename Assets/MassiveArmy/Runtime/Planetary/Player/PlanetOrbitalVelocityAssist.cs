@@ -18,8 +18,11 @@ namespace MassiveArmy.Planetary {
             if(OrbitalVelocityHoldEnabled){StopOrbitalVelocityHold();return;}
             if(CruiseActive){OrbitalVelocityAssistStatus="Release warp before enabling orbit hold";return;}
             if(!OrbitReference(out var radial,out var velocity,out double bodyRadius,out double mu,out _))return;
+            BeginOrbitHold(radial,velocity,bodyRadius,mu,instrumentPlanet);
+        }
+        void BeginOrbitHold(Double3 radial,Double3 velocity,double bodyRadius,double mu,int node){
             var tangent=CircularVelocityTarget(radial,velocity,pose.rotation*Vector3.forward,pose.rotation*Vector3.right,mu);orbitHoldNormal=Double3.Cross(radial,tangent);orbitHoldNormal*=1/Math.Max(1e-12,orbitHoldNormal.Magnitude);
-            OrbitalVelocityHoldRadius=radial.Magnitude;orbitHoldBodyRadius=bodyRadius;orbitHoldNode=instrumentPlanet;OrbitalVelocityHoldEnabled=true;
+            OrbitalVelocityHoldRadius=radial.Magnitude;orbitHoldBodyRadius=bodyRadius;orbitHoldNode=node;OrbitalVelocityHoldEnabled=true;
             SetFlightAssistance(false);nextOrbitRefresh=0;galaxyPrediction?.Invalidate();
         }
         void StopOrbitalVelocityHold(){if(!OrbitalVelocityHoldEnabled)return;OrbitalVelocityHoldEnabled=false;OrbitalVelocityAssistActive=false;OrbitalVelocityHoldRadius=0;nextOrbitRefresh=0;galaxyPrediction?.Invalidate();}

@@ -11,6 +11,9 @@ namespace MassiveArmy.Planetary
         public CivilisationRuntime Civilisation {get;private set;}
         internal MassiveArmy.Industrial.IndustrialAuthority Industry;
         GalaxySkyRenderer sky;bool ownsScaledSettings,networkPresentation;
+#if !UNITY_SERVER
+        ShipSpeedParticles speedParticles;
+#endif
         MassiveArmy.Networking.SurvivalUniverse presetUniverse;
         internal MassiveArmy.Industrial.SurvivalUniverseState PresetState=>presetUniverse?.State;
         internal GalaxySkyRenderer SkyForValidation=>sky;
@@ -27,7 +30,7 @@ namespace MassiveArmy.Planetary
             arrivalTarget=index;arrivalOffset=position.RelativeTo(Bodies[index].position);arrivalHolding=ship.FlightAssistEnabled;PreparePlanet(index);
         }
         internal bool HoldArrival(PlanetSpacecraft ship){
-            if(arrivalTarget<0||ship!=ActiveWorld.ShipForValidation)return false;
+            if(arrivalTarget<0||ship!=ActiveWorld.ShipForValidation||ship.AutoFlightActive)return false;
             if(failed[arrivalTarget]){arrivalTarget=-1;return false;}
             if(!ship.FlightAssistEnabled){arrivalHolding=false;return false;}
             if(!arrivalHolding){arrivalOffset=ship.Position.RelativeTo(Bodies[arrivalTarget].position);arrivalHolding=true;}
@@ -73,7 +76,7 @@ namespace MassiveArmy.Planetary
         // Borrow the server manifest's definitions. No offline simulation, authority,
         // planet preparation or local clock is created on a multiplayer client.
         internal void InitializeNetwork(PlanetDevelopment home,PlanetSystemDefinition settings,GalaxyModel galaxy,PlanetDefinition[] bodies){
-            networkPresentation=true;root=ActiveWorld=home;Settings=settings;Galaxy=galaxy;Bodies=bodies;
+            networkPresentation=true;root=ActiveWorld=home;Settings=settings;Galaxy=galaxy;Bodies=bodies;SunRotation=Quaternion.identity;
             worlds=new PlanetDevelopment[bodies.Length];failed=new bool[bodies.Length];
             int index=Array.FindIndex(bodies,b=>b.bodyId==home.definition.bodyId);if(index<0)throw new InvalidOperationException("Unknown network planet");
             worlds[index]=home;ResidentWorldCount=1;if(galaxy!=null){sky=new GalaxySkyRenderer(galaxy);DistantTerrain.MaximumCount=settings.galaxy?.terrainPreviewBudget??4;}RefreshDistantBodies();
@@ -96,7 +99,21 @@ namespace MassiveArmy.Planetary
             if(arrivalTarget>=0)HoldArrival(ActiveWorld.ShipForValidation);
             UpdateStarlight();
         }
-        internal void UpdateSky(){if(Galaxy!=null&&ActiveWorld!=null)sky.Update(ActiveWorld.View,ActiveWorld.ObserverPosition,ActiveWorld.definition);}
+        internal Vector4 CelestialWarp {get;private set;}
+        internal void UpdateSky(){
+            if(Galaxy==null||ActiveWorld==null)return;
+            var observer=ActiveWorld.ObserverPosition;
+            CelestialWarp=Vector4.zero;
+#if !UNITY_SERVER
+            var craft=ActiveWorld.ShipForValidation;
+            bool aboard=craft!=null&&(networkPresentation||ActiveWorld.IsPiloting||ActiveWorld.PlayerForValidation?.AttachedToShip==true);
+            if(aboard&&!ActiveWorld.RemoteView&&!ActiveWorld.LocalPlayerDead)
+                (speedParticles??=new ShipSpeedParticles()).Present(craft,ActiveWorld.Paused,Math.Min(.1f,Time.unscaledDeltaTime));
+            else speedParticles?.Present(null,false,0);
+            CelestialWarp=speedParticles?.CelestialWarp??Vector4.zero;
+#endif
+            sky.Update(ActiveWorld.View,observer,ActiveWorld.definition,CelestialWarp);
+        }
         internal void DrawSky(UnityEngine.Rendering.CommandBuffer cmd){sky?.Draw(cmd);}
         internal void UpdateStarlight(){
             if(Galaxy==null||ActiveWorld?.LightingForValidation==null)return;
@@ -112,23 +129,44 @@ namespace MassiveArmy.Planetary
         }
         void LateUpdate(){
             if(networkPresentation||IsRemoteView)return;
-            if(ActiveWorld==null||!ActiveWorld.Ready||ActiveWorld.Paused||!ActiveWorld.IsPiloting)return;
+            if(ActiveWorld==null||!ActiveWorld.Ready||ActiveWorld.Paused)return;
+            var carrier=ActiveWorld.ShipForValidation;
+            if(carrier?.AutoFlightActive==true)return;
+            if(carrier!=null&&(carrier.Navigation.Active||carrier.Navigation.phase==NavigationPhase.Arrived))
+            {
+                var navigation=carrier.Navigation;
+                int node=carrier.FindNavigationNode(navigation.destination);
+                int body=node>=0?Galaxy.Nodes[node].planet:-1;
+                bool aboard=ActiveWorld.IsPiloting||ActiveWorld.PlayerForValidation?.AttachedToShip==true;
+                if(aboard&&!ActiveWorld.LocalPlayerDead&&body>=0&&worlds[body]!=ActiveWorld&&!failed[body]&&navigation.phase>=NavigationPhase.Warp)
+                {
+                    if(worlds[body]==null)PreparePlanet(body);
+                    else if(navigation.phase>NavigationPhase.Warp&&worlds[body].Ready&&!carrier.NavigationTableOpen){
+                        var targetBody=Bodies[body];double distance=carrier.Position.RelativeTo(targetBody.position).Magnitude;
+                        if(distance<navigation.radius*1.6||PlanetSystemDefinition.MeetsScreenFraction(targetBody.radius,distance,ActiveWorld.View.fieldOfView,PlanetSystemDefinition.DetailScreenFraction))EnterPlanet(body,true);
+                    }
+                }
+                if(navigation.Active||!ActiveWorld.IsPiloting)return;
+            }
+            if(!ActiveWorld.IsPiloting)return;
             if(ActiveWorld.LocalPlayerDead)return;
             if(arrivalTarget>=0){if(worlds[arrivalTarget]!=null&&worlds[arrivalTarget].Ready)EnterPlanet(arrivalTarget);return;}
             var observer=ActiveWorld.ObserverPosition;double best=observer.RelativeTo(ActiveWorld.definition.position).Magnitude-ActiveWorld.definition.radius;int target=-1,prepare=-1;double preparationRange=double.PositiveInfinity;bool preparing=false;
             for(int i=0;i<Bodies.Length;i++)if(worlds[i]!=ActiveWorld){double altitude=observer.RelativeTo(Bodies[i].position).Magnitude-Bodies[i].radius;
                 if(worlds[i]!=null&&!worlds[i].Ready)preparing=true;
-                if(worlds[i]==null&&!failed[i]&&altitude<Settings.PreparationAltitude(Bodies[i])&&altitude<preparationRange){prepare=i;preparationRange=altitude;}
-                if(worlds[i]!=null&&worlds[i].Ready&&altitude<best-Settings.sleepHysteresis&&Settings.ShouldUseFullDetail(Bodies[i],observer)){best=altitude;target=i;}}
+                double distance=altitude+Bodies[i].radius;
+                if(worlds[i]==null&&!failed[i]&&altitude<preparationRange&&(altitude<Settings.PreparationAltitude(Bodies[i])||PlanetSystemDefinition.MeetsScreenFraction(Bodies[i].radius,distance,ActiveWorld.View.fieldOfView,PlanetSystemDefinition.PreparationScreenFraction))){prepare=i;preparationRange=altitude;}
+                if(worlds[i]!=null&&worlds[i].Ready&&altitude<best-Settings.sleepHysteresis&&(altitude<=Settings.DetailAltitude(Bodies[i])||PlanetSystemDefinition.MeetsScreenFraction(Bodies[i].radius,distance,ActiveWorld.View.fieldOfView,PlanetSystemDefinition.DetailScreenFraction))){best=altitude;target=i;}}
             if(!preparing&&prepare>=0)PreparePlanet(prepare);
             if(target>=0)EnterPlanet(target);
         }
         // Only at a sphere-of-interest crossing, never per unit. Canonical sector/double poses survive handoff.
-        internal void EnterPlanet(int index){
+        internal void EnterPlanet(int index,bool navigationHandoff=false){
             if(index<0||index>=Bodies.Length)throw new ArgumentOutOfRangeException(nameof(index));
             if(worlds[index]==ActiveWorld)return;
             var previous=ActiveWorld;var ship=previous.ShipForValidation;
-            if(ship==null||!previous.IsPiloting)throw new InvalidOperationException("Enter a pilot seat before travelling between planets");
+            bool walking=navigationHandoff&&previous.IsFirstPerson&&previous.PlayerForValidation.AttachedToShip;
+            if(ship==null||!previous.IsPiloting&&!walking)throw new InvalidOperationException("Enter a pilot seat before travelling between planets");
             var pose=ship.Pose;var position=previous.definition.position.Add(pose.position);
             var velocity=ship.NormalFlightVelocity+previous.definition.velocity;bool assist=ship.FlightAssistEnabled,gear=ship.GearDeployed;
             var next=worlds[index];if(next==null||!next.Ready)throw new InvalidOperationException("Destination planet is still preparing");
@@ -137,18 +175,28 @@ namespace MassiveArmy.Planetary
                 next.SetResidentActive(true);
                 pose.position=position.RelativeTo(next.definition.position);pose.linearVelocity=assist?new Double3():velocity-next.definition.velocity;pose.frameId=0;
                 next.PlayerForValidation.CopySessionFrom(previous.PlayerForValidation);next.ShipForValidation.CopyDoorsFrom(ship);next.ShipForValidation.CopyReentryStateFrom(ship);
-                respawnCarrierWorld=next;next.SetShipControl(true);next.ShipForValidation.Arrive(pose,assist,gear,ship.CruiseInhibited);next.ShipForValidation.SetActive(true);next.Base?.Rebase();Physics.SyncTransforms();
+                respawnCarrierWorld=next;
+                if(!walking)next.SetShipControl(true);
+                next.ShipForValidation.Arrive(pose,assist,gear,ship.CruiseInhibited);
+                if(navigationHandoff){
+                    next.ShipForValidation.RestoreNavigation(ship.Navigation);
+                    if(ship.OrbitalVelocityHoldEnabled)next.ShipForValidation.ResumeArrivalOrbitHold();
+                    next.ShipForValidation.CopyObservationAttitudeFrom(ship);
+                }
+                if(walking){next.SetFirstPerson(true);next.PlayerForValidation.TransferShipView(previous.PlayerForValidation,next.ShipForValidation);next.ShipForValidation.Rebase();}
+                else next.ShipForValidation.SetActive(true);
+                next.Base?.Rebase();Physics.SyncTransforms();
                 previous.TransferParkedVehiclesTo(next);
                 ActiveWorld=next;
                 arrivalTarget=-1;
                 Civilisation?.ObserveArrival(next.definition.bodyId,0);
             }catch{
                 next.SetResidentActive(false);ActiveWorld=previous;respawnCarrierWorld=previous;
-                previous.SetResidentActive(true);ship.SetActive(true);throw;
+                previous.SetResidentActive(true);if(walking)previous.PlayerForValidation.Resume();else ship.SetActive(true);throw;
             }
         }
         void OnGUI(){
-            if(networkPresentation)return; // Multiplayer uses the retained navigation HUD.
+            if(networkPresentation||ActiveWorld?.IsSurvival==true)return; // Survival discovery is shown at the navigation station.
             if(ActiveWorld==null||!ActiveWorld.Ready||!ActiveWorld.IsPiloting)return;
             GUI.color=new Color(.5f,1,.72f);var observer=ActiveWorld.ObserverPosition;
             GUI.Label(new Rect(12,100,280,25),ActiveWorld.definition.displayName+" / "+(ActiveWorld.SimulationActive?"LOCAL SIMULATION":"SURFACE ASLEEP"));
@@ -167,7 +215,12 @@ namespace MassiveArmy.Planetary
             if(PreparationError.Length>0)GUI.Label(new Rect(12,310,390,70),PreparationError);
             GUI.color=Color.white;
         }
-        void OnDestroy(){Industry?.Save();Industry?.Dispose();if(ownsScaledSettings){ArmyLifetime.Destroy(Settings.galaxy);ArmyLifetime.Destroy(Settings);}sky?.Dispose();DistantTerrain.Dispose();if(presetUniverse!=null){presetUniverse.Dispose();presetUniverse=null;return;}if(Bodies==null||networkPresentation)return;for(int i=1;i<Bodies.Length;i++)if(worlds[i]==null||Bodies[i]!=worlds[i].definition)ArmyLifetime.Destroy(Bodies[i]);}
+        void OnDestroy(){
+#if !UNITY_SERVER
+            speedParticles?.Dispose();
+#endif
+            ActiveWorld?.RecordNavigationCheckpoint();Industry?.Save();Industry?.Dispose();if(ownsScaledSettings){ArmyLifetime.Destroy(Settings.galaxy);ArmyLifetime.Destroy(Settings);}sky?.Dispose();DistantTerrain.Dispose();if(presetUniverse!=null){presetUniverse.Dispose();presetUniverse=null;return;}if(Bodies==null||networkPresentation)return;for(int i=1;i<Bodies.Length;i++)if(worlds[i]==null||Bodies[i]!=worlds[i].definition)ArmyLifetime.Destroy(Bodies[i]);
+        }
     }
 }
 

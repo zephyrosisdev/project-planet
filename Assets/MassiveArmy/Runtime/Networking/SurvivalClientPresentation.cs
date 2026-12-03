@@ -122,6 +122,15 @@ namespace MassiveArmy.Networking {
         SurvivalMotion previousRenderState,visualMotion;Double3 visualCorrection,visualShipCorrection;Quaternion visualShipRotationCorrection=Quaternion.identity;bool snapPresentation;
         long hardCandidateTick=-1;
         internal SurvivalMotion VisualMotion=>visualMotion;
+        bool InWarp(SurvivalShipState ship)=>ship?.navigating==true&&!string.IsNullOrEmpty(ship.physics)
+            &&PresentationPhysics(ship).navigation.phase==NavigationPhase.Warp;
+
+        void ClearWarpCorrection(SurvivalMotion motion){
+            visualShipCorrection=default;
+            visualShipRotationCorrection=Quaternion.identity;
+            if(!motion.interior&&motion.vehicle==null)visualCorrection=default;
+        }
+
         void ReconcilePresentation(SurvivalMotion before,SurvivalMotion replayPrevious=null){
             bool ramp=SurvivalClientPresentation.WalkingRampTransition(before,predicted);
             if(!ramp&&!SurvivalClientPresentation.SameFrame(before,predicted))return;
@@ -140,9 +149,11 @@ namespace MassiveArmy.Networking {
                 visualShipRotationCorrection=Quaternion.identity;
                 return;
             }
+            bool inWarp=InWarp(predicted.ship)||InWarp(before.ship);
             if(SurvivalClientPresentation.AtParkedShipControls(predicted))visualCorrection=default;
             else visualCorrection+=SurvivalVehicleSimulation.Position(oldView.pose)-SurvivalVehicleSimulation.Position(newView.pose);
-            if(predicted.ship?.landed==true){
+            if(inWarp)ClearWarpCorrection(predicted);
+            else if(predicted.ship?.landed==true){
                 visualShipCorrection=default;
                 visualShipRotationCorrection=Quaternion.identity;
             }else if(before.ship!=null){
@@ -196,6 +207,7 @@ namespace MassiveArmy.Networking {
             bool walking=SurvivalPrediction.IsWalking(predicted);
             if(walking)visualCorrection=SurvivalClientPresentation.WalkingCorrection(predicted,visualCorrection);
             if(SurvivalClientPresentation.AtParkedShipControls(predicted))visualCorrection=default;
+            if(InWarp(predicted.ship))ClearWarpCorrection(predicted);
             bool automaticFlight=predicted.ship?.autoFlight==true;
             var smoothed=CorrectionProfile(predicted).Smooth(visualCorrection,elapsed,Config.testTimeScale,keepFreeZone:walking||!automaticFlight);
             if(!walking)visualCorrection=smoothed;

@@ -70,7 +70,7 @@ namespace MassiveArmy.Planetary
         }
         void RefreshPilotHelp(){
             var key=Networking.SurvivalNetworkSession.Bindings.pilotAssist;if(controlsHelpLabel==null||controlsHelpKey==key)return;controlsHelpKey=key;
-            controlsHelpLabel.text=(world.NetworkPresentation?"": "Left mouse: rockets (45 s fail-safe).\n")+$"\nSpace: land / take off · R/C: climb.\nHold K: {CruiseSpeedReadout} in space · J: dock.\n{key}: flight assist · L: orbital coast.\nGreen outline: valid assisted landing site.\nBlue: local two-body orbit reference.\nGreen: gravity forecast (coast only).";
+            controlsHelpLabel.text=(world.NetworkPresentation?"": "Left mouse: rockets (45 s fail-safe).\n")+$"\nSpace: land / take off · R/C: climb.\nHold K: {CruiseSpeedReadout} in space · J: dock.\n{key}: flight assist · L: orbital coast.\nB: brake / cancel autopilot.\nGreen outline: valid assisted landing site.\nBlue: local two-body orbit reference.\nGreen: gravity forecast (coast only).";
         }
         void UpdatePilotHud()
         {

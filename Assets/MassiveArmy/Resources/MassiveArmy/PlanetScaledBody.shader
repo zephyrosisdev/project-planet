@@ -39,6 +39,8 @@ Shader "MassiveArmy/Scaled celestial body"
  #endif
  #include "PlanetTopology.hlsl"
  #include "PlanetSurface.hlsl"
+ #include "CelestialWarp.hlsl"
+ float4 _CelestialWarp;
  float4x4 _PlanetVP;float3 _ScaledCentre,_CameraPosition;float _ScaledRadius,_ScaledFactor;
  float4 _ForegroundSphere,_PhysicalBody;
  float3 _BodyObserver;float _BodyRadius,_BodyOcean,_BodySeed;uint _BodyGrid;int _BodyDebug;
@@ -58,12 +60,13 @@ Shader "MassiveArmy/Scaled celestial body"
  #undef _PlanetOcean
  #undef _PlanetSeed
  #endif
- struct V {float4 position:SV_POSITION;float3 ray:TEXCOORD0;float3 direction:TEXCOORD1;};
+ struct V {float4 position:SV_POSITION;float3 ray:TEXCOORD0;float3 direction:TEXCOORD1;float3 displayRay:TEXCOORD2;};
  V Vert(uint id:SV_VertexID){uint n=_BodyGrid,face=id/(n*n*6),cell=(id/6)%(n*n),corner=id%6;
   const uint2 offsets[6]={uint2(0,0),uint2(1,0),uint2(1,1),uint2(0,0),uint2(1,1),uint2(0,1)};
   float3 d=PlanetDirection(face,(float2(cell%n,cell/n)+offsets[corner])*2/n-1);
   float height=max(BodySurface(d).w,_BodyOcean);float3 world=_ScaledCentre+d*(_ScaledRadius+height*_ScaledFactor);
-  V o;o.position=mul(_PlanetVP,float4(world,1));o.ray=world-_CameraPosition;o.direction=d;return o;
+  V o;o.ray=world-_CameraPosition;o.displayRay=CelestialWarpPosition(o.ray,_CelestialWarp);
+  o.position=mul(_PlanetVP,float4(_CameraPosition+o.displayRay,1));o.direction=d;return o;
  }
  float SphereHit(float3 ray,float3 centre,float radius){float along=dot(ray,centre);float3 side=centre-ray*along;float discriminant=radius*radius-dot(side,side);if(discriminant<0)return -1;
   float root=sqrt(discriminant),near=along-root;return near>=0?near:along+root>=0?0:-1;}
@@ -101,7 +104,7 @@ Shader "MassiveArmy/Scaled celestial body"
   LightLoopOutput lighting;LightLoop(V,position,prelight,bsdf,builtin,LIGHT_FEATURE_MASK_FLAGS_OPAQUE,lighting);
   Output o;o.colour=float4((lighting.diffuseLighting+lighting.specularLighting)*GetCurrentExposureMultiplier(),1);
   // A common monotonic distance mapping keeps separate scaled planets in physical front/back order.
-  float distance=10000*bodyHit/(10000+bodyHit);float4 depthClip=mul(_PlanetVP,float4(_CameraPosition+ray*distance,1));o.depth=depthClip.z/depthClip.w;return o;
+  float distance=10000*bodyHit/(10000+bodyHit);float4 depthClip=mul(_PlanetVP,float4(_CameraPosition+normalize(i.displayRay)*distance,1));o.depth=depthClip.z/depthClip.w;return o;
  }
  #endif
  ENDHLSL

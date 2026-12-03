@@ -15,13 +15,21 @@ namespace MassiveArmy.Planetary
         [Min(1)] public float skyRefreshSeconds=10;
         [Min(1000)] public float skyTravelThreshold=100000;
         [Min(1000000)] public float resolvedStarDistance=100000000;
+        [Header("Autonomous navigation")]
+        [Min(1000)] public float navigationWarpDistance=1000000;
+        [Tooltip("Scale autonomous warp speed with the world preset so larger systems keep comparable travel times.")] public bool navigationScaleWarpWithWorld=true;
+        [Min(100)] public float navigationWarpClearance=6000;
+        [Min(100)] public float navigationOrbitMargin=3000;
+        [Min(.25f)] public float navigationChargeSeconds=3;
+        [Min(100)] public float navigationApproachSpeed=25000;
+        [Min(1000)] public float navigationSensorRange=250000000;
+        [Min(.1f)] public float navigationScanSeconds=4;
+        [Range(0,1)] public float navigationAudioVolume=.28f;
         [Header("Background sky (visual only; travel catalogue above)")]
         [Range(0,100000)] public int backgroundStars=30000;
         [Range(0,2)] public float backgroundStarBrightness=.65f;
-        public bool nebulae=true;
+        [Tooltip("Galaxy-space cloud density sampled continuously from the current view.")] public bool nebulae=true;
         [Range(0,2)] public float nebulaBrightness=.8f;
-        [Tooltip("Cached 3D cloud integration; rebuilt only after substantial travel and a minimum interval.")]
-        [Min(10)] public float nebulaRefreshSeconds=30;
         [Range(2,16)] public int terrainPreviewBudget=8;
         [Range(.2f,2)] public float predictionBudgetMs=.75f;
         [Tooltip("Forecast time cap at 60 km body radius. Automatically increases with the square root of the gravity source radius; sample count and per-frame work budget remain fixed.")]

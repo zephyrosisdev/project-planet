@@ -1,0 +1,144 @@
+using System;
+using System.Collections.Generic;
+using MassiveArmy.Industrial;
+using MassiveArmy.Planetary;
+using UnityEngine;
+
+namespace MassiveArmy.Networking
+{
+    public sealed partial class SurvivalNetworkSession
+    {
+        PlanetSpacecraft clientNavigationCraft;
+        readonly List<string> clientSurvey = new List<string>();
+        long clientSurveyTick = -1;
+        internal List<string> NavigationSurvey => latest?.vitals?.navigationSurvey;
+
+        void AttachClientNavigation(PlanetSpacecraft craft, long ship)
+        {
+            if (latest.tick != clientSurveyTick)
+            {
+                clientSurveyTick = latest.tick;
+                clientSurvey.Clear();
+                if (NavigationSurvey != null) clientSurvey.AddRange(NavigationSurvey);
+            }
+            if (craft.HasNavigationTable) return;
+            craft.AttachNavigationTable(networkToolkit.Root, clientSurvey, null,
+                (kind, id) => Submit(new SurvivalAction { kind = kind, entity = ship, item = id }));
+        }
+
+        bool TryOpenClientNavigation() => clientNavigationCraft != null
+            && clientNavigationCraft.NavigationTableAimed(clientWorld.View.transform.position, clientWorld.View.transform.forward, 3.5f)
+            && clientNavigationCraft.OpenNavigationTable();
+
+        void PresentClientNavigation()
+        {
+            if (clientNavigationCraft == null) return;
+            if (latest.self.health <= 0) clientNavigationCraft.CloseNavigationTable();
+            else if (clientNavigationCraft.TickNavigationCamera()) clientNavigationCraft.Rebase();
+        }
+
+        bool TryNavigationStation(Peer peer, long entity, out SurvivalShipState ship, out ShipAssembly assembly)
+        {
+            ship = authority.World.multiplayer.ships.Find(candidate => candidate.entity == entity && candidate.owner == peer.record.actor);
+            assembly = ship == null ? null : authority.World.Ship(ship.owner);
+            var cockpit = assembly?.modules.Find(module => module.definition == "cockpit");
+            return ship != null && cockpit?.powered == true && peer.record.attachedShip == entity && peer.motion.interior
+                && peer.motion.vehicle == null && ship.pilot == 0
+                && (SurvivalVehicleSimulation.Position(peer.motion.pose) - new Double3(PlanetSpacecraft.NavigationTablePosition(cockpit))).Magnitude <= 5;
+        }
+
+        string ApplyNavigationAction(Peer peer, SurvivalAction action)
+        {
+            if (!TryNavigationStation(peer, action.entity, out var ship, out var assembly))
+                return "Use the navigation table aboard your ship";
+            var simulation = GetShipSimulation(ship, assembly, surfaces[ship.pose.body].Definition);
+            if (action.kind == "navigation-cancel")
+            {
+                simulation.ship.ReleaseNavigationControl();
+                CaptureShip(ship, simulation);
+                return null;
+            }
+
+            var galaxy = universe?.Galaxy;
+            var survey = peer.record.navigationSurvey;
+            if (action.kind == "navigation-system-scan")
+            {
+                if (peer.scanSignal != null || peer.scanSystem >= 0) return "Scanner is already active";
+                if (galaxy == null || simulation.ship.Navigation.phase == NavigationPhase.Warp || simulation.ship.CruiseActive)
+                    return "Exit warp before scanning the local system";
+                int system = galaxy.LocalNavigationSystem(NavigationShipPosition(ship));
+                if (system < 0) return "Enter a star system before scanning";
+                if (PlanetNavigationSensors.SystemSurveyed(galaxy, system, survey)) return "This system is already surveyed";
+                peer.scanSystem = system;
+                peer.scanShip = ship.entity;
+                peer.scanReady = StationTime() + galaxy.Settings.navigationScanSeconds;
+                return null;
+            }
+
+            int target = simulation.ship.FindNavigationNode(action.item);
+            if (target < 0 || galaxy == null || galaxy.Nodes[target].mu <= 0 || galaxy.Nodes[target].kind == CelestialKind.BlackHole)
+                return "Signal unavailable";
+            var node = galaxy.Nodes[target];
+            bool known = PlanetNavigationSensors.Known(galaxy, target, survey);
+            bool located = survey.Contains(node.LocatedKey);
+            if (action.kind == "navigation-scan")
+            {
+                if (known) return "Signal already identified";
+                if (peer.scanSignal != null || peer.scanSystem >= 0) return "Scanner is already active";
+                double distance = (NavigationShipPosition(ship) - galaxy.Current[target].position).Magnitude;
+                double range = PlanetNavigationSensors.Range(galaxy, target, located);
+                if (distance > range) return "Signal is beyond scan range";
+                peer.scanSignal = node.stableId;
+                peer.scanShip = ship.entity;
+                peer.scanReady = StationTime() + galaxy.Settings.navigationScanSeconds * (1 + distance / range);
+                return null;
+            }
+
+            if (!known && !located) return "Locate the signal before plotting a course";
+            if (ship.dockedStation != 0) return "Undock before engaging autopilot";
+            if (node.planet >= 0 && !universe.Owns(universe.Bodies[node.planet].bodyId, Config.instanceId))
+                return "Destination is outside this server's travel region";
+            if (!simulation.ship.EngageNavigation(node.stableId, !known, out var reason)) return reason;
+            CaptureShip(ship, simulation);
+            return null;
+        }
+
+        Double3 NavigationShipPosition(SurvivalShipState ship)
+        {
+            var galaxy = universe.Galaxy;
+            int reference = galaxy.NodeFor(universe.Definition(ship.pose.body));
+            return galaxy.Current[reference].position + SurvivalVehicleSimulation.Position(ship.pose);
+        }
+
+        void StepNavigationScans()
+        {
+            foreach (var peer in peers.Values)
+            {
+                if ((peer.scanSignal == null && peer.scanSystem < 0) || StationTime() < peer.scanReady) continue;
+                string id = peer.scanSignal;
+                int system = peer.scanSystem;
+                peer.scanSignal = null;
+                peer.scanSystem = -1;
+                if (!TryNavigationStation(peer, peer.scanShip, out var ship, out var assembly)) continue;
+                var galaxy = universe?.Galaxy;
+                if (galaxy == null) continue;
+                var survey = peer.record.navigationSurvey;
+                var position = NavigationShipPosition(ship);
+                if (system >= 0)
+                {
+                    var craft = GetShipSimulation(ship, assembly, surfaces[ship.pose.body].Definition).ship;
+                    if (craft.Navigation.phase != NavigationPhase.Warp && !craft.CruiseActive)
+                        PlanetNavigationSensors.CompleteSystemScan(galaxy, system, position, survey);
+                    continue;
+                }
+                int target = Array.FindIndex(galaxy.Nodes, node => node.stableId == id);
+                if (target < 0 || PlanetNavigationSensors.Known(galaxy, target, survey)) continue;
+                var signal = galaxy.Nodes[target];
+                bool located = survey.Contains(signal.LocatedKey);
+                double range = PlanetNavigationSensors.Range(galaxy, target, located);
+                if ((position - galaxy.Current[target].position).Magnitude <= range)
+                    survey.Add(located ? signal.IdentifiedKey : signal.LocatedKey);
+            }
+        }
+    }
+}

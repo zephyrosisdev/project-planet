@@ -31,6 +31,9 @@ namespace MassiveArmy.Networking {
                 if(module.definition=="cockpit"){
                     Box(Point(module,PlanetSpacecraft.PilotChairCentre),PlanetSpacecraft.PilotChairSize,q);
                     Box(Point(module,PlanetSpacecraft.PilotBackrestCentre),PlanetSpacecraft.PilotBackrestSize,q);
+                    var table=PlanetSpacecraft.NavigationTablePosition(module);
+                    Box(table+Vector3.down*.14f,PlanetSpacecraft.NavigationTabletop,q);
+                    Box(table+Vector3.down*.62f,PlanetSpacecraft.NavigationSupport,q);
                     if(!assembly.Occupied(module.id,"forward"))Box(Point(module,ShipModules.P(0,0,spec.depth/2+.25)),new Vector3((float)spec.width-1,6,.5f),q,false);
                 }
                 foreach(var socket in spec.sockets)if(socket.kind=="Hull"&&!assembly.Occupied(module.id,socket.name)&&!(module.parent!=0&&module.inputSocket==socket.name)){

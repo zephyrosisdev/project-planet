@@ -11,6 +11,9 @@
             #include "PlanetOcean.hlsl"
             float4 _TintOverride;
             float4x4 _PlanetVP;
+            #include "CelestialWarp.hlsl"
+            float4 _CelestialWarp;
+            float3 _CelestialWarpEye,_CelestialBodyDepthShift;
             StructuredBuffer<float4> _BiomeColours;
             struct Varying {float4 position:SV_POSITION;float3 direction:TEXCOORD0;float height:TEXCOORD1;float3 normal:TEXCOORD4;float3 world:TEXCOORD5;float oceanCrest:TEXCOORD6;
                 #ifdef PLANET_CBT_DEBUG
@@ -87,7 +90,9 @@
                 precise float3 displaced=relativeBase+d*(h-skirt);
                 #endif
                 displaced+=oceanOffset;
-                Varying o;o.oceanCrest=oceanCrest;o.world=displaced;o.position=mul(_PlanetVP,float4(o.world,1));o.direction=d;o.height=terrainHeight;
+                Varying o;o.oceanCrest=oceanCrest;o.world=displaced;
+                float3 display=_CelestialWarp.w>0?_CelestialWarpEye+CelestialWarpPosition(displaced-_CelestialWarpEye-_CelestialBodyDepthShift,_CelestialWarp):displaced;
+                o.position=mul(_PlanetVP,float4(display,1));o.direction=d;o.height=terrainHeight;
                 #ifdef PLANET_DEPTH_ONLY
                 o.normal=0;
                 #else
