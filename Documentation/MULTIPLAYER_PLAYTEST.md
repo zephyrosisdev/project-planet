@@ -1,12 +1,12 @@
 # Two-player playtest
 
 Run one dedicated server and one client per person. The server can run on either
-player's PC alongside their client. Both PCs need the same protocol-13 build.
+player's PC alongside their client. Update both clients and the server together.
+Each archive lists its protocol and content versions in `build-manifest.json`.
 
-The EVA/camps update uses content `survival-6`; update both clients and the server.
-It loads server save versions 1–4 and writes version 4 to preserve
-EVA movement as well as in-flight recall jobs. Back up your server save before first starting this build;
-older servers refuse the upgraded save.
+Back up your server save before updating. The earlier EVA and camps update
+introduced save version 4 to preserve EVA movement and in-flight recall jobs.
+Older servers refuse upgraded saves.
 
 **N** can engage orbit hold at **30 km** on the home planet. Terrain clearance
 still takes priority on bodies with exceptionally high relief; visual atmosphere
@@ -63,8 +63,7 @@ and are diagnostic settings, not a performance acceptance mode.
 The weather-recording client also includes `RunWeatherTrace.bat`. After a flicker,
 press Ctrl+Shift+F10 to save the preceding render history and a screenshot in
 `Diagnostics`. Recording adds overhead. Starting the executable directly leaves
-recording disabled. Both testers and the server must update to protocol 13;
-existing content-2 saves remain supported.
+recording disabled.
 
 ## Host
 
@@ -190,15 +189,14 @@ terrain-adjusted boarding ramp as single player. Owner pilots receive the shared
 UI Toolkit orbit map, gravity forecast, prograde marker, landing instruments and
 celestial navigation. O toggles celestial orbit guides, P cycles navigation targets,
 L toggles authoritative attitude hold, and N toggles orbital velocity hold.
-All multiplayer panels and text chat use UI Toolkit. Both players and the server
-must update together; older packages cannot join protocol-12 sessions.
+All multiplayer panels and text chat use UI Toolkit.
 
 ## Ramp reboarding correction
 
 This update gives ground walking the same CPU ramp support on the client and
 server before the ship attachment acknowledgement arrives. Boarding follows the
 actual landed position, rotation and terrain-adjusted endpoint, including the
-full supported ramp width. Both clients and server need protocol 12.
+full supported ramp width.
 
 To verify, take off, land on a planet, leave the pilot seat, open the rear hatch,
 walk down to the ground, then turn around and walk up again. You should stay on
@@ -233,8 +231,7 @@ Manual translation, braking, warp, landing or docking cancels hold. Orbit hold
 requires being above the planet's atmosphere/terrain and within orbital range;
 it cannot launch a landed ship. Hold state, captured radius/plane and status now
 survive authoritative snapshots and prediction replay. The walking compass hides
-while piloting, leaving one navigation display. Both clients and server must use
-protocol 12; existing world checkpoints remain compatible.
+while piloting, leaving one navigation display.
 
 ## Orbital clouds and atmosphere correction
 

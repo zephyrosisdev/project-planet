@@ -19,3 +19,8 @@ claim an unmeasured performance pass.
 The current delivery is a two-player playtest. The intended future 100-player
 single-instance goal remains unvalidated and its capacity matrix is deferred by
 the user. Cross-shard transfers and automatic provisioning remain future work.
+
+For routine requests to build both Windows players, start
+`BuildClientAndServer.bat` in the background and report that it was started.
+The batch file builds the client first and runs the server build only after the
+client succeeds. Check completion or package the outputs only when requested.

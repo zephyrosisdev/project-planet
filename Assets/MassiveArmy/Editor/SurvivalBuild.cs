@@ -32,7 +32,10 @@ namespace MassiveArmy.EditorTools {
             const BuildTarget target=BuildTarget.StandaloneWindows64;
             if(!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Standalone,target))throw new InvalidOperationException("Install Windows Build Support for this Unity editor");
             string variations=Path.Combine(EditorApplication.applicationContentsPath,"PlaybackEngines/WindowsStandaloneSupport/Variations");
-            if(server&&(!Directory.Exists(variations)||Directory.GetDirectories(variations,"win64_server*mono").Length==0))throw new InvalidOperationException("Install Windows Dedicated Server Build Support for Unity "+Application.unityVersion);
+            if(server&&(!Directory.Exists(variations)||
+                (Directory.GetDirectories(variations,"win64_server*mono").Length==0&&
+                 Directory.GetDirectories(variations,"win64_server*coreclr").Length==0)))
+                throw new InvalidOperationException("Install Windows Dedicated Server Build Support for Unity "+Application.unityVersion);
             output??=weatherTrace?"Builds/WeatherTraceClient/SyntheticFront.exe":graphicsProbe?"TestResults/Multiplayer/GraphicsProbeClient/SyntheticFrontGraphicsProbe.exe":server?"Builds/WindowsServer/SyntheticFrontServer.exe":"Builds/WindowsClient/SyntheticFront.exe";
             Directory.CreateDirectory(Path.GetDirectoryName(output));
             // An empty server scene prevents any offline/render bootstrap from running.

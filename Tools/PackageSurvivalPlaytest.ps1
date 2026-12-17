@@ -5,8 +5,20 @@ $clientSourcePath=(Resolve-Path -LiteralPath $ClientSource).Path
 $serverSourcePath=(Resolve-Path -LiteralPath $ServerSource).Path
 if(Test-Path -LiteralPath (Join-Path $clientSourcePath 'graphics-probe-only')){throw 'Package the normal client, not a graphics diagnostic fixture'}
 $targets=@(@{name='Client';source=$clientSourcePath;exe='SyntheticFront.exe'},@{name='Server';source=$serverSourcePath;exe='SyntheticFrontServer.exe'})
-foreach($target in $targets){foreach($required in @($target.exe,'UnityPlayer.dll',([IO.Path]::GetFileNameWithoutExtension($target.exe)+'_Data/Managed/Assembly-CSharp.dll'))){if(!(Test-Path -LiteralPath (Join-Path $target.source $required))){throw "Incomplete $($target.name) build: $required"}}}
-$clientAssembly=Join-Path $clientSourcePath 'SyntheticFront_Data/Managed/Assembly-CSharp.dll'
+foreach($target in $targets){
+    $dataName=[IO.Path]::GetFileNameWithoutExtension($target.exe)+'_Data'
+    $requiredFiles=@($target.exe,'UnityPlayer.dll')
+    if(Test-Path -LiteralPath (Join-Path $target.source 'CoreCLR') -PathType Container){
+        $target.assembly='Managed/Assembly-CSharp.dll'
+        $requiredFiles+='CoreCLR/native/coreclr.dll'
+    }else{
+        $target.assembly=$dataName+'/Managed/Assembly-CSharp.dll'
+    }
+    foreach($required in ($requiredFiles+$target.assembly)){
+        if(!(Test-Path -LiteralPath (Join-Path $target.source $required) -PathType Leaf)){throw "Incomplete $($target.name) build: $required"}
+    }
+}
+$clientAssembly=Join-Path $clientSourcePath ($targets[0].assembly)
 if([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($clientAssembly)).Contains('SurvivalSessionProbe')){throw 'The client contains opt-in session diagnostics; use the normal client build'}
 if($IncludeWeatherTrace -and ![Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($clientAssembly)).Contains('WeatherHistory')){throw 'Weather recording requires a WeatherTraceClient build'}
 $packageName='Playtest-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')
@@ -24,7 +36,7 @@ foreach($target in $targets){
     $destination=Join-Path $output $target.name;[IO.Directory]::CreateDirectory($destination)|Out-Null
     $dataName=[IO.Path]::GetFileNameWithoutExtension($target.exe)+'_Data'
     $runtimeDlls=@(Get-ChildItem -LiteralPath $target.source -Filter '*.dll' -File|ForEach-Object {$_.Name})
-    foreach($name in (@($target.exe,'UnityCrashHandler64.exe','MonoBleedingEdge','D3D12','survival-only','world-preset.example.json',$dataName)+$runtimeDlls)){$source=Join-Path $target.source $name;if(Test-Path -LiteralPath $source){Copy-Item -LiteralPath $source -Destination $destination -Recurse}}
+    foreach($name in (@($target.exe,'UnityCrashHandler64.exe','MonoBleedingEdge','CoreCLR','Managed','D3D12','survival-only','world-preset.example.json',$dataName)+$runtimeDlls)){$source=Join-Path $target.source $name;if(Test-Path -LiteralPath $source){Copy-Item -LiteralPath $source -Destination $destination -Recurse}}
     Copy-Item -LiteralPath (Join-Path $taskRoot 'Documentation/MULTIPLAYER_PLAYTEST.md') -Destination (Join-Path $destination 'README.md')
     Copy-Item -LiteralPath (Join-Path $taskRoot 'Documentation/SHARED_WORLD_PRESETS.md') -Destination $destination
     $validation=Join-Path $taskRoot 'Documentation/SURVIVAL_NATURE_VALIDATION.md'
@@ -47,7 +59,7 @@ foreach($target in $targets){
         # Large-world testing includes the test clock in its single launcher.
         # IncludeTestClock remains accepted for existing packaging commands.
     }
-    $assembly=Join-Path $destination ($dataName+'/Managed/Assembly-CSharp.dll')
+    $assembly=Join-Path $destination $target.assembly
     $manifest.artifacts+=@{name=$target.name;executable=$target.exe;assemblySha256=(Get-FileHash -LiteralPath $assembly -Algorithm SHA256).Hash;executableSha256=(Get-FileHash -LiteralPath (Join-Path $destination $target.exe) -Algorithm SHA256).Hash}
 }
 $manifest|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $output 'build-manifest.json') -Encoding utf8
