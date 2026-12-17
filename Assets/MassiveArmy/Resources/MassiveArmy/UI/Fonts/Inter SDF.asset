@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 19001, guid: 0000000000000000e000000000000000, type: 0}
   m_Name: Inter SDF
   m_EditorClassIdentifier: UnityEngine.dll::UnityEngine.TextCore.Text.FontAsset
-  m_Version: 1.1.0
+  m_Version: 1.2.0
   m_Material: {fileID: 2290933324312625075}
   m_SourceFontFileGUID: 1273bcae2473440439e09b32a3c69a2b
   m_ShowObsoleteProperties: 0
@@ -69,6 +69,7 @@ MonoBehaviour:
   m_IsMultiAtlasTexturesEnabled: 1
   m_GetFontFeatures: 1
   m_ClearDynamicDataOnBuild: 1
+  m_DynamicDataPersistence: 0
   m_AtlasWidth: 1024
   m_AtlasHeight: 1024
   m_AtlasPadding: 6
@@ -126,9 +127,9 @@ Texture2D:
     Hash: 00000000000000000000000000000000
   m_IsAlphaChannelOptional: 0
   serializedVersion: 4
-  m_Width: 1
-  m_Height: 1
-  m_CompleteImageSize: 1
+  m_Width: 0
+  m_Height: 0
+  m_CompleteImageSize: 0
   m_MipsStripped: 0
   m_TextureFormat: 1
   m_MipCount: 1
@@ -153,8 +154,8 @@ Texture2D:
   m_LightmapFormat: 0
   m_ColorSpace: 1
   m_PlatformBlob: 
-  image data: 1
-  _typelessdata: 00
+  image data: 0
+  _typelessdata: 
   m_StreamData:
     serializedVersion: 2
     offset: 0
