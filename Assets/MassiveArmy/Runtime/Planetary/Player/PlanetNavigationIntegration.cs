@@ -69,6 +69,8 @@ namespace MassiveArmy.Planetary
 
         internal void AnnounceNavigationArrival(string message) => world.SurvivalNotice = message;
         internal bool OpenNavigationTable() => navigationStation?.Begin() == true;
+        internal ShipNavigationStation.OpenSession CaptureNavigationTable() => navigationStation?.CaptureOpenSession();
+        internal void ResumeNavigationTable(ShipNavigationStation.OpenSession session) => navigationStation?.ResumeOpenSession(session);
         internal void CloseNavigationTable() => navigationStation?.Close();
         internal bool TickNavigationCamera() => navigationStation?.TickCamera() == true;
         internal bool NavigationObserverAboard => world.NetworkPresentation ? ReferenceEquals(world.ShipForValidation, this) :

@@ -73,9 +73,10 @@ namespace MassiveArmy.Industrial {
     [Serializable] public sealed class SurvivalRegistration {public SurvivalPlayerRecord player;public string worldId,instanceId;public int seed;}
     [Serializable] public sealed class SurvivalServerConfig {
         public string AuthenticationProfile(){using(var hash=System.Security.Cryptography.SHA256.Create())return "server_"+BitConverter.ToString(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(instanceId))).Replace("-","").Substring(0,23);}
-        public const int Protocol=14;public const string Content="survival-10";
+        public const int Protocol=14;public const string Content="survival-30";
         public bool hungerEnabled=true;
         public bool thirstEnabled=true;
+        public string[] adminPlayerIds=Array.Empty<string>();
         public bool allowTestTimeControls=false;public int testTimeScale=1;
         public static bool ValidTestTimeScale(long value)=>value==1||value==2||value==4||value==8;
         public static int AdjacentTestTimeScale(int value,int direction)=>direction>0?Math.Min(8,value*2):Math.Max(1,value/2);

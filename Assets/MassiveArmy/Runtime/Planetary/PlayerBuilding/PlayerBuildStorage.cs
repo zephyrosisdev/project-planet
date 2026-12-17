@@ -7,6 +7,19 @@ namespace MassiveArmy.Planetary {
     [Serializable] public sealed class PlayerBuildStorage {
         public List<PlayerBuildSite> playerBuildSites=new List<PlayerBuildSite>();
         public List<PlanetNavCoordinate> playerBuildLand=new List<PlanetNavCoordinate>();
+        public List<SurvivalSettlementClaim> settlementClaims=new List<SurvivalSettlementClaim>();
+        [NonSerialized] HashSet<ulong> claimIndex;
+        [NonSerialized] int indexedClaims=-1;
+        internal bool HasSettlementClaim(ulong id){
+            int count=settlementClaims?.Count??0;
+            if(count==0)return false;
+            if(claimIndex==null||indexedClaims!=count){
+                claimIndex??=new HashSet<ulong>();claimIndex.Clear();
+                foreach(var claim in settlementClaims)claimIndex.Add(claim.building);
+                indexedClaims=count;
+            }
+            return claimIndex.Contains(id);
+        }
         [NonSerialized] public HashSet<long> playerBuildLandIndex=new HashSet<long>();
     }
     public sealed partial class PlanetDevelopment {

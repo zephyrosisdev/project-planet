@@ -6,11 +6,12 @@ namespace MassiveArmy.Industrial {
  [Serializable] public sealed class SurvivalNatureFrame {public List<SurvivalNatureMove> moves=new List<SurvivalNatureMove>();}
  public sealed partial class IndustrialWorld {
   [NonSerialized,XmlIgnore] public Func<SurvivalNatureNode,FramePose,FramePose?> NatureProject;
+  [NonSerialized,XmlIgnore] public Func<FramePose,bool> NatureAnimalHomeBlocked;
   [NonSerialized,XmlIgnore] public Func<FramePose,FramePose,bool> NatureSight;
   [NonSerialized] Dictionary<long,SurvivalNatureNode> natureIndex;[NonSerialized] int natureIndexCount=-1;
   internal SurvivalNatureNode IndexedNature(long id){if(natureIndex==null||natureIndexCount!=natureNodes.Count){natureIndex=new Dictionary<long,SurvivalNatureNode>();foreach(var n in natureNodes)natureIndex.Add(n.id,n);natureIndexCount=natureNodes.Count;}return natureIndex.TryGetValue(id,out var node)?node:null;}
   internal List<SurvivalNatureFrame> PrepareNatureFrames(int count){
-   if(NatureProject==null)return null;var animals=new List<SurvivalNatureNode>();foreach(var n in natureNodes)if(SurvivalNatureCatalogue.Definitions[n.kind].animal)animals.Add(n.Copy());if(animals.Count==0)return null;
+   if(NatureProject==null)return null;var animals=new List<SurvivalNatureNode>();foreach(var n in natureNodes)if(SurvivalNatureCatalogue.Definitions[n.kind].animal&&NatureVisibility?.Invoke(n)!=false)animals.Add(n.Copy());if(animals.Count==0)return null;
    var frames=new List<SurvivalNatureFrame>(count);
    for(int step=0;step<count;step++){long at=tick+step+1;var frame=new SurvivalNatureFrame();
     foreach(var node in animals){var def=SurvivalNatureCatalogue.Definitions[node.kind];if(node.readyAt>0&&node.readyAt<=at){if(NatureRegrowBlocked(node)){node.readyAt=at+100;continue;}node.health=def.health;node.stage=0;node.pose=node.home;node.nextAttack=0;node.readyAt=0;}if(node.stage!=0||node.health<=0)continue;

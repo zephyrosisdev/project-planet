@@ -158,6 +158,9 @@ namespace MassiveArmy.Networking {
                 siteOffsets.Add(site.id,offset);
                 foreach(var module in site.modules)moduleOffsets.Add(module.id,offset);
             }
+            if(storage.settlementClaims!=null)
+                foreach(var claim in storage.settlementClaims)
+                    claim.anchor+=siteOffsets.TryGetValue(claim.site,out var offset)?offset:GroundOffset(record.body,claim.anchor);
             record.json=JsonUtility.ToJson(storage);
         }
 

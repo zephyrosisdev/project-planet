@@ -13,7 +13,8 @@ namespace MassiveArmy.Networking {
     }
     public sealed partial class SurvivalNetworkSession {
         PlayerBuildAuthority buildings;
-        PlayerBuildAuthority BuildingAuthority=>buildings??=new PlayerBuildAuthority(authority,body=>surfaces.GetValueOrDefault(body));
+        PlayerBuildAuthority BuildingAuthority=>buildings??=new PlayerBuildAuthority(authority,body=>surfaces.GetValueOrDefault(body))
+            {SettlementOverlap=IntersectsGeneratedSettlement};
         readonly Dictionary<int,string> publishedBuildJson=new Dictionary<int,string>();
         readonly Dictionary<int,List<(long id,FramePose pose,string json,double extent)>> publishedBuildings=new Dictionary<int,List<(long,FramePose,string,double)>>();
         readonly Dictionary<long,SurvivalBuildingPart> clientBuildings=new Dictionary<long,SurvivalBuildingPart>();
@@ -38,6 +39,7 @@ namespace MassiveArmy.Networking {
             }
         }
         void ReceiveBuildings(SurvivalSnapshot snapshot){
+            ReceiveSettlementClaims(snapshot);
             foreach(long id in snapshot.removed)if(clientBuildings.Remove(id,out var part)){dirtyBuildingChunks.Add((part.site,BuildingChunk(part.position)));clientBuildingBodies.Remove(id);}
             foreach(var entity in snapshot.changed)if(entity.kind=="building"){
                 var part=JsonUtility.FromJson<SurvivalBuildingPart>(entity.data);if(clientBuildings.TryGetValue(entity.id,out var old))dirtyBuildingChunks.Add((old.site,BuildingChunk(old.position)));
@@ -61,6 +63,8 @@ namespace MassiveArmy.Networking {
         void ClearBuildings(){ClearContacts();buildings=null;publishedBuildJson.Clear();publishedBuildings.Clear();clientBuildings.Clear();clientBuildingBodies.Clear();dirtyBuildingChunks.Clear();foreach(var go in buildingViews.Values)Destroy(go);foreach(var mesh in buildingMeshes.Values)Destroy(mesh);buildingViews.Clear();buildingMeshes.Clear();if(buildingMaterial!=null)Destroy(buildingMaterial);buildingMaterial=null;selectedBuilding=0;}
         void BuildingGUI(){
             networkUi.Space(12);networkUi.Label("SURFACE CONSTRUCTION · owner edits · 12 m reach");
+            if(clientWorld!=null&&clientWorld.TrySettlementPlot(new Double3(latest.self.pose.x,latest.self.pose.y,latest.self.pose.z),out _)&&
+                networkUi.Button("CLAIM NEARBY SETTLEMENT BUILDING"))Submit(new SurvivalAction{kind="settlement-claim"});
             networkUi.BeginHorizontal();if(networkUi.Button("Previous module"))buildKind=(PlayerModuleKind)(((int)buildKind+BuildingProfiles.Length-1)%BuildingProfiles.Length);networkUi.Label(buildKind.ToString());if(networkUi.Button("Next module"))buildKind=(PlayerModuleKind)(((int)buildKind+1)%BuildingProfiles.Length);networkUi.EndHorizontal();
             string cost="Cost: ";foreach(var stack in IndustrialCatalog.ModuleCost(buildKind.ToString()))cost+=stack.count+" "+stack.item+"  ";networkUi.Label(cost);
             if(networkUi.Button("ROTATE ("+(buildTurn*90)+"°)"))buildTurn=(buildTurn+1)%4;

@@ -5,27 +5,29 @@ namespace MassiveArmy.Planetary
     public sealed partial class PlanetSpacecraft
     {
         public bool FlightAssistEnabled {get;private set;}=true;
+        const float TerrainAssistAltitude=6000;
         double heldClearance=88;bool wasTerrainFlight;
         public double GroundClearance=>pose.position.Magnitude-SimulationDefinition.radius-Math.Max(surface.SampleHeight(Direction),SimulationDefinition.oceanHeight);
-        public void SetFlightAssistance(bool enabled){if(AutoFlightActive)return;if(enabled)StopOrbitalVelocityHold();FlightAssistEnabled=enabled;nextInstrumentReference=0;nextLandingRefresh=0;if(enabled){RotationLocked=false;heldClearance=Math.Max(60,GroundClearance);wasTerrainFlight=GroundClearance<6000;}nextOrbitRefresh=0;}
+        public void SetFlightAssistance(bool enabled){if(AutoFlightActive)return;if(enabled)StopOrbitalVelocityHold();FlightAssistEnabled=enabled;nextInstrumentReference=0;nextLandingRefresh=0;if(enabled){RotationLocked=false;heldClearance=Math.Max(60,GroundClearance);wasTerrainFlight=GroundClearance<TerrainAssistAltitude;}nextOrbitRefresh=0;}
         void IntegrateAssisted(float dt,Vector3 thrust,Vector3 turn,bool brake,bool boost){
-            var p=pose.position;var up=p.Float.normalized;
+            var p=pose.position;var up=PlanetPrecisionPolicy.Direction(p);
             FlightReference(out var referencePosition,out var referenceVelocity,out double referenceRadius,out _);
             bool foreignFrame=FlightGalaxy!=null&&instrumentPlanet!=FlightGalaxy.NodeFor(SimulationDefinition)&&referencePosition.Magnitude<referenceRadius*20;
             var frameVelocity=foreignFrame?pose.linearVelocity-referenceVelocity:new Double3();
-            bool lowFlight=!foreignFrame&&GroundClearance<6000;if(lowFlight&&!wasTerrainFlight)heldClearance=Math.Max(60,GroundClearance);wasTerrainFlight=lowFlight;
+            bool lowFlight=!foreignFrame&&GroundClearance<TerrainAssistAltitude;if(lowFlight&&!wasTerrainFlight)heldClearance=Math.Max(60,GroundClearance);wasTerrainFlight=lowFlight;
             angularVelocity=Vector3.MoveTowards(angularVelocity,turn*35,90*dt);pose.rotation=(pose.rotation*Quaternion.Euler(angularVelocity*dt)).normalized;
             if(lowFlight&&turn.sqrMagnitude<.001f){var f=pose.rotation*Vector3.forward;var upright=Vector3.ProjectOnPlane(up,f);if(upright.sqrMagnitude>.01f)pose.rotation=Quaternion.Slerp(pose.rotation,Quaternion.LookRotation(f,upright),1-Mathf.Exp(-2*dt));}
             float speed=simulationOnly?(boost?simulationLimits.assistBoost:simulationLimits.assistSpeed):(boost?360:120);Vector3 desired;
             if(lowFlight){var forward=pose.rotation*Vector3.forward;var tangent=Vector3.ProjectOnPlane(forward,up).normalized;var right=Vector3.ProjectOnPlane(pose.rotation*Vector3.right,up).normalized;
-                float climb=brake?0:thrust.y*60+Vector3.Dot(forward,up)*thrust.z*speed;heldClearance=Math.Max(60,heldClearance+climb*dt);
+                float climb=brake?0:Mathf.Abs(thrust.y)>.001f?thrust.y*(boost?120:60):Vector3.Dot(forward,up)*thrust.z*speed;
+                heldClearance=Math.Max(60,heldClearance+climb*dt);
                 desired=brake?Vector3.zero:tangent*thrust.z*speed+right*thrust.x*60;
-                var ahead=(p+new Double3(desired)*.75).Float.normalized;float terrain=Mathf.Max(Mathf.Max(surface.SampleHeight(up),surface.SampleHeight(ahead)),SimulationDefinition.oceanHeight);
+                var ahead=PlanetPrecisionPolicy.Direction(p+new Double3(desired)*.75);float terrain=Mathf.Max(Mathf.Max(surface.SampleHeight(up),surface.SampleHeight(ahead)),SimulationDefinition.oceanHeight);
                 double error=SimulationDefinition.radius+terrain+heldClearance-p.Magnitude;desired+=up*Mathf.Clamp((float)error*2,-100,100);
             }else desired=brake?Vector3.zero:pose.rotation*Vector3.ClampMagnitude(thrust,1)*speed;
             if(foreignFrame)desired+=frameVelocity.Float;
             if(!foreignFrame&&!lowFlight&&world?.Orbitals!=null){var station=world.Orbitals.Nearest(p,out double range);if(station!=null&&range<20000)desired+=station.Pose.linearVelocity.Float;}
-            var velocity=pose.linearVelocity+new Double3(Vector3.ClampMagnitude(desired-pose.linearVelocity.Float,(simulationOnly?(brake?simulationLimits.assistBraking:simulationLimits.assistAcceleration):(brake?160:80))*ShipThrustScale*dt));var next=p+velocity*dt;var nextUp=next.Float.normalized;
+            var velocity=pose.linearVelocity+new Double3(Vector3.ClampMagnitude(desired-pose.linearVelocity.Float,(simulationOnly?(brake?simulationLimits.assistBraking:simulationLimits.assistAcceleration):(brake?160:80))*ShipThrustScale*dt));var next=p+velocity*dt;var nextUp=PlanetPrecisionPolicy.Direction(next);
             double floor=SimulationDefinition.radius+Math.Max(surface.SampleHeight(nextUp),SimulationDefinition.oceanHeight)+(lowFlight?60:8);
             if(next.Magnitude<floor){next=new Double3(nextUp)*floor;float inward=Vector3.Dot(velocity.Float,nextUp);if(inward<0)velocity-=new Double3(nextUp)*inward;}
             if(lowFlight)pose.rotation=Quaternion.FromToRotation(up,nextUp)*pose.rotation;

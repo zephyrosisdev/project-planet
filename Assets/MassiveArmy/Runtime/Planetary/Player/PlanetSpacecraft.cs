@@ -72,7 +72,7 @@ namespace MassiveArmy.Planetary
                 if(GuideNavigation(dt,simulationEndTime,ref thrust,ref turn))return;
                 boost|=navigation.Active;
             }
-            if(IntegrateDocked(dt))return;if(AutoFlightActive){IntegrateAutoFlight(automaticFlightDt??dt);return;}if(Landed){pose.linearVelocity=new Double3();pose.angularVelocity=Vector3.zero;angularVelocity=Vector3.zero;shipFrame.Pose=pose;return;}if(cruise&&!brake&&IntegrateCruise(dt,turn))return;EndCruise();if(FlightAssistEnabled){IntegrateAssisted(dt,thrust,turn,brake,boost);return;}var p=pose.position;double radius=p.Magnitude;var up=p.Float.normalized;var velocity=pose.linearVelocity;
+            if(IntegrateDocked(dt))return;if(AutoFlightActive){if(brake&&!autoTakeoff&&!recallActive)CancelRecall("LANDING CANCELLED");else IntegrateAutoFlight(automaticFlightDt??dt);return;}if(Landed){pose.linearVelocity=new Double3();pose.angularVelocity=Vector3.zero;angularVelocity=Vector3.zero;shipFrame.Pose=pose;return;}if(cruise&&!brake&&IntegrateCruise(dt,turn))return;EndCruise();if(FlightAssistEnabled){IntegrateAssisted(dt,thrust,turn,brake,boost);return;}var p=pose.position;double radius=p.Magnitude;var up=p.Float.normalized;var velocity=pose.linearVelocity;
             if(RotationLocked){angularVelocity=Vector3.zero;if(!observationRotationLock)pose.rotation=LockedAttitude(p);}else{angularVelocity=Vector3.MoveTowards(angularVelocity,turn*35,70*dt);pose.rotation=(pose.rotation*Quaternion.Euler(angularVelocity*dt)).normalized;}
             // Navigation expresses its world-space guidance in the attitude it
             // sampled before steering this step. Keep the planned burn on course.

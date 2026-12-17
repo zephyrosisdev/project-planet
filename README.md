@@ -5,8 +5,9 @@ First person space survival prototype for Unity 6000.6.4f1 and HDRP 17.6.0.
 Open `Assets/Scenes/MassiveBattle.unity` and select **START SURVIVAL**, or play
 `Assets/Scenes/PlanetDevelopment.unity` directly. Survival starts on foot, with
 procedural planets, a pilotable ship, radial gravity, health, oxygen, hunger,
-thirst, and the personal inventory. Settlements, enemy factions, RTS armies,
-civilian/crime/economy simulation and legacy cargo vehicles are not created in this mode.
+thirst, and the personal inventory. New breathable survival worlds can generate
+[procedural settlements](Documentation/SURVIVAL_PLANETARY_SETTLEMENTS.md) with regional
+roads and modular buildings. Press **F2** for the settlement map.
 An offline [industrial prototype](Documentation/INDUSTRIAL_IMPLEMENTATION.md) adds
 paid survival construction, finite materials, growing piles, processing, belts,
 manufactured industrial vehicles and radiation. Use **F4** for its console.

@@ -5,7 +5,7 @@ using UnityEngine.Rendering;
 namespace MassiveArmy.Planetary
 {
     /// <summary>Bounded canonical terrain edits. No unit records or per-unit CPU work.</summary>
-    public sealed class PlanetTerrainEdits:IDisposable
+    public sealed partial class PlanetTerrainEdits:IDisposable
     {
         public const int Capacity=32,Grid=8;
         readonly PlanetDefinition definition;
@@ -16,17 +16,24 @@ namespace MassiveArmy.Planetary
         GraphicsBuffer DataBuffer(){if(editBuffer==null){editBuffer=new GraphicsBuffer(GraphicsBuffer.Target.Constant,450,16);editData=new Vector4[450];}if(bufferRevision!=Revision){Array.Copy(masks,0,editData,0,384);Array.Copy(craters,0,editData,384,32);Array.Copy(profiles,0,editData,416,32);Array.Copy(plateaus,0,editData,448,2);editBuffer.SetData(editData);bufferRevision=Revision;}return editBuffer;}
         public void Dispose(){editBuffer?.Dispose();editBuffer=null;editData=null;bufferRevision=-1;computes.Clear();materials.Clear();}
         public PlanetTerrainEdits(PlanetDefinition definition){this.definition=definition;}
-        public static float MountainWeight(PlanetDefinition d,Vector3 p){if(d.stampTerrain&&d.radius>=20000)return PlanetStampLibrary.Shared.Terrain(p,d).y;float s=(d.terrainSeed%1009)*.017f;float t=Mathf.Clamp01((Mathf.Sin(p.x*19+p.y*13+p.z*17+s)-.1f)/.7f);return t*t*(3-2*t);}
+        static float AnalyticMountainWeight(Vector3 p,float s){float t=Mathf.Clamp01((Mathf.Sin(p.x*19+p.y*13+p.z*17+s)-.1f)/.7f);return t*t*(3-2*t);}
+        public static float MountainWeight(PlanetDefinition d,Vector3 p)=>d.stampTerrain&&d.radius>=20000?PlanetStampLibrary.Shared.Terrain(p,d).y:AnalyticMountainWeight(p,(d.terrainSeed%1009)*.017f);
         // Directional fields have no cube-face seams. Physical wavelengths preserve local relief on large worlds.
         // Keep the compact-world fixtures' original field; the matching GPU expression lives in PlanetSurface.hlsl.
-        public static float BaseHeight(PlanetDefinition d,Vector3 direction){if(d.terrainHeight==0)return 0;var p=direction.normalized;float s=(d.terrainSeed%1009)*.017f;
+        public static float BaseHeight(PlanetDefinition d,Vector3 direction){
+            if(d.terrainHeight==0)return 0;
+            var p=direction.normalized;
+            return BaseHeight(p,d.terrainSeed,d.radius,d.terrainHeight,d.stampTerrain&&d.radius>=20000?PlanetStampLibrary.Shared.Terrain(p,d):(Vector2?)null);
+        }
+        internal static float BaseHeight(Vector3 p,int seed,float radius,float height,Vector2? stamp){
+            float s=(seed%1009)*.017f;
             float continent=Mathf.Sin(p.x*8+s)*Mathf.Sin(p.y*7-s)*Mathf.Cos(p.z*9+s);
-            if(d.radius<20000)return d.terrainHeight*(continent*.65f+Mathf.Sin(p.x*19+p.y*13+p.z*17+s)*.2f);
-            if(d.stampTerrain){var terrain=PlanetStampLibrary.Shared.Terrain(p,d);return d.terrainHeight*(continent*.30f-.06f+terrain.x*(.02f+terrain.y*.70f));}
-            float mountain=MountainWeight(d,p);
-            float ridge=Mathf.Sin((p.x+p.y*.63f+p.z*.37f)*(d.radius/1400)+s+continent*2);ridge=1-ridge*ridge;
-            float hill=Mathf.Sin((p.x*.31f-p.y*.8f+p.z)*(d.radius/700)+s);
-            return d.terrainHeight*(continent*.30f-.06f+mountain*ridge*ridge*.60f+(1-mountain)*hill*.008f);
+            if(radius<20000)return height*(continent*.65f+Mathf.Sin(p.x*19+p.y*13+p.z*17+s)*.2f);
+            if(stamp.HasValue){var terrain=stamp.Value;return height*(continent*.30f-.06f+terrain.x*(.02f+terrain.y*.70f));}
+            float mountain=AnalyticMountainWeight(p,s);
+            float ridge=Mathf.Sin((p.x+p.y*.63f+p.z*.37f)*(radius/1400)+s+continent*2);ridge=1-ridge*ridge;
+            float hill=Mathf.Sin((p.x*.31f-p.y*.8f+p.z)*(radius/700)+s);
+            return height*(continent*.30f-.06f+mountain*ridge*ridge*.60f+(1-mountain)*hill*.008f);
         }
         public static float ReliefCurvature(PlanetDefinition d)=>d.radius>=20000?Mathf.Abs(d.terrainHeight)*(.0000018f):80*Mathf.Abs(d.terrainHeight)/Mathf.Max(1,d.radius*d.radius);
         public void PrepareStartingAreas(Vector3 a,Vector3 b){plateauCount=2;for(int i=0;i<2;i++){var d=(i==0?a:b).normalized;plateaus[i]=new Vector4(d.x,d.y,d.z,Mathf.Max(definition.oceanHeight+35,BaseHeight(definition,d)));}Changed();}

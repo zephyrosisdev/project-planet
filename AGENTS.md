@@ -19,3 +19,14 @@ claim an unmeasured performance pass.
 The current delivery is a two-player playtest. The intended future 100-player
 single-instance goal remains unvalidated and its capacity matrix is deferred by
 the user. Cross-shard transfers and automatic provisioning remain future work.
+
+# Playtest build delivery
+
+Write Windows client and dedicated-server build outputs under the project's
+`Builds` directory, including when Unity runs from a temporary checkout.
+Deliver paired playtests as `Builds/Playtest-yyyyMMdd-HHmmss` using the UTC
+timestamp and the existing `Client` and `Server` layout. Use
+`Tools/PackageSurvivalPlaytest.ps1 -Zip` to produce the standard manifest,
+launchers, ZIPs and SHA-256 files. Keep existing dated playtests intact.
+When asked to rebuild both players, run the client and dedicated-server
+builds from the current source even if the changes affect only one player.

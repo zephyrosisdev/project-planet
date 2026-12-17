@@ -5,6 +5,7 @@
   "region": "",
   "environment": "production",
   "savePath": "",
+  "adminPlayerIds": [],
   "maxPlayers": 100,
   "tickRate": 30,
   "hungerEnabled": true,

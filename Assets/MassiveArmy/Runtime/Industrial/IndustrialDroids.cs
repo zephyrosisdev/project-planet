@@ -237,7 +237,7 @@ namespace MassiveArmy.Industrial
                     bool cargoLimited = false;
                     bool CanTarget(SurvivalNatureNode node)
                     {
-                        if (!Matches(node)) return false;
+                        if (!Matches(node)||!World.NatureAllowed(node)) return false;
                         if (!World.CanFitNatureUnit(SurvivalNatureCatalogue.Definitions[node.kind], droid.inventory))
                         {
                             cargoLimited = true;

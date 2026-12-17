@@ -43,6 +43,8 @@ namespace MassiveArmy.Industrial {
     }
     public sealed partial class IndustrialWorld {
         public List<SurvivalNatureNode> natureNodes=new List<SurvivalNatureNode>();public List<string> natureChunks=new List<string>();
+        [NonSerialized, System.Xml.Serialization.XmlIgnore] internal Func<SurvivalNatureNode,bool> NatureVisibility;
+        internal bool NatureAllowed(SurvivalNatureNode node)=>NatureVisibility?.Invoke(node)!=false;
         [NonSerialized] long nextNatureRegrowTick;
         internal void InvalidateNatureSchedule()=>nextNatureRegrowTick=0;
         [NonSerialized] HashSet<string> natureChunkIndex;[NonSerialized] int natureChunkCount=-1;
@@ -72,7 +74,7 @@ namespace MassiveArmy.Industrial {
 
         internal string PrepareNatureYield(SurvivalNatureNode node,SurvivalNatureDefinition definition,Inventory inventory,out Action apply,bool allowPartial=false){
             apply=null;
-            if(node.stage==2||definition.animal&&node.stage==0)return "Resource unavailable";
+            if(node.stage==2||!NatureAllowed(node)||definition.animal&&node.stage==0)return "Resource unavailable";
             double health=definition.animal?0:Math.Max(0,node.health-25);
             int units=definition.animal||definition.tool=="hand"?node.remaining:Math.Max(1,(int)Math.Ceiling(node.remaining*Math.Min(25,node.health)/Math.Max(1,node.health)));
             units=Math.Min(units,node.remaining);
@@ -108,7 +110,7 @@ namespace MassiveArmy.Industrial {
             return null;
         }
 
-        bool NatureRegrowBlocked(SurvivalNatureNode node){var definition=SurvivalNatureCatalogue.Definitions[node.kind];foreach(var actor in actors)if(actor.health>0&&(!actor.networkAbsent&&actor.pose.Distance(node.home)<definition.radius+1||actor.vehicleObstacleRadius>0&&actor.vehicleObstacle.Distance(node.home)<actor.vehicleObstacleRadius+definition.radius))return true;foreach(var machine in machines)if(machine.pose.frame==0&&machine.pose.Distance(node.home)<definition.radius+5)return true;if(multiplayer!=null)foreach(var ship in multiplayer.ships)if(ship.pose.Distance(node.home)<ship.collisionRadius+definition.radius)return true;foreach(var source in constructionSources)if(source.pose.frame==0&&source.pose.Distance(node.home)<definition.radius+8)return true;return false;}
+        bool NatureRegrowBlocked(SurvivalNatureNode node){var definition=SurvivalNatureCatalogue.Definitions[node.kind];if(definition.animal&&NatureAnimalHomeBlocked?.Invoke(node.home)==true)return true;foreach(var actor in actors)if(actor.health>0&&(!actor.networkAbsent&&actor.pose.Distance(node.home)<definition.radius+1||actor.vehicleObstacleRadius>0&&actor.vehicleObstacle.Distance(node.home)<actor.vehicleObstacleRadius+definition.radius))return true;foreach(var machine in machines)if(machine.pose.frame==0&&machine.pose.Distance(node.home)<definition.radius+5)return true;if(multiplayer!=null)foreach(var ship in multiplayer.ships)if(ship.pose.Distance(node.home)<ship.collisionRadius+definition.radius)return true;foreach(var source in constructionSources)if(source.pose.frame==0&&source.pose.Distance(node.home)<definition.radius+8)return true;return false;}
         internal void ValidateNature(){var ids=new HashSet<long>();foreach(var n in natureNodes){if(n==null||!ids.Add(n.id)||n.id<=0||n.id>=nextId||!SurvivalNatureCatalogue.Definitions.TryGetValue(n.kind,out var d)||n.stage<0||n.stage>2||n.health<0||n.health>d.health||n.remaining<0||n.remaining>d.supply||n.pose.frame!=0||n.home.frame!=0||n.pose.body<=0||n.pose.body!=n.home.body||!SurvivalServerConfig.Finite(n.health)||!SurvivalServerConfig.Finite(n.pose.x)||!SurvivalServerConfig.Finite(n.pose.y)||!SurvivalServerConfig.Finite(n.pose.z)||!SurvivalServerConfig.Finite(n.home.x)||!SurvivalServerConfig.Finite(n.home.y)||!SurvivalServerConfig.Finite(n.home.z))throw new InvalidDataException("Invalid persisted nature state");}var keys=new HashSet<string>();foreach(var key in natureChunks)if(string.IsNullOrEmpty(key)||key.Length>100||!keys.Add(key))throw new InvalidDataException("Invalid persisted nature chunk");}
         void RegrowNature(){if(nextNatureRegrowTick>tick)return;nextNatureRegrowTick=long.MaxValue;foreach(var node in natureNodes){if(node.readyAt>0&&tick>=node.readyAt){if(NatureRegrowBlocked(node)){node.readyAt=tick+100;nextNatureRegrowTick=Math.Min(nextNatureRegrowTick,node.readyAt);continue;}var d=SurvivalNatureCatalogue.Definitions[node.kind];node.stage=0;node.health=d.health;node.remaining=d.supply;node.pose=node.home;node.readyAt=node.nextAttack=0;}if(node.readyAt>0)nextNatureRegrowTick=Math.Min(nextNatureRegrowTick,node.readyAt);}}
     }

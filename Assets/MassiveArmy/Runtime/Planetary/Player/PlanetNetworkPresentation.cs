@@ -15,6 +15,7 @@ namespace MassiveArmy.Planetary {
         internal Double3 NetworkPresentedFeet=>networkFeet;
         internal void PresentNetworkObserver(SurvivalMotion state,bool snap,bool interpolated=false){
             if(!Ready||player==null||state.pose.body!=definition.bodyId)return;
+            networkTowerLift=state.ActiveTowerLift;
             // Anchor the camera and draw terrain against the same celestial sample.
             // SystemRuntime does not advance a separate client simulation clock.
             var canonical=System.Array.Find(SystemRuntime.Bodies,b=>b.bodyId==definition.bodyId);definition.position=canonical.position;definition.velocity=canonical.velocity;

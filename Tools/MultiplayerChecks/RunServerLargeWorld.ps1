@@ -64,6 +64,9 @@ try {
         $launch | Add-Member -NotePropertyName thirstEnabled -NotePropertyValue $false -Force
     }
 
+    if($sourceExists){
+        $launch | Add-Member -NotePropertyName adminPlayerIds -NotePropertyValue $settings.adminPlayerIds -Force
+    }
     $launch | Add-Member -NotePropertyName allowTestTimeControls -NotePropertyValue $true -Force
     $launch | Add-Member -NotePropertyName testTimeScale -NotePropertyValue 1 -Force
     if($Multiplier -eq 100 -and $null -eq $launch.PSObject.Properties['terrainReliefMultiplier']){

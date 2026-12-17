@@ -7,18 +7,21 @@ using UnityEngine.InputSystem;
 namespace MassiveArmy.Networking {
     public sealed partial class SurvivalNetworkSession {
         bool inventoryOpen,industryOpen,networkMenu;Vector2 inventoryScroll,craftScroll;double nextGather;
-        internal bool ClientMenuOpen=>clientNavigationCraft?.NavigationTableOpen==true||droidMenuOpen||inventoryOpen||industryOpen||networkMenu||campMenuOpen||latest?.self!=null&&latest.self.health<=0;
+        internal bool ClientMenuOpen=>pendingNavigationTable!=null||clientNavigationCraft?.NavigationTableOpen==true||droidMenuOpen||inventoryOpen||industryOpen||networkMenu||campMenuOpen||latest?.self!=null&&latest.self.health<=0;
         internal bool NetworkMenuOpen=>networkMenu;
         PersonalItemCatalogue serverItems;
         FramePose? spawnPose;
+        FramePose? pendingResourceSpawn;
         void SeedResources(FramePose spawn){
             var surface=surfaces[spawn.body];var focus=PlanetPrecisionPolicy.Direction(new Double3(spawn.x,spawn.y,spawn.z));
+            if(!TryAuthorityRoadReservation(surface.Definition,out var roads)){pendingResourceSpawn=spawn;return;}
+            pendingResourceSpawn=null;
             for(int n=0;n<6;n++){
                 string resource=n==3?"stone":n==4?"fuel":n==5?"water":"paydirt";
                 if(authority.World.deposits.Exists(d=>d.pose.body==spawn.body&&(n<3?d.resource==resource&&((n==0&&d.remaining.iron>0)||(n==1&&d.remaining.copper>0)||(n==2&&d.remaining.radioactive>0)):d.resource==resource)))continue;
                 for(int attempt=0;attempt<64;attempt++){
                     var p=PlanetIndustry.DepositPosition(surface,focus,n,Config.seed,attempt);var pose=new FramePose{body=spawn.body,x=p.x,y=p.y,z=p.z};
-                    if(surface.SampleHeight(p)<surface.Definition.oceanHeight+.2||authority.World.deposits.Exists(d=>d.pose.Distance(pose)<80))continue;
+                    if(surface.SampleHeight(p)<surface.Definition.oceanHeight+.2||roads?.Covers(p,8)==true||authority.World.deposits.Exists(d=>d.pose.Distance(pose)<80))continue;
                     authority.SeedSurfaceDeposit(new SurfaceDeposit{layoutVersion=1,pose=pose,resource=resource,remaining=new MaterialLot{litres=50000,iron=n==0?10000:0,copper=n==1?10000:0,radioactive=n==2?5000:0,activity=n==2?25000:0}});break;
                 }
             }
@@ -42,7 +45,7 @@ namespace MassiveArmy.Networking {
         void GameplayInput(){
             if(!Online||latest?.self==null||blueprintWheelOpen||blueprintCancelFrame==Time.frameCount||ChatInputCaptured||!Application.isFocused)return;
             var keys=Keyboard.current;if(keys==null)return;
-            if(latest.self.health<=0||clientNavigationCraft?.NavigationTableOpen==true)return;
+            if(latest.self.health<=0||pendingNavigationTable!=null||clientNavigationCraft?.NavigationTableOpen==true)return;
             if(CraftingTextCaptured){if(keys.escapeKey.wasPressedThisFrame){industryOpen=campMenuOpen=false;UpdateNetworkCursor();}return;}
             if(!ClientMenuOpen&&Config.allowTestTimeControls){if(keys.numpadPlusKey.wasPressedThisFrame)Submit(new SurvivalAction{kind="test-time-scale",count=SurvivalServerConfig.AdjacentTestTimeScale(Config.testTimeScale,1)});else if(keys.numpadMinusKey.wasPressedThisFrame)Submit(new SurvivalAction{kind="test-time-scale",count=SurvivalServerConfig.AdjacentTestTimeScale(Config.testTimeScale,-1)});}
             DroidMenuInput(keys);
@@ -52,6 +55,7 @@ namespace MassiveArmy.Networking {
             if(keys.f4Key.wasPressedThisFrame){droidMenuOpen=false;campMenuOpen=false;industryOpen=!industryOpen;industryTools=false;inventoryOpen=networkMenu=false;UpdateNetworkCursor();}
             if(keys.escapeKey.wasPressedThisFrame&&droidMenuOpen){droidMenuOpen=false;UpdateNetworkCursor();return;}
             if(keys.escapeKey.wasPressedThisFrame){if(placingMachine!=null){placingMachine=null;placementPose=null;return;}if(inventoryOpen||industryOpen||campMenuOpen){inventoryOpen=industryOpen=campMenuOpen=false;}else networkMenu=!networkMenu;UpdateNetworkCursor();}
+            if(ClientTowerLiftInput(keys))return;
             if(!ClientMenuOpen&&keys.fKey.wasPressedThisFrame){
                 if(predicted?.vehicle!=null)Submit(new SurvivalAction{kind="exit-driver"});
                 else if(predicted?.ship!=null){if(latest.vitals.controlledShip!=0)Submit(new SurvivalAction{kind="leave-pilot"});else {if(TryOpenClientNavigation())return;var interaction=InteriorInteraction();if(interaction!=null)Submit(interaction);}}

@@ -24,6 +24,7 @@ namespace MassiveArmy
 
         readonly RtsUiController ui;
         readonly Func<string, string> execute;
+        readonly bool multiplayer;
         readonly Queue<string> lines = new Queue<string>();
         VisualElement panel;
         ScrollView scroll;
@@ -36,10 +37,11 @@ namespace MassiveArmy
         internal SurvivalConsole(Transform parent, Func<string, string> execute, bool multiplayer = false)
         {
             this.execute = execute;
+            this.multiplayer = multiplayer;
             ui = new RtsUiController(parent, Build, () => { }, () => false);
             ui.SetSortOrder(100);
             ui.Attach();
-            Write("god  |  give item \"item name\" \"amount\"  |  whoami" + (multiplayer ? "  |  world save" : ""));
+            Write("god  |  give item \"item name\" \"amount\"  |  whoami" + (multiplayer ? "  |  whoami copy  |  world save" : ""));
         }
 
         void Build(VisualElement root)
@@ -59,15 +61,33 @@ namespace MassiveArmy
             root.Add(panel);
             var title = new Label("Console");
             title.style.color = Color.white;
-            panel.Add(title);
+            var header = new VisualElement();
+            header.style.flexDirection = FlexDirection.Row;
+            header.style.justifyContent = Justify.SpaceBetween;
+            header.Add(title);
+            if (multiplayer)
+            {
+                var copy = new Button(() => { Write(execute("whoami copy")); Focus(); }) { text = "Copy Player ID" };
+                copy.style.color = Color.white;
+                copy.style.backgroundColor = new Color(.08f, .12f, .17f);
+                header.Add(copy);
+            }
+            panel.Add(header);
             scroll = new ScrollView();
             scroll.style.flexGrow = 1;
             panel.Add(scroll);
-            output = new Label { enableRichText = false };
+            output = new Label { enableRichText = false, focusable = true };
             output.style.color = Color.white;
             output.style.whiteSpace = WhiteSpace.Normal;
+            output.selection.isSelectable = true;
             scroll.Add(output);
             entry = new TextField { maxLength = MaxCommandLength };
+            entry.style.color = Color.white;
+            var input = entry.Q<VisualElement>(className: TextField.inputUssClassName);
+            input.style.color = Color.white;
+            input.style.backgroundColor = new Color(.08f, .12f, .17f);
+            entry.textSelection.cursorColor = Color.white;
+            entry.textSelection.selectionColor = new Color(.23f, .43f, .65f);
             panel.Add(entry);
             entry.RegisterCallback<KeyDownEvent>(e =>
             {
@@ -242,7 +262,15 @@ namespace MassiveArmy.Networking
 
         string SubmitConsole(string command)
         {
-            if (SurvivalConsole.Is(command, "whoami")) return "Player ID: " + services?.ConsolePlayerId;
+            bool copyId = SurvivalConsole.Is(command, "whoami copy");
+            if (copyId || SurvivalConsole.Is(command, "whoami"))
+            {
+                string id = services?.ConsolePlayerId;
+                if (string.IsNullOrEmpty(id)) return "Player ID is unavailable";
+                if (!copyId) return "Player ID: " + id;
+                GUIUtility.systemCopyBuffer = id;
+                return "Player ID copied";
+            }
             if (latest?.self?.health <= 0 && !SurvivalConsole.Is(command, "world save")) return "Respawn before using cheats";
             if (consoleRequests.Count >= 16) return "Waiting for server replies";
             var action = new SurvivalAction { kind = "console", item = command };
@@ -263,6 +291,8 @@ namespace MassiveArmy.Networking
             if (consoleAdmins == null)
             {
                 consoleAdmins = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var id in Config?.adminPlayerIds ?? Array.Empty<string>())
+                    if (!string.IsNullOrWhiteSpace(id)) consoleAdmins.Add(id.Trim());
                 var configured = Environment.GetEnvironmentVariable("SURVIVAL_CONSOLE_ADMINS") ?? "";
                 foreach (var id in configured.Split(','))
                     if (!string.IsNullOrWhiteSpace(id)) consoleAdmins.Add(id.Trim());

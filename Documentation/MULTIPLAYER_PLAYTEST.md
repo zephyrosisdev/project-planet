@@ -1,9 +1,9 @@
 # Two-player playtest
 
 Run one dedicated server and one client per person. The server can run on either
-player's PC alongside their client. Both PCs need the same protocol-13 build.
+player's PC alongside their client. Use a matching protocol-14 client and server from the same playtest package.
 
-The EVA/camps update uses content `survival-6`; update both clients and the server.
+The settlement collision pooling update uses content `survival-30`. Update both clients and the server.
 It loads server save versions 1–4 and writes version 4 to preserve
 EVA movement as well as in-flight recall jobs. Back up your server save before first starting this build;
 older servers refuse the upgraded save.
@@ -227,6 +227,11 @@ and repeated ship physics JSON is cached to reduce client work.
 
 ## Orbit hold and compass correction
 
+The cockpit reports the warp cutoff and landing limits as you approach the
+surface. If the hull is skimming the terrain with the gear retracted, **Space**
+can start an assisted landing at a clear, level site. The approach lifts away
+from the terrain before settling and still checks landing speed and obstacles.
+
 Press N once while piloting in planetary orbital space to enable orbit hold;
 press N again to turn it off. Shift boosts the bounded thruster correction.
 Manual translation, braking, warp, landing or docking cancels hold. Orbit hold
@@ -308,17 +313,23 @@ backtick or Escape to close it. Commands are case-insensitive.
 - `god` toggles invulnerability and heals the character when enabled.
 - `give item "stone axe" "1"` adds a known item to your own inventory. Item IDs
   such as `stone-axe` are also accepted. Inventory capacity still applies.
-- `whoami` shows your authenticated player ID in multiplayer.
+- `whoami` shows your authenticated player ID in multiplayer. Click **Copy Player ID** or run `whoami copy` to copy it.
 - `world save` starts a multiplayer world checkpoint. The server log confirms completion.
 
-Single Player permits both cheats. To enable server console commands for selected multiplayer
-players, copy their IDs from `whoami` and start the server from the same
-PowerShell window where you set the environment variable:
+Single Player permits both cheats. For multiplayer, copy the authenticated IDs
+from the in-game console, add them to `adminPlayerIds` in the server's
+`server.json`, and restart the server. For one or more admins, use a JSON array
+of ID strings.
 
-```powershell
-$env:SURVIVAL_CONSOLE_ADMINS = 'your-player-id,second-player-id'
-.\RunServer.bat
+```json
+"adminPlayerIds": ["your-player-id", "second-player-id"]
 ```
+
+Both bundled launchers read the list from `server.json` on every launch and copy
+it into the generated large-world configuration. The
+`SURVIVAL_CONSOLE_ADMINS` environment variable also grants access to its listed
+IDs. To revoke access, remove the ID from every source where it appears and
+restart the server.
 
 Multiplayer god mode ends on disconnect. Single Player god mode ends when
 the save is closed. It protects health while the survival meters continue
@@ -328,6 +339,8 @@ The dedicated server creates its initial checkpoint when the world is first
 created. After that, checkpoints run every real-time hour or on `world save`.
 A manual save restarts the hourly timer. The recovery journal records changes
 between checkpoints, including on player disconnect and server shutdown.
+
+New multiplayer survivors start on dry land outside a settlement when a clear site is available. Existing survivors can choose **Near a settlement** on the respawn screen. Home and player-placed respawn points remain available.
 
 ## Ship droids and cargo
 
