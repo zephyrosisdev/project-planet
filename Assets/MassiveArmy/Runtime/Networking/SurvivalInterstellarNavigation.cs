@@ -9,6 +9,8 @@ namespace MassiveArmy.Networking
     public sealed partial class SurvivalNetworkSession
     {
         PlanetSpacecraft clientNavigationCraft;
+        long clientNavigationShip;
+        NavigationHandoff pendingNavigationTable;
         readonly List<string> clientSurvey = new List<string>();
         long clientSurveyTick = -1;
         internal List<string> NavigationSurvey => latest?.vitals?.navigationSurvey;
@@ -30,8 +32,53 @@ namespace MassiveArmy.Networking
             && clientNavigationCraft.NavigationTableAimed(clientWorld.View.transform.position, clientWorld.View.transform.forward, 3.5f)
             && clientNavigationCraft.OpenNavigationTable();
 
+        sealed class NavigationHandoff
+        {
+            internal readonly int Body;
+            internal readonly long Ship;
+            internal readonly ShipNavigationStation.OpenSession Table;
+
+            internal NavigationHandoff(int body,long ship,ShipNavigationStation.OpenSession table)
+            {
+                Body=body;
+                Ship=ship;
+                Table=table;
+            }
+
+            internal bool CanResume(SurvivalSnapshot snapshot) =>
+                snapshot?.self?.health>0 && snapshot.vitals?.controlledShip==0 &&
+                snapshot.motion is { interior: true, vehicle: null } motion && motion.pose.body==Body &&
+                motion.ship?.entity==Ship && motion.ship.pose.body==Body;
+        }
+
+        void CaptureClientNavigation(int destination)
+        {
+            var table=clientNavigationCraft?.CaptureNavigationTable();
+            if(table!=null)pendingNavigationTable=new NavigationHandoff(destination,clientNavigationShip,table);
+            else if(pendingNavigationTable!=null)
+                pendingNavigationTable=new NavigationHandoff(destination,pendingNavigationTable.Ship,pendingNavigationTable.Table);
+        }
+
+        bool DismissPendingNavigation()
+        {
+            if(pendingNavigationTable==null || !Application.isFocused ||
+                UnityEngine.InputSystem.Keyboard.current?.escapeKey.wasPressedThisFrame!=true) return false;
+            pendingNavigationTable=null;
+            return true;
+        }
+
         void PresentClientNavigation()
         {
+            if(pendingNavigationTable is NavigationHandoff handoff && latest?.motion?.pose.body==handoff.Body &&
+                clientWorld.definition.bodyId==handoff.Body)
+            {
+                if(!handoff.CanResume(latest))pendingNavigationTable=null;
+                else if(clientNavigationCraft?.HasNavigationTable==true && clientNavigationShip==handoff.Ship)
+                {
+                    pendingNavigationTable=null;
+                    clientNavigationCraft.ResumeNavigationTable(handoff.Table);
+                }
+            }
             if (clientNavigationCraft == null) return;
             if (latest.self.health <= 0) clientNavigationCraft.CloseNavigationTable();
             else if (clientNavigationCraft.TickNavigationCamera()) clientNavigationCraft.Rebase();

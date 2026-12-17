@@ -70,18 +70,50 @@ namespace MassiveArmy.Planetary
             return new CornerRecord{u=new Vector4(right.x,right.y,right.z,-Vector3.Dot(center,right)),v=new Vector4(up.x,up.y,up.z,-Vector3.Dot(center,up)),appearance=new Vector4(slice,def.heightGain,def.heightOffset,MountainMask(c.normalized,seed))};
         }
         static float MountainMask(Vector3 p,int seed){float s=(seed%1009)*.017f;var q=p*3.1f+new Vector3(s,s*.37f,-s*.61f);float n=PlanetClimate.Noise(q);float t=Mathf.Clamp01((n-.44f)/.28f);return t*t*(3-2*t);}
-        float Sample(int slice,float u,float v){float x=Mathf.Clamp(u*Resolution-.5f,0,Resolution-1),y=Mathf.Clamp(v*Resolution-.5f,0,Resolution-1);int ix=(int)x,iy=(int)y,nx=Math.Min(ix+1,Resolution-1),ny=Math.Min(iy+1,Resolution-1),offset=slice*Resolution*Resolution;
+        static float Sample(ushort[] heights,int slice,float u,float v){float x=Mathf.Clamp(u*Resolution-.5f,0,Resolution-1),y=Mathf.Clamp(v*Resolution-.5f,0,Resolution-1);int ix=(int)x,iy=(int)y,nx=Math.Min(ix+1,Resolution-1),ny=Math.Min(iy+1,Resolution-1),offset=slice*Resolution*Resolution;
             float a=Mathf.Lerp(heights[offset+iy*Resolution+ix],heights[offset+iy*Resolution+nx],x-ix),b=Mathf.Lerp(heights[offset+ny*Resolution+ix],heights[offset+ny*Resolution+nx],x-ix);return Mathf.Lerp(a,b,y-iy)/65535f;
         }
-        float Corner(Vector3 p,CornerRecord c){float u=Vector3.Dot(p,(Vector3)c.u)+c.u.w,v=Vector3.Dot(p,(Vector3)c.v)+c.v.w;float edge=Mathf.Clamp01((.5f-Mathf.Max(Mathf.Abs(u),Mathf.Abs(v)))*10);edge=edge*edge*(3-2*edge);return (Sample((int)c.appearance.x,u+.5f,v+.5f)*c.appearance.y+c.appearance.z)*edge;}
-        Vector2 Terrain(Vector3 p,int seed,Field field){Initialize();CubeSphere.Project(p,out var face,out var uv);var q=(uv+Vector2.one)*(Grid*.5f);int x=Math.Min(Grid-1,Mathf.FloorToInt(q.x)),y=Math.Min(Grid-1,Mathf.FloorToInt(q.y));float a=q.x-x,b=q.y-y;a=a*a*(3-2*a);b=b*b*(3-2*b);
-            CornerRecord At(int px,int py)=>field!=null?field.corners[((int)face*Points+py)*Points+px]:MakeCorner((int)face,px,py,seed);
-            var c00=At(x,y);var c10=At(x+1,y);var c01=At(x,y+1);var c11=At(x+1,y+1);
-            return new Vector2(Mathf.Lerp(Mathf.Lerp(Corner(p,c00),Corner(p,c10),a),Mathf.Lerp(Corner(p,c01),Corner(p,c11),a),b),Mathf.Lerp(Mathf.Lerp(c00.appearance.w,c10.appearance.w,a),Mathf.Lerp(c01.appearance.w,c11.appearance.w,a),b));
+        static float Corner(ushort[] heights,Vector3 p,CornerRecord c){float u=Vector3.Dot(p,(Vector3)c.u)+c.u.w,v=Vector3.Dot(p,(Vector3)c.v)+c.v.w;float edge=Mathf.Clamp01((.5f-Mathf.Max(Mathf.Abs(u),Mathf.Abs(v)))*10);edge=edge*edge*(3-2*edge);return (Sample(heights,(int)c.appearance.x,u+.5f,v+.5f)*c.appearance.y+c.appearance.z)*edge;}
+        static void Locate(Vector3 direction,out CubeFace face,out int x,out int y,out float a,out float b)
+        {
+            CubeSphere.Project(direction,out face,out var uv);
+            var q=(uv+Vector2.one)*(Grid*.5f);
+            x=Math.Min(Grid-1,Mathf.FloorToInt(q.x));
+            y=Math.Min(Grid-1,Mathf.FloorToInt(q.y));
+            a=q.x-x;b=q.y-y;a=a*a*(3-2*a);b=b*b*(3-2*b);
         }
-        public Vector2 Terrain(Vector3 p,PlanetDefinition definition)=>Terrain(p,definition.terrainSeed,GetField(definition));
+        static Vector2 Interpolate(ushort[] heights,Vector3 p,float a,float b,CornerRecord c00,CornerRecord c10,CornerRecord c01,CornerRecord c11)
+        {
+            return new Vector2(Mathf.Lerp(Mathf.Lerp(Corner(heights,p,c00),Corner(heights,p,c10),a),Mathf.Lerp(Corner(heights,p,c01),Corner(heights,p,c11),a),b),Mathf.Lerp(Mathf.Lerp(c00.appearance.w,c10.appearance.w,a),Mathf.Lerp(c01.appearance.w,c11.appearance.w,a),b));
+        }
+        internal readonly struct CpuField
+        {
+            readonly ushort[] heights;
+            readonly CornerRecord[] corners;
+            internal bool Present=>corners!=null;
+            internal CpuField(ushort[] heights,CornerRecord[] corners){this.heights=heights;this.corners=corners;}
+            internal Vector2 Sample(Vector3 p)
+            {
+                Locate(p,out var face,out int x,out int y,out float a,out float b);
+                int start=((int)face*Points+y)*Points+x;
+                return Interpolate(heights,p,a,b,corners[start],corners[start+1],corners[start+Points],corners[start+Points+1]);
+            }
+        }
+        // Managed arrays are filled once. Captures share them and can outlive GPU field disposal.
+        internal CpuField CaptureCpuField(PlanetDefinition definition)
+        {
+            var field=GetField(definition);
+            return new CpuField(heights,field.corners);
+        }
+        public Vector2 Terrain(Vector3 p,PlanetDefinition definition)=>CaptureCpuField(definition).Sample(p);
         public float Height(Vector3 p,PlanetDefinition definition)=>Terrain(p,definition).x;
-        public float Height(Vector3 p,int seed)=>Terrain(p,seed,null).x;
+        public float Height(Vector3 p,int seed)
+        {
+            Initialize();
+            Locate(p,out var face,out int x,out int y,out float a,out float b);
+            return Interpolate(heights,p,a,b,MakeCorner((int)face,x,y,seed),MakeCorner((int)face,x+1,y,seed),
+                MakeCorner((int)face,x,y+1,seed),MakeCorner((int)face,x+1,y+1,seed)).x;
+        }
         void OnDisable(){if(texture!=null)ArmyLifetime.Destroy(texture);if(fallbackTexture!=null)ArmyLifetime.Destroy(fallbackTexture);fallbackBuffer?.Dispose();fallbackBuffer=null;texture=null;fallbackTexture=null;heights=null;}
     }
 }

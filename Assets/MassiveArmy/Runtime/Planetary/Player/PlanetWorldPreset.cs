@@ -26,6 +26,7 @@ namespace MassiveArmy.Planetary {
             else {
                 float scale=systemSizeMultiplier;string multiplier=Argument("-planet-size-multiplier");if(multiplier!=null&&!float.TryParse(multiplier,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out scale))throw new ArgumentException("Invalid planet size multiplier");
                 var preset=Argument("-world-preset") is string path?SurvivalWorldPreset.Load(Path.GetFullPath(path)):worldPreset.Capture();
+                if(saved.actors.Count>0)preset=preset.ForLegacyOccupiedWorld();
                 pendingPresetUniverse=SurvivalUniverse.CreateFromPreset(worldId,"offline",terrainSeed,preset,scale);
                 if(saved.actors.Count>0)Debug.LogWarning("This legacy offline save has no recorded universe definition. Capturing the current generation settings on first use; saved object coordinates are not rescaled.");
             }

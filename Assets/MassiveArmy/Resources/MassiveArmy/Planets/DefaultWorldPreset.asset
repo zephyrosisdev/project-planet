@@ -13,6 +13,7 @@ MonoBehaviour:
   m_Name: DefaultWorldPreset
   m_EditorClassIdentifier:
   presetId: default-survival
-  revision: 1
+  revision: 6
+  useSeededBuildingCatalogue: 1
   homePlanet: {fileID: 11400000, guid: 58b16eef0a36453198d093c43ca067e6, type: 2}
   system: {fileID: 11400000, guid: 0a963882f2e64733a1cdf92e1c02fdb0, type: 2}

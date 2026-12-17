@@ -26,6 +26,8 @@ namespace MassiveArmy.Networking {
             static bool Separated(ReadOnlySpan<Vector3> a,ReadOnlySpan<Vector3> b,Vector3 axis){float length=axis.magnitude;if(length<.000001f)return false;axis/=length;float amin=float.MaxValue,amax=float.MinValue,bmin=float.MaxValue,bmax=float.MinValue;foreach(var p in a){float n=Vector3.Dot(p,axis);amin=Math.Min(amin,n);amax=Math.Max(amax,n);}foreach(var p in b){float n=Vector3.Dot(p,axis);bmin=Math.Min(bmin,n);bmax=Math.Max(bmax,n);}return Math.Min(amax,bmax)-Math.Max(amin,bmin)<=.001f;}
         }
         readonly Dictionary<long,Shape> shapes=new Dictionary<long,Shape>();
+        SurvivalContacts procedural;
+        internal void UseProceduralShapes(SurvivalContacts value)=>procedural=value;
         readonly Dictionary<(int body,long x,long y,long z),HashSet<long>> cells=new Dictionary<(int,long,long,long),HashSet<long>>();
         readonly Dictionary<long,List<(int,long,long,long)>> occupied=new Dictionary<long,List<(int,long,long,long)>>();
         readonly HashSet<long> candidates=new HashSet<long>();readonly List<Shape> near=new List<Shape>();readonly List<long> ordered=new List<long>();
@@ -38,10 +40,17 @@ namespace MassiveArmy.Networking {
         }
         internal void Clear(){shapes.Clear();cells.Clear();occupied.Clear();near.Clear();candidates.Clear();}
         void Query(int body,Double3 from,Double3 to,double margin=3){candidates.Clear();near.Clear();
-            if((to-from).Magnitude>Cell*2){QueryRay(body,from,to,(int)Math.Ceiling(margin/Cell));return;}
+            if((to-from).Magnitude>Cell*2){QueryRay(body,from,to,(int)Math.Ceiling(margin/Cell));AppendProcedural(body,from,to,margin);return;}
             for(long x=(long)Math.Floor((Math.Min(from.x,to.x)-margin)/Cell);x<=(long)Math.Floor((Math.Max(from.x,to.x)+margin)/Cell);x++)for(long y=(long)Math.Floor((Math.Min(from.y,to.y)-margin)/Cell);y<=(long)Math.Floor((Math.Max(from.y,to.y)+margin)/Cell);y++)for(long z=(long)Math.Floor((Math.Min(from.z,to.z)-margin)/Cell);z<=(long)Math.Floor((Math.Max(from.z,to.z)+margin)/Cell);z++)if(cells.TryGetValue((body,x,y,z),out var bucket))foreach(long id in bucket)candidates.Add(id);
             // Stable order keeps replay independent of dictionary insertion history.
             ordered.Clear();ordered.AddRange(candidates);ordered.Sort();foreach(long id in ordered)near.Add(shapes[id]);
+            AppendProcedural(body,from,to,margin);
+        }
+        void AppendProcedural(int body,Double3 from,Double3 to,double margin)
+        {
+            if(procedural==null)return;
+            procedural.Query(body,from,to,margin);
+            near.AddRange(procedural.near);
         }
         // Traverse only cells touched by the ray. Long weapon rays must not
         // query the entire three-dimensional bounding cube between endpoints.
@@ -170,25 +179,35 @@ namespace MassiveArmy.Networking {
         void ReceiveContacts(SurvivalSnapshot snapshot){ReceiveCamps(snapshot);ReceiveNature(snapshot);foreach(long id in snapshot.removed)clientContacts.Remove(id);foreach(var entity in snapshot.changed){if(entity.kind=="building"&&clientBuildings.TryGetValue(entity.id,out var part))clientContacts.Put(BuildingShape(entity.pose.body,part.Site(),part.Record(),BuildingProfiles[(int)part.kind]));else if(entity.kind=="machine"&&clientMachines.TryGetValue(entity.id/8,out var machine)){if(machine.pose.frame==0&&!machine.integratedLogistics)PutMachineContact(clientContacts,machine);else clientContacts.Remove(entity.id);}}}
         static void KeepFeetAboveTerrain(SurvivalMotion motion,PlanetSurface surface){
             var point=SurvivalVehicleSimulation.Position(motion.pose);
-            var floor=surface.ProjectToSurface(point,.05);
+            var floor=point*((surface.WalkingFloor(point)+.05)/Math.Max(1,point.Magnitude));
             if(point.Magnitude>=floor.Magnitude-1e-7)return;
             motion.pose.x=floor.x;motion.pose.y=floor.y;motion.pose.z=floor.z;
             motion.grounded=true;
             motion.verticalSpeed=0;
         }
         void StepWalking(SurvivalMotion motion,SurvivalInput input,PlanetSurface surface,float dt,double speed,bool server){
+            if(StepTowerLift(motion,input,dt))return;
             var previous=motion.pose;
             bool grounded=motion.grounded;
             if(motion.eva)StepEva(motion,input,surface,dt);
             else SurvivalMovement.Step(motion,input,surface,dt,speed,Config.walkAcceleration,Config.walkBraking);
             var terrainPose=motion.pose;
-            (server?serverContacts:clientContacts).Resolve(motion,previous,grounded);
+            var contacts=server?serverContacts:clientContacts;
+            PrepareSettlementContacts(motion.actor,motion.pose,surface,server,contacts);
+            try{contacts.Resolve(motion,previous,grounded);}
+            finally{contacts.UseProceduralShapes(null);}
             ResolveExteriorRamps(motion,previous,grounded,server);
             if(motion.eva&&!server)ResolvePredictedEvaContacts(motion,previous,surface,dt);
             // Contact slides and ramp overlap recovery can move feet after the
             // terrain integrator sampled its original endpoint.
             if(motion.pose.x!=terrainPose.x||motion.pose.y!=terrainPose.y||motion.pose.z!=terrainPose.z)
+            {
+                var from=SurvivalVehicleSimulation.Position(previous);
+                var to=SurvivalVehicleSimulation.Position(motion.pose);
+                var clamped=surface.ConstrainTunnel(from,to,PlanetPlayerCollision.Radius,PlanetPlayerCollision.Height,out _);
+                motion.pose.x=clamped.x;motion.pose.y=clamped.y;motion.pose.z=clamped.z;
                 KeepFeetAboveTerrain(motion,surface);
+            }
             if(motion.eva&&motion.grounded)ClearEva(motion);
         }
         void ClearContacts(){serverContacts.Clear();clientContacts.Clear();contactBuildJson.Clear();contactBuildIds.Clear();contactMachineSignatures.Clear();}

@@ -7,7 +7,11 @@ namespace MassiveArmy.Networking {
 #if UNITY_EDITOR || UNITY_SERVER
         void InitializeUniverse(){
             var state=authority.World.universe;
-            if(state==null)universe=SurvivalUniverse.CreateFromPreset(Config.worldId,Config.instanceId,Config.seed,Planetary.SurvivalWorldPreset.Load(Config.worldPresetPath),Config.systemSizeMultiplier);
+            if(state==null){
+                var preset=Planetary.SurvivalWorldPreset.Load(Config.worldPresetPath);
+                if(authority.World.actors.Count>0)preset=preset.ForLegacyOccupiedWorld();
+                universe=SurvivalUniverse.CreateFromPreset(Config.worldId,Config.instanceId,Config.seed,preset,Config.systemSizeMultiplier);
+            }
             else {universe=SurvivalUniverse.Restore(state,Config.worldId,Config.seed);UnityEngine.Debug.Log("Loading saved planet definitions and scale; new-world preset overrides do not resize this save.");}
             Config.systemSizeMultiplier=universe.Settings.RuntimeSizeMultiplier;
             if(state==null)authority.InitializeSurvivalUniverse(universe.State);
@@ -17,7 +21,7 @@ namespace MassiveArmy.Networking {
                 if(!universe.Owns(definition.bodyId,Config.instanceId))continue;
                 surfaces.Add(definition.bodyId,universe.Surface(definition.bodyId));
             }
-            if(!surfaces.ContainsKey(1))throw new InvalidOperationException("This server does not own its home region");
+            if(!surfaces.ContainsKey(universe.State.homeBody))throw new InvalidOperationException("This server does not own its home region");
             foreach(var actor in authority.World.actors)if(!surfaces.ContainsKey(actor.pose.body))throw new InvalidOperationException("Saved player is outside this instance's region ownership");
             foreach(var machine in authority.World.machines)if(!surfaces.ContainsKey(machine.pose.body))throw new InvalidOperationException("Saved machine is outside this instance's region ownership");
         }
@@ -30,7 +34,7 @@ namespace MassiveArmy.Networking {
             foreach(var peer in peers.Values)active.Add(authority.World.Actor(peer.record.actor).pose.body);
             universe.UpdatePowerEnvironments(authority.World,active);
         }
-        void DisposeUniverse(){ClearEvaTracking();universe?.Dispose();universe=null;surfaces.Clear();spawnPose=null;}
+        void DisposeUniverse(){ClearSettlementContacts();ClearEvaTracking();universe?.Dispose();universe=null;surfaces.Clear();spawnPose=settlementSpawn=null;}
     }
 }
 

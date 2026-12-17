@@ -15,6 +15,26 @@ namespace MassiveArmy.Networking {
                 for(int i=0;i<10;i++)session.StepWalking(moving,new SurvivalInput{sequence=(uint)(i+1),x=control.x,y=control.y},new PlanetSurface(definition),1f/30,7,false);
                 check(control.x>0&&moving.pose.Distance(goal)<before.Distance(goal)-.05,"Diagnostic walking steers around a convex machine corner through ordinary collision-checked inputs");
                 check(session.predicted.pose.Distance(before)==0,"Diagnostic route evaluation does not move the live player, change authority or advance simulation time");
+                var handoff=new NavigationHandoff(2,42,new ShipNavigationStation.OpenSession());
+                var snapshot=new SurvivalSnapshot{
+                    self=new IndustrialActor{id=1,health=100},vitals=new SurvivalPlayerRecord(),
+                    motion=new SurvivalMotion{interior=true,pose=new FramePose{body=1},ship=new SurvivalShipState{entity=42,pose=new FramePose{body=1}}}
+                };
+                check(!handoff.CanResume(snapshot),"The table waits for the destination snapshot");
+                snapshot.motion.pose.body=2;
+                snapshot.motion.ship.pose.body=2;
+                check(handoff.CanResume(snapshot),"The open navigation table follows the same ship into the destination region");
+                snapshot.motion.ship.entity=43;
+                check(!handoff.CanResume(snapshot),"A different ship cannot inherit the open table");
+                snapshot.motion.ship.entity=42;
+                snapshot.motion.interior=false;
+                check(!handoff.CanResume(snapshot),"Disembarking cancels the table handoff");
+                snapshot.motion.interior=true;
+                snapshot.vitals.controlledShip=42;
+                check(!handoff.CanResume(snapshot),"Taking the pilot controls cancels the table handoff");
+                snapshot.vitals.controlledShip=0;
+                snapshot.self.health=0;
+                check(!handoff.CanResume(snapshot),"Death cancels the table handoff");
             }finally{session.headlessDefinition=null;DestroyImmediate(definition);DestroyImmediate(go);}
         }
     }

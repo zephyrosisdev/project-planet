@@ -7,6 +7,22 @@ Shader "MassiveArmy/Planet development terrain"
         [NoScaleOffset] _SurfaceData ("Normal height roughness array", 2DArray) = "" {}
     }
     SubShader {Tags {"RenderType"="Opaque" "Queue"="Geometry"}
+        HLSLINCLUDE
+        uint _SurvivalTunnelCount;
+        float4 _SurvivalTunnelStart[8],_SurvivalTunnelRight[8],_SurvivalTunnelUp[8];
+        void SurvivalTunnelPortal(float3 world)
+        {
+            [loop] for(uint i=0;i<_SurvivalTunnelCount;i++)
+            {
+                float3 offset=world-_SurvivalTunnelStart[i].xyz;
+                float3 up=_SurvivalTunnelUp[i].xyz,right=_SurvivalTunnelRight[i].xyz;
+                float longitudinal=dot(offset,cross(up,right));
+                float lateral=dot(offset,right),height=dot(offset,up);
+                if(longitudinal>=0&&longitudinal<=_SurvivalTunnelStart[i].w&&abs(lateral)<_SurvivalTunnelRight[i].w
+                    &&height>=-.8&&height<_SurvivalTunnelUp[i].w)discard;
+            }
+        }
+        ENDHLSL
         Pass {Name "PlanetLighting" Tags {"LightMode"="SRPDefaultUnlit"} Cull Off ZWrite On ZTest LEqual
             HLSLPROGRAM
 #pragma multi_compile _ PLANET_TERRAIN_EDITS PLANET_SINGLE_CRATER
@@ -55,6 +71,7 @@ Shader "MassiveArmy/Planet development terrain"
             #include "PlanetTerrainSurface.hlsl"
             #include "PlanetRoadSurface.hlsl"
             #endif
+            #include "SurvivalInfrastructure.hlsl"
             #ifdef PLANET_COMBAT_DECALS
             #include "PlanetCombatDecals.hlsl"
             #endif
@@ -66,6 +83,7 @@ Shader "MassiveArmy/Planet development terrain"
                 // Reject covered shoreline pixels before procedural height evaluation,
                 // especially the experimental native-double height/noise path.
                 if(_OceanOnly!=0)clip(_PlanetOcean-.02-i.height);else if(_PlanetCameraAboveOcean>.5)clip(i.height-(_PlanetOcean-.02));
+                if(_OceanOnly==0&&_SurvivalTunnelCount!=0)SurvivalTunnelPortal(i.world);
                 float3 d=normalize(i.direction);
                 #ifdef PLANET_GPU_DOUBLE
                 double3 preciseDirection=PlanetEditUnit((double3)i.world+(double3)_PlanetObserverHigh+(double3)_PlanetObserverLow);
@@ -87,6 +105,8 @@ Shader "MassiveArmy/Planet development terrain"
                 #ifdef PLANET_COMBAT_DECALS
                 if(_OceanOnly==0){float4 remains=PlanetRemainsDecal(d,h,i.world,normal);albedo=lerp(albedo,remains.rgb,remains.a);albedo*=PlanetNuclearScorch(d,i.world,normal);}
                 #endif
+                float3 settlementEmission=0;
+                if(_OceanOnly==0&&h>=_PlanetOcean&&_TintOverride.a==0)settlementEmission=SurvivalInfrastructure(d,i.world,h,albedo,roughness);
                 if(_PlanetLightingDebug>.5)return float4(10000,10000,10000,1);
                 float3 rws=GetCameraRelativePositionWS(i.world),V=GetWorldSpaceNormalizeViewDir(rws);
                 PositionInputs position=GetPositionInput(i.position.xy,_ScreenSize.zw,i.position.z,i.position.w,rws,uint2(i.position.xy)/GetTileSize());
@@ -97,7 +117,7 @@ Shader "MassiveArmy/Planet development terrain"
                 BuiltinData builtin;InitBuiltinData(position,1,normal,-surface.geomNormalWS,0,0,builtin);builtin.renderingLayers=1u;PostInitBuiltinData(V,position,surface,builtin);
                 BSDFData bsdf=ConvertSurfaceDataToBSDFData(i.position.xy,surface);PreLightData prelight=GetPreLightData(V,position,bsdf);
                 LightLoopOutput lighting;LightLoop(V,position,prelight,bsdf,builtin,LIGHT_FEATURE_MASK_FLAGS_OPAQUE,lighting);
-                float3 colour=(lighting.diffuseLighting+lighting.specularLighting)*GetCurrentExposureMultiplier();
+                float3 colour=(lighting.diffuseLighting+lighting.specularLighting+settlementEmission)*GetCurrentExposureMultiplier();
                 #ifdef PLANET_CBT_DEBUG
                 float3 widths=max(fwidth(i.barycentric),.00001);float edge=min(i.barycentric.x/widths.x,min(i.barycentric.y/widths.y,i.barycentric.z/widths.z));
                 colour=lerp(float3(.08,.3,.9),float3(1,.25,.04),i.depth)*.55+colour*.3;colour=lerp(float3(.1,1,1),colour,smoothstep(0,1.25,edge));
@@ -123,7 +143,14 @@ Shader "MassiveArmy/Planet development terrain"
             #include "PlanetTopology.hlsl"
             #include "PlanetSurface.hlsl"
             #include "PlanetTerrainGeometry.hlsl"
-            float4 DepthFrag(Varying i):SV_Target{if(_OceanOnly!=0)clip(_PlanetOcean-.02-i.height);else if(_PlanetCameraAboveOcean>.5)clip(i.height-(_PlanetOcean-.02));return 0;}
+            float4 DepthFrag(Varying i):SV_Target{
+                if(_OceanOnly!=0)clip(_PlanetOcean-.02-i.height);
+                else{
+                    if(_PlanetCameraAboveOcean>.5)clip(i.height-(_PlanetOcean-.02));
+                    if(_SurvivalTunnelCount!=0)SurvivalTunnelPortal(i.world);
+                }
+                return 0;
+            }
             ENDHLSL
         }
     }

@@ -25,6 +25,25 @@ namespace MassiveArmy.Networking {
     SurvivalNatureRuntime.GenerateNear(store,surface,actor.pose,73129,budget:2);check(world.natureChunks.Count==5&&world.natureNodes.Count>2,"Occupied terrain regions generate bounded deterministic nature chunks");int nodes=world.natureNodes.Count;
     SurvivalNatureRuntime.GenerateNear(store,surface,actor.pose,73129,budget:1);check(world.natureChunks.Count==6&&world.natureNodes.Count>=nodes,"Generation retains existing stable resource identities rather than reseeding harvested areas");
     var sterile=new IndustrialWorld();using(var barren=new IndustrialAuthority(sterile)){definition.breathable=false;SurvivalNatureRuntime.GenerateNear(barren,surface,actor.pose,73129,budget:2);check(sterile.natureNodes.TrueForAll(n=>!SurvivalNatureCatalogue.Definitions[n.kind].animal&&SurvivalNatureCatalogue.Definitions[n.kind].tool!="axe"&&n.kind!="berry-bush"),"Airless regions generate minerals rather than forests, food or wildlife");}
+    var terrain=SurvivalSettlementTerrain.Capture(definition);
+    var settings=new SurvivalSettlementSettings{settlementCount=0};
+    var token=System.Threading.CancellationToken.None;
+    var atlas=SurvivalSettlementAtlas.Generate(terrain,settings,token);
+    var route=new SurvivalTransportRoute(0,1,1,SurvivalRouteClass.Motorway,
+         new[]{new Vector3(-.15f,1,0).normalized,new Vector3(.15f,1,0).normalized},new[]{false});
+    var roads=new SurvivalRoadReservation(SurvivalRoadIndex.Build(new[]{route},terrain,token),atlas,settings);
+    check(roads.Covers(new Double3(60,10000,8),.75f)&&!roads.Covers(new Double3(60,10000,30),.75f),
+        "Highway reservations include shoulders and leave nearby ground available");
+    var legacyOnRoad=tree.Copy();legacyOnRoad.home=new FramePose{body=1,x=50,y=10000,z=1};
+    check(!new SurvivalNatureRuntime.RoadNodeVisibility().Allows(legacyOnRoad,roads)&&legacyOnRoad.home.z==1,
+        "A saved resource overlapping a road is suppressed without relocating its record");
+    using(var roadWorld=new IndustrialAuthority(new IndustrialWorld()))
+    {
+        SurvivalNatureRuntime.GenerateNear(roadWorld,surface,actor.pose,73129,budget:8,roads:roads);
+        check(roadWorld.World.natureNodes.Count>0&&roadWorld.World.natureNodes.TrueForAll(node=>
+            !roads.Covers(new Double3(node.pose.x,node.pose.y,node.pose.z),(float)Math.Max(.5,SurvivalNatureCatalogue.Definitions[node.kind].radius))),
+            "Authoritative nature generation keeps resource footprints outside roads");
+    }
     check(Resources.FindObjectsOfTypeAll<Mesh>().Length==meshes&&Resources.FindObjectsOfTypeAll<Material>().Length==materials&&Resources.FindObjectsOfTypeAll<Camera>().Length==cameras,"Headless resource generation, hunting and contacts allocate no render meshes, materials or cameras");
    }finally{session.authority=null;store.Dispose();session.serverContacts.Clear();DestroyImmediate(go);DestroyImmediate(definition);}
   }

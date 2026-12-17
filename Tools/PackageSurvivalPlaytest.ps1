@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$ClientSource,[Parameter(Mandatory=$true)][string]$ServerSource,[switch]$Zip,[switch]$IncludeTestClock,[switch]$IncludeWeatherTrace,[ValidateRange(0,1000)][int]$WorldScale=0)
+param([Parameter(Mandatory=$true)][string]$ClientSource,[Parameter(Mandatory=$true)][string]$ServerSource,[switch]$Zip,[switch]$IncludeTestClock,[switch]$IncludeWeatherTrace,[ValidateRange(0,1000)][int]$WorldScale=0,[switch]$FreshWorld)
 $ErrorActionPreference='Stop'
 $taskRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $clientSourcePath=(Resolve-Path -LiteralPath $ClientSource).Path
@@ -10,6 +10,8 @@ $clientAssembly=Join-Path $clientSourcePath 'SyntheticFront_Data/Managed/Assembl
 if([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($clientAssembly)).Contains('SurvivalSessionProbe')){throw 'The client contains opt-in session diagnostics; use the normal client build'}
 if($IncludeWeatherTrace -and ![Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($clientAssembly)).Contains('WeatherHistory')){throw 'Weather recording requires a WeatherTraceClient build'}
 $packageName='Playtest-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')
+$freshSave=$FreshWorld -or (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $clientSourcePath) 'fresh-playtest-world') -PathType Leaf)
+$playtestWorld=$packageName.ToLowerInvariant()
 $publishRoot=Join-Path $taskRoot 'Builds'
 $published=[IO.Path]::GetFullPath((Join-Path $publishRoot $packageName))
 $output=[IO.Path]::GetFullPath((Join-Path $taskRoot ('TestResults/Builds/Packaging/'+$packageName)))
@@ -35,11 +37,21 @@ foreach($target in $targets){
         $validationText|Set-Content -LiteralPath (Join-Path $destination 'SURVIVAL_NATURE_VALIDATION.md') -Encoding utf8
     }
     if($target.name -eq 'Client' -and $IncludeWeatherTrace){Copy-Item -LiteralPath (Join-Path $taskRoot 'Tools/MultiplayerChecks/RunWeatherTrace.bat') -Destination (Join-Path $destination 'RunWeatherTrace.bat')}
-    if($target.name -eq 'Client'){Copy-Item -LiteralPath (Join-Path $taskRoot 'Tools/MultiplayerChecks/RunSinglePlayer-LargeWorld.bat') -Destination $destination;if($WorldScale -gt 0){$launcher=(Get-Content -LiteralPath (Join-Path $taskRoot 'Tools/MultiplayerChecks/RunSinglePlayer-LargeWorld.bat') -Raw).Replace('large-test-100',"large-test-$WorldScale").Replace('-planet-size-multiplier 100',"-planet-size-multiplier $WorldScale");Set-Content -LiteralPath (Join-Path $destination 'RunSinglePlayer.bat') -Value $launcher -Encoding ascii}}
+    if($target.name -eq 'Client'){
+        $launcher=Get-Content -LiteralPath (Join-Path $taskRoot 'Tools/MultiplayerChecks/RunSinglePlayer-LargeWorld.bat') -Raw
+        $largeLauncher=if($freshSave){$launcher.Replace('large-test-100',$playtestWorld+'-100x')}else{$launcher}
+        Set-Content -LiteralPath (Join-Path $destination 'RunSinglePlayer-LargeWorld.bat') -Value $largeLauncher -Encoding ascii
+        if($WorldScale -gt 0){
+            $slot=if($freshSave){"$playtestWorld-${WorldScale}x"}else{"large-test-$WorldScale"}
+            $launcher=$launcher.Replace('large-test-100',$slot).Replace('-planet-size-multiplier 100',"-planet-size-multiplier $WorldScale")
+            Set-Content -LiteralPath (Join-Path $destination 'RunSinglePlayer.bat') -Value $launcher -Encoding ascii
+        }
+    }
     if($target.name -eq 'Server'){
         $config=Get-Content -LiteralPath (Join-Path $taskRoot 'Server/server.example.json') -Raw|ConvertFrom-Json
         $config.maxPlayers=2;$config.displayName='Friends Survival';$config.worldId='friends-survival';$config.instanceId='friends-1';$config.savePath=''
         if($WorldScale -gt 0){$config.systemSizeMultiplier=$WorldScale;$config.worldId="friends-survival-$($WorldScale)x";$config.instanceId="friends-$($WorldScale)x";$config.displayName="Friends Survival $($WorldScale)x"}
+        if($freshSave){$config.worldId=$playtestWorld;$config.instanceId=$playtestWorld;$config.displayName='Seeded Settlements Playtest'}
         $config|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $destination 'server.defaults.json') -Encoding utf8
         $serverTools=Join-Path $taskRoot 'Tools/MultiplayerChecks'
         Copy-Item -LiteralPath (Join-Path $serverTools 'RunServerLargeWorld.ps1'),(Join-Path $serverTools 'RunServer-LargeWorld.bat') -Destination $destination

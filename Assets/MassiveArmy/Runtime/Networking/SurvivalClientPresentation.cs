@@ -113,9 +113,27 @@ namespace MassiveArmy.Networking {
                 view.ship.pose.x=point.x;view.ship.pose.y=point.y;view.ship.pose.z=point.z;
                 if(!view.interior&&view.vehicle==null){view.pose.x=point.x;view.pose.y=point.y;view.pose.z=point.z;}
             }
+            if(view.ship!=null&&(view.ship.autoFlight||view.ship.landed)&&!view.interior&&view.vehicle==null)
+                view.pose=view.ship.pose;
             if(view.vehicle!=null||view.ship!=null&&!view.interior){view.viewYaw=Mathf.Clamp(view.viewYaw+pendingLook.x,-100,100);view.pitch=Mathf.Clamp(view.pitch-pendingLook.y,view.vehicle!=null?-60:-85,view.vehicle!=null?60:85);}
             else{var up=view.interior?Vector3.up:PlanetPrecisionPolicy.Direction(SurvivalVehicleSimulation.Position(view.pose));var heading=Quaternion.AngleAxis(pendingLook.x,up)*SurvivalMovement.Forward(view);view.forwardX=heading.x;view.forwardY=heading.y;view.forwardZ=heading.z;view.pitch=Mathf.Clamp(view.pitch-pendingLook.y,-85,85);}
             return view;
+        }
+
+        internal static double ShipGroundClearance(SurvivalShipState ship,PlanetSurface surface)
+        {
+            var point=SurvivalVehicleSimulation.Position(ship.pose);
+            if(point.Magnitude-surface.Definition.radius>surface.Definition.ReliefBound+150)return double.PositiveInfinity;
+            var rotation=SurvivalShipInteriorModel.Rotation(ship);
+            double minimum=double.PositiveInfinity;
+            for(int z=-1;z<=1;z++)
+            for(int x=-1;x<=1;x++)
+            {
+                var foot=point+Double3.Rotate(rotation,new Double3(x*26,-8,z*50));
+                double height=surface.SampleHeight(PlanetPrecisionPolicy.Direction(foot));
+                minimum=Math.Min(minimum,foot.Magnitude-surface.Definition.radius-height);
+            }
+            return minimum;
         }
     }
     public sealed partial class SurvivalNetworkSession {
@@ -152,7 +170,8 @@ namespace MassiveArmy.Networking {
             bool inWarp=InWarp(predicted.ship)||InWarp(before.ship);
             if(SurvivalClientPresentation.AtParkedShipControls(predicted))visualCorrection=default;
             else visualCorrection+=SurvivalVehicleSimulation.Position(oldView.pose)-SurvivalVehicleSimulation.Position(newView.pose);
-            if(inWarp)ClearWarpCorrection(predicted);
+            if(inWarp||predicted.ship?.autoFlight==true||before.ship?.autoFlight==true||predicted.ship?.landed!=before.ship?.landed)
+                ClearWarpCorrection(predicted);
             else if(predicted.ship?.landed==true){
                 visualShipCorrection=default;
                 visualShipRotationCorrection=Quaternion.identity;
@@ -207,8 +226,8 @@ namespace MassiveArmy.Networking {
             bool walking=SurvivalPrediction.IsWalking(predicted);
             if(walking)visualCorrection=SurvivalClientPresentation.WalkingCorrection(predicted,visualCorrection);
             if(SurvivalClientPresentation.AtParkedShipControls(predicted))visualCorrection=default;
-            if(InWarp(predicted.ship))ClearWarpCorrection(predicted);
             bool automaticFlight=predicted.ship?.autoFlight==true;
+            if(automaticFlight||InWarp(predicted.ship))ClearWarpCorrection(predicted);
             var smoothed=CorrectionProfile(predicted).Smooth(visualCorrection,elapsed,Config.testTimeScale,keepFreeZone:walking||!automaticFlight);
             if(!walking)visualCorrection=smoothed;
             if(predicted.ship?.landed==true){
@@ -226,6 +245,21 @@ namespace MassiveArmy.Networking {
                 if(!predicted.interior&&predicted.vehicle==null)visualCorrection=visualShipCorrection;
             }
             var nextView=SurvivalClientPresentation.Sample(previousRenderState,predicted,clientAccumulator*Config.tickRate,blocked?Vector2.zero:pendingLook,visualCorrection,visualShipCorrection,visualShipRotationCorrection,orbitCentre);
+            var ground=clientWorld.CampSurface;
+            if(nextView.ship!=null&&!nextView.ship.landed&&ground!=null&&
+                (automaticFlight||visualShipCorrection.Magnitude>.001||previousRenderState?.ship?.autoFlight==true)&&
+                SurvivalClientPresentation.ShipGroundClearance(nextView.ship,ground)<-.35)
+            {
+                ClearWarpCorrection(predicted);
+                nextView=SurvivalClientPresentation.Sample(null,predicted,1,blocked?Vector2.zero:pendingLook,visualCorrection);
+                var confirmed=latest?.motion;
+                if(confirmed?.ship?.entity==predicted.ship.entity&&SurvivalClientPresentation.SameFrame(confirmed,predicted)&&
+                    SurvivalClientPresentation.ShipGroundClearance(nextView.ship,ground)<-.35&&
+                    SurvivalClientPresentation.ShipGroundClearance(confirmed.ship,ground)>=-.35)
+                    nextView=SurvivalClientPresentation.Sample(null,confirmed,1,blocked?Vector2.zero:pendingLook,default);
+            }
+            if(nextView.ship!=null&&!nextView.interior&&nextView.vehicle==null)
+                nextView.pose=nextView.ship.pose;
             SurvivalClientPresentation.ApplyOwnerLook(visualMotion,nextView,frameLook);
             if(walking){
                 var recovery=SurvivalClientPresentation.LimitWalkingRecovery(visualMotion,nextView,movement,smoothed-visualCorrection,elapsed);

@@ -26,6 +26,14 @@ namespace MassiveArmy.Networking {
             motion.viewYaw=Mathf.Clamp(motion.viewYaw+input.lookX,-100,100);motion.pitch=Mathf.Clamp(motion.pitch-input.lookY,-60,60);
             var forward=SurvivalVehicleSimulation.Rotation(state)*Vector3.forward;motion.forwardX=forward.x;motion.forwardY=forward.y;motion.forwardZ=forward.z;motion.sequence=input.sequence;
         }
+        void StepSettlementVehicle(long actor,SurvivalVehicleState state,string definition,PlanetSurface surface,
+            SurvivalInput input,float dt,IEnumerable<IndustrialMachine> machines,bool server)
+        {
+            var contacts=server?serverContacts:clientContacts;
+            PrepareSettlementContacts(actor,state.pose,surface,server,contacts);
+            try{VehicleSimulation(state,definition,surface).Step(state,input,dt,machines);}
+            finally{contacts.UseProceduralShapes(null);}
+        }
         void PredictMotionDuringReplay(SurvivalMotion motion,SurvivalInput input,float dt)=>PredictMotion(motion,input,dt,true);
         void PredictMotion(SurvivalMotion motion,SurvivalInput input,float dt,bool replaying=false){
             motion.tick++;double end=StationTime(motion),start=end-Config.testTimeScale*dt;
@@ -53,7 +61,7 @@ namespace MassiveArmy.Networking {
         void PredictMotionStep(SurvivalMotion motion,SurvivalInput input,float dt,double time){evaPredictionTime=time;
             var definition=ClientSimulationDefinition;SyncPredictionBody(definition);var surface=new PlanetSurface(definition);
             if(motion.ship!=null){var state=motion.ship;bool pilot=latest.vitals.controlledShip==state.entity;if(pilot&&state.landed)input.jump=false;var layout=latest.pilotedShip;if(layout==null||layout.id!=state.entity)clientShipAssemblies.TryGetValue(state.entity,out layout);if(state.owner==ActorId&&layout!=null&&!string.IsNullOrEmpty(state.physics))SimulateShip(state,layout,definition,pilot?input:default,dt,time);else {state.pose.x+=state.velocityX*dt;state.pose.y+=state.velocityY*dt;state.pose.z+=state.velocityZ*dt;}if(motion.vehicle!=null){VehicleSimulation(motion.vehicle,motion.vehicleDefinition,surface).Step(motion.vehicle,input,dt,clientMachines.Values);FollowVehicle(motion,motion.vehicle,input);}else if(motion.interior)PredictInterior(motion,input,dt);else FollowShip(motion,state,input,pilot);}
-            else if(motion.vehicle!=null){VehicleSimulation(motion.vehicle,motion.vehicleDefinition,surface).Step(motion.vehicle,input,dt,clientMachines.Values);FollowVehicle(motion,motion.vehicle,input);}
+            else if(motion.vehicle!=null){StepSettlementVehicle(motion.actor,motion.vehicle,motion.vehicleDefinition,surface,input,dt,clientMachines.Values,false);FollowVehicle(motion,motion.vehicle,input);}
             else {StepWalking(motion,input,surface,dt,latest.self.dose>=50?4:latest.self.dose>=25?6:Config.walkSpeed,false);PredictRampBoarding(motion);}
         }
         void DriveServer(Peer peer,SurvivalInput input,float dt){
@@ -66,7 +74,7 @@ namespace MassiveArmy.Networking {
             }
             state.maximumSpeed=(float)(machine.definition=="truck"?Config.vehicleSpeed:Config.workVehicleSpeed)*(1-.4f*(float)machine.input.Used/Math.Max(1,machine.input.capacity));
             state.fueled=machine.enabled&&machine.integrity>0&&(authority.World.creativeMode||machine.progress>0);
-            VehicleSimulation(state,machine.definition,surfaces[state.pose.body]).Step(state,input,dt,authority.World.machines);
+            StepSettlementVehicle(peer.record.actor,state,machine.definition,surfaces[state.pose.body],input,dt,authority.World.machines,true);
             machine.pose=state.pose;peer.motion.vehicleDefinition=machine.definition;FollowVehicle(peer.motion,state,input);
         }
         void StepUnoccupiedVehicles(float dt){

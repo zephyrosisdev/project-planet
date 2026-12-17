@@ -18,6 +18,7 @@ namespace MassiveArmy.Planetary
         public const float TargetRadius=120000,DefaultRadius=TargetRadius,RegionalNavigationRadius=6000;
         [NonSerialized]internal PlanetStampLibrary.Field stampField;
         [NonSerialized]internal PlanetTerrainEdits edits;
+        [NonSerialized]internal SurvivalRoadIndex transportContacts;
         public PlanetTerrainEdits Edits=>edits??(edits=new PlanetTerrainEdits(this));
         void OnDisable(){stampField?.Dispose();stampField=null;edits?.Dispose();edits=null;}
         public float ReliefBound=>Mathf.Abs(terrainHeight)*(stampTerrain&&radius>=20000?PlanetStampLibrary.Shared.MaximumDisplacement:1)+(edits?.MaximumDepth??0);
@@ -26,6 +27,14 @@ namespace MassiveArmy.Planetary
         public string displayName="Development planet";
         [Min(10)]public float radius=500,terrainHeight=12;
         public float oceanHeight=-4;
+        public SurvivalSettlementSettings settlements=new SurvivalSettlementSettings();
+        // FromJsonOverwrite retains unspecified fields. Legacy saves/presets predate generated settlements.
+        public void OverwriteSavedDefinition(string json)
+        {
+            settlements=new SurvivalSettlementSettings{enabled=false};
+            JsonUtility.FromJsonOverwrite(json,this);
+            settlements?.Validate();
+        }
         public double gravitationalParameter=2452500;
         public float rotationRate,axialTilt;
         public bool hasAtmosphere=true,breathable=true;
@@ -78,6 +87,27 @@ namespace MassiveArmy.Planetary
             return Definition.edits!=null?Definition.edits.Height(direction):PlanetTerrainEdits.BaseHeight(Definition,direction);
         }
         public float SampleHeight(Double3 direction)=>Definition.edits!=null?Definition.edits.Height(direction):PlanetTerrainEdits.BaseHeight(Definition,PlanetPrecisionPolicy.Direction(direction));
+        internal bool TryTransportDeck(Double3 point,float above,out VehicleGroundContact hit)
+        {
+            hit=default;
+            return Definition.transportContacts!=null&&Definition.transportContacts.BridgeContact(point,above,Definition.settlements.roads,out hit);
+        }
+        internal double WalkingFloor(Double3 point)
+        {
+            if(TryTunnelFloor(point,.6f,out var tunnel))return tunnel.position.Magnitude;
+            double terrain=Definition.radius+(double)SampleHeight(point);
+            return TryTransportDeck(point,.60f,out var deck)?Math.Max(terrain,deck.position.Magnitude):terrain;
+        }
+        internal bool TryTunnelFloor(Double3 point,float above,out VehicleGroundContact contact)
+        {
+            contact=default;
+            return Definition.transportContacts!=null&&Definition.transportContacts.TunnelContact(point,above,out contact);
+        }
+        internal Double3 ConstrainTunnel(Double3 from,Double3 to,float radius,float height,out Vector3 normal)
+        {
+            normal=Vector3.zero;
+            return Definition.transportContacts?.ConstrainTunnel(from,to,radius,height,out normal)??to;
+        }
         public Double3 GetSurfacePositionPrecise(Vector3 direction,double altitude=0)
         {
             var d=new Double3(direction);double length=d.Magnitude;
@@ -106,12 +136,7 @@ namespace MassiveArmy.Planetary
         }
         public Biome SampleBiome(Vector3 direction)
         {
-            var climate=PlanetClimate.Sample(direction,(Definition.terrainSeed%1009)*.017f);float h=SampleHeight(direction),t=Mathf.Clamp01(climate.x-Mathf.Max(0,h-Definition.oceanHeight)/Mathf.Max(1000,Mathf.Abs(Definition.terrainHeight)*1.7f)*.65f),m=climate.y;
-            if(h<Definition.oceanHeight)return Biome.Ocean;
-            if(h<Definition.oceanHeight+1)return Biome.Beach;
-            if(t<.14f)return Biome.Glacier;if(t<.3f)return Biome.Tundra;
-            if(t>.68f)return m<.38f?Biome.HotDesert:m<.53f?Biome.Savanna:m<.68f?Biome.SeasonalForest:Biome.Rainforest;
-            return m<.3f?Biome.Steppe:m<.5f?Biome.Grassland:m>.7f?Biome.TemperateRainforest:Biome.TemperateForest;
+            return PlanetClimate.BiomeAt(direction,Definition.terrainSeed,Definition.terrainHeight,Definition.oceanHeight,SampleHeight(direction));
         }
         public bool Raycast(Ray ray,out Vector3 hit)
         {

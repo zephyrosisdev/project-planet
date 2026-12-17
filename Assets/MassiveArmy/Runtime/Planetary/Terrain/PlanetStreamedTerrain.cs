@@ -15,6 +15,13 @@ namespace MassiveArmy.Planetary
         public struct Patch
         {
             public int face,level,x,y;
+            // Same half-open ownership as CubeSphere.Cell, independent of render residency.
+            public static Patch At(Vector3 direction,int level)
+            {
+                if(level<0||level>MaximumLevel)throw new ArgumentOutOfRangeException(nameof(level));
+                var cell=CubeSphere.Cell(0,direction,1<<level);
+                return new Patch{face=(int)cell.face,level=level,x=cell.x,y=cell.y};
+            }
             public float Span=>2f/(1<<level);
             public Vector4 Descriptor=>new Vector4(-1+x*Span,-1+y*Span,Span,face);
         }

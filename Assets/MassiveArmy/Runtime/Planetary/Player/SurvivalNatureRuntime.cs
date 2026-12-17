@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using MassiveArmy.Industrial;
 using UnityEngine;
 namespace MassiveArmy.Planetary {
@@ -6,11 +7,38 @@ namespace MassiveArmy.Planetary {
   internal const int Cell=160;
   static int Grid(double n)=>(int)Math.Floor(n/Cell);
   static string Key(int body,int x,int y,int z)=>body+":"+x+":"+y+":"+z;
-  internal static void Bind(IndustrialWorld world,Func<int,PlanetSurface> surfaces,Func<FramePose,FramePose,bool> blocked=null){
-   world.NatureProject=(node,desired)=>{var surface=surfaces(desired.body);if(surface==null)return null;var from=new Double3(node.pose.x,node.pose.y,node.pose.z);var point=surface.ProjectToSurface(new Double3(desired.x,desired.y,desired.z),.05);if(surface.SampleHeight(point)<=surface.Definition.oceanHeight+.3)return null;var result=new FramePose{body=desired.body,x=point.x,y=point.y,z=point.z,yaw=node.pose.yaw};if(world.CampReserved(result,4)||(point-from).Magnitude>2||blocked?.Invoke(node.pose,result)==true)return null;var up=PlanetPrecisionPolicy.Direction(point);var local=Quaternion.Inverse(Quaternion.FromToRotation(Vector3.up,up))*(point-from).Float;if(local.sqrMagnitude>.00001f)result.yaw=Mathf.Atan2(local.x,local.z)*Mathf.Rad2Deg;return result;};
-   world.NatureSight=(a,b)=>blocked?.Invoke(a,b)!=true;
+  internal static void Bind(IndustrialWorld world,Func<int,PlanetSurface> surfaces,Func<FramePose,FramePose,bool> blocked=null,
+   Func<int,Double3,float> towerDepth=null,Func<FramePose,bool> settlementSpawnBlocked=null){
+   world.NatureAnimalHomeBlocked=settlementSpawnBlocked;
+   world.NatureProject=(node,desired)=>{var surface=surfaces(desired.body);if(surface==null)return null;var from=new Double3(node.pose.x,node.pose.y,node.pose.z);var point=surface.ProjectToSurface(new Double3(desired.x,desired.y,desired.z),.05);if(surface.SampleHeight(point)<=surface.Definition.oceanHeight+.3)return null;var result=new FramePose{body=desired.body,x=point.x,y=point.y,z=point.z,yaw=node.pose.yaw};
+    float depth=towerDepth?.Invoke(desired.body,point)??0;
+    // Restored animals inside footprints may walk out, but cannot move deeper.
+    if(depth>0&&depth>=(towerDepth?.Invoke(desired.body,from)??0)-.005f)return null;
+    if(world.CampReserved(result,4)||(point-from).Magnitude>2||
+     (blocked?.Invoke(node.pose,result)==true&&(towerDepth?.Invoke(desired.body,from)??0)<=0))return null;
+    var up=PlanetPrecisionPolicy.Direction(point);var local=Quaternion.Inverse(Quaternion.FromToRotation(Vector3.up,up))*(point-from).Float;if(local.sqrMagnitude>.00001f)result.yaw=Mathf.Atan2(local.x,local.z)*Mathf.Rad2Deg;return result;};
+   world.NatureSight=(a,b)=>{
+    if(towerDepth!=null){
+     var from=new Double3(a.x,a.y,a.z);var to=new Double3(b.x,b.y,b.z);
+     if(towerDepth(a.body,from)>0||towerDepth(a.body,to)>0||towerDepth(a.body,(from+to)*.5)>0)return false;
+    }
+    return blocked?.Invoke(a,b)!=true;
+   };
   }
-  internal static int GenerateNear(IndustrialAuthority authority,PlanetSurface surface,FramePose actor,int seed,Func<FramePose,double,bool> clear=null,int budget=2){
+  internal sealed class RoadNodeVisibility {
+   readonly Dictionary<long,bool> allowed=new Dictionary<long,bool>();
+   internal void Clear()=>allowed.Clear();
+   internal bool Allows(SurvivalNatureNode node,SurvivalRoadReservation roads){
+    var definition=SurvivalNatureCatalogue.Definitions[node.kind];
+    if(allowed.TryGetValue(node.id,out bool result))return result;
+    if(roads==null)return true;
+    var point=new Double3(node.home.x,node.home.y,node.home.z);
+    allowed[node.id]=result=definition.animal?!roads.WithinSettlement(point):!roads.Covers(point,(float)Math.Max(.5,definition.radius));
+    return result;
+   }
+  }
+  internal static int GenerateNear(IndustrialAuthority authority,PlanetSurface surface,FramePose actor,int seed,Func<FramePose,double,bool> clear=null,int budget=2,SurvivalRoadReservation roads=null,
+   Func<Double3,float> towerDepth=null){
    if(actor.frame!=0)return 0;var near=new Double3(actor.x,actor.y,actor.z);var ground=surface.ProjectToSurface(near,.05);if((ground-near).Magnitude>50)return 0;int made=0,gx=Grid(ground.x),gy=Grid(ground.y),gz=Grid(ground.z);var world=authority.World;
    for(int shell=0;shell<=2;shell++)for(int x=-shell;x<=shell;x++)for(int y=-shell;y<=shell;y++)for(int z=-shell;z<=shell;z++){
     if(Math.Max(Math.Abs(x),Math.Max(Math.Abs(y),Math.Abs(z)))!=shell)continue;int cx=gx+x,cy=gy+y,cz=gz+z;string key=Key(actor.body,cx,cy,cz);if(world.HasNatureChunk(key))continue;
@@ -22,7 +50,9 @@ namespace MassiveArmy.Planetary {
       if(!life||desert)kind=choice<.6?"pebbles":choice<.78?"stone-node":choice<.87?"iron-node":choice<.95?"copper-node":"sulfur-node";
       else if(choice<(forest?.6:.1))kind=Next()<.12?"stump":biome==Biome.BorealForest?"pine-tree":biome==Biome.Rainforest||biome==Biome.SeasonalForest?"palm-tree":"oak-tree";
       else if(choice<.7)kind="kindling-bush";else if(choice<.77)kind="berry-bush";else if(choice<.8)kind="fruit-bush";else if(choice<.86)kind=Next()<.33?"carrot-plant":Next()<.5?"potato-plant":"cabbage-plant";else if(choice<.9)kind="pebbles";else if(choice<.94)kind="stone-node";else if(choice<.96)kind="iron-node";else if(choice<.975)kind="copper-node";else if(choice<.985)kind="sulfur-node";else kind=Next()<.5?"deer":Next()<.5?"rabbit":Next()<.7?"wolf":"bear";
-      var definition=SurvivalNatureCatalogue.Definitions[kind];if(definition.animal){if(pose.Distance(actor)<35||chunk.nodes.Exists(p=>SurvivalNatureCatalogue.Definitions[p.kind].animal))continue;}
+      var definition=SurvivalNatureCatalogue.Definitions[kind];
+      if(roads?.Covers(point,(float)Math.Max(.5,definition.radius))==true)continue;
+      if(definition.animal){if(roads?.WithinSettlement(point)==true||towerDepth?.Invoke(point)>0||pose.Distance(actor)<35||chunk.nodes.Exists(p=>SurvivalNatureCatalogue.Definitions[p.kind].animal))continue;}
       else if(chunk.nodes.Exists(p=>p.pose.Distance(pose)<(definition.tool=="axe"?5:2)))continue;
       chunk.nodes.Add(new SurvivalNatureNode{id=world.nextId+chunk.nodes.Count,kind=kind,pose=pose,home=pose,health=definition.health,remaining=definition.supply});
      }

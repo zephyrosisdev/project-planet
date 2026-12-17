@@ -30,6 +30,7 @@ namespace MassiveArmy.Planetary
         readonly VisualElement panel;
         readonly Label status, selection, info, announcementText;
         readonly Button scan, scanSystem, plot, engage, cancel;
+        readonly Toggle pathsToggle, moonsToggle, signalsToggle;
         readonly List<string> survey;
         readonly double galaxyScale;
         readonly Action save;
@@ -60,6 +61,42 @@ namespace MassiveArmy.Planetary
 
         internal bool Open { get; private set; }
         internal Vector3 LocalPoint => table.localPosition + table.localRotation * new Vector3(0, -.06f, 0);
+
+        internal sealed class OpenSession
+        {
+            internal int Selected, Focus, OverviewSystem, LastLocalSystem, Scanning, ScanningSystem;
+            internal float Zoom, ZoomTarget, ScanAt;
+            internal bool ShowMoons, ShowSignals, ShowPaths, CursorVisible;
+            internal Vector3 Pan;
+            internal Quaternion Rotation;
+            internal CursorLockMode CursorLock;
+            internal NavigationPhase PreviousPhase;
+            internal ShipNavigationState Plan;
+        }
+
+        internal OpenSession CaptureOpenSession() => !Open ? null : new OpenSession
+        {
+            Selected=selected, Focus=focus, OverviewSystem=overviewSystem, LastLocalSystem=lastLocalSystem,
+            Scanning=scanning, ScanningSystem=scanningSystem, ScanAt=scanAt, Zoom=zoom, ZoomTarget=zoomTarget,
+            ShowMoons=showMoons, ShowSignals=showSignals, ShowPaths=showPaths, Pan=mapPan, Rotation=mapRotation,
+            CursorVisible=oldCursor, CursorLock=oldLock, PreviousPhase=previousPhase, Plan=plan
+        };
+
+        internal void ResumeOpenSession(OpenSession session)
+        {
+            if (!Begin()) return;
+            selected=session.Selected; focus=session.Focus; overviewSystem=session.OverviewSystem;
+            lastLocalSystem=session.LastLocalSystem; scanning=session.Scanning; scanningSystem=session.ScanningSystem;
+            scanAt=session.ScanAt; zoom=session.Zoom; zoomTarget=session.ZoomTarget;
+            showMoons=session.ShowMoons; showSignals=session.ShowSignals; showPaths=session.ShowPaths;
+            pathsToggle.SetValueWithoutNotify(showPaths);
+            moonsToggle.SetValueWithoutNotify(showMoons);
+            signalsToggle.SetValueWithoutNotify(showSignals);
+            mapPan=session.Pan; mapRotation=session.Rotation; plan=session.Plan;
+            oldCursor=session.CursorVisible; oldLock=session.CursorLock; previousPhase=session.PreviousPhase;
+            // The camera was already at the table before the reference frame changed.
+            enteredAt=Time.unscaledTime-.38f;
+        }
 
         internal ShipNavigationStation(PlanetSpacecraft ship, Transform hull, Camera camera, Material steel,
             VisualElement root, List<string> survey, Action save, Action<string,string> request)
@@ -128,9 +165,9 @@ namespace MassiveArmy.Planetary
             AddButton("Centre on ship", () => Focus(-2));
             AddButton("System overview", () => { overviewSystem = selected < 0 ? -1 : ship.NavigationCatalogue.Nodes[selected].system; Focus(-1); });
             AddButton("Galaxy overview", () => Focus(-3));
-            AddToggle("Orbital paths", showPaths, value => showPaths = value);
-            AddToggle("Moons", showMoons, value => showMoons = value);
-            AddToggle("Unidentified signals", showSignals, value => showSignals = value);
+            pathsToggle = AddToggle("Orbital paths", showPaths, value => showPaths = value);
+            moonsToggle = AddToggle("Moons", showMoons, value => showMoons = value);
+            signalsToggle = AddToggle("Unidentified signals", showSignals, value => showSignals = value);
             AddLabel("Drag to pan · Right drag to rotate\nScroll to zoom · Double click to focus\nDistances and marker sizes are compressed");
             AddButton("Close  [Esc]", Close);
             panel.style.display = DisplayStyle.None;
@@ -208,11 +245,12 @@ namespace MassiveArmy.Planetary
             return button;
         }
 
-        void AddToggle(string value, bool initial, Action<bool> changed)
+        Toggle AddToggle(string value, bool initial, Action<bool> changed)
         {
             var toggle = new Toggle(value) { value = initial };
             toggle.RegisterValueChangedCallback(e => { changed(e.newValue); refreshAt = 0; });
             panel.Add(toggle);
+            return toggle;
         }
 
         internal bool Begin()
@@ -439,6 +477,7 @@ namespace MassiveArmy.Planetary
                     PlayArrival();
                 }
             }
+            if (ship.Landed && state.phase == NavigationPhase.Cancelled) announcementUntil = 0;
             announcementText.style.display = now < announcementUntil && ship.NavigationObserverAboard ? DisplayStyle.Flex : DisplayStyle.None;
             if (now < refreshAt) return;
             refreshAt = now + (Open ? .045f : .35f);

@@ -186,6 +186,12 @@ namespace MassiveArmy.Networking {
                 var approach=touchdown.Copy();approach.tick--;approach.sequence--;approach.ship.landed=false;approach.ship.autoFlight=true;approach.pose.y+=75;approach.ship.pose.y+=75;
                 var lagOffset=new Double3(0,20,0);
                 var tilt=Quaternion.Euler(0,0,40);
+                var groundSurface=new PlanetSurface(definition);
+                var unsafeDisplay=SurvivalClientPresentation.Sample(null,approach,1,Vector2.zero,new Double3(0,-150,0),new Double3(0,-100,0),Quaternion.identity);
+                check(unsafeDisplay.pose.Distance(unsafeDisplay.ship.pose)==0&&
+                    SurvivalClientPresentation.ShipGroundClearance(unsafeDisplay.ship,groundSurface)<-.35&&
+                    SurvivalClientPresentation.ShipGroundClearance(approach.ship,groundSurface)>0,
+                    "The cockpit and hull share the sampled pose and the ground check detects a buried visual correction");
                 var viewed=SurvivalClientPresentation.Sample(approach,touchdown,.1f,Vector2.zero,lagOffset,lagOffset,tilt);
                 check(viewed.pose.Distance(touchdown.pose)==0&&viewed.ship.pose.Distance(touchdown.ship.pose)==0&&Quaternion.Angle(ShipRotation(viewed.ship),Quaternion.identity)<.001f,
                     "Touchdown clears flight interpolation and residual correction while the pilot is still seated");
@@ -194,6 +200,13 @@ namespace MassiveArmy.Networking {
                 session.ReconcilePresentation(approach);
                 check(session.visualCorrection.Magnitude==0&&session.visualShipCorrection.Magnitude==0&&session.visualShipRotationCorrection==Quaternion.identity,
                     "Reconciliation cannot reintroduce a flight correction after touchdown");
+                var manual=approach.Copy();manual.ship.autoFlight=false;manual.ship.pose.y+=20;manual.pose=manual.ship.pose;
+                session.predicted=approach;
+                session.visualCorrection=session.visualShipCorrection=new Double3(0,-75,0);
+                session.ReconcilePresentation(manual);
+                check(session.visualCorrection.Magnitude==0&&session.visualShipCorrection.Magnitude==0,
+                    "Entering an automatic descent drops stale manual-flight corrections");
+                session.predicted=touchdown;
                 var profile=session.ShipCorrectionProfile;
                 check(profile.Smooth(lagOffset,.1f,1).Magnitude==20&&profile.Smooth(lagOffset,.1f,1,keepFreeZone:false).Magnitude<20,
                     "Automatic descent corrects offsets inside the manual flight free zone");

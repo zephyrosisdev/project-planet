@@ -50,8 +50,9 @@ namespace MassiveArmy.Networking
                 if (IndustrialAuthority.DroidJob(action.item))
                 {
                     var surface = surfaces[ship.pose.body];
-                    SurvivalNatureRuntime.GenerateNear(authority, surface, launch, Config.seed, (point, radius) =>
-                        ShipPathClear(-1, point.body, SurvivalDroidFlight.Point(point), SurvivalDroidFlight.Point(point), radius), 6);
+                    if(TryAuthorityRoadReservation(surface.Definition,out var roads))
+                        SurvivalNatureRuntime.GenerateNear(authority, surface, launch, Config.seed, (point, radius) =>
+                            ShipPathClear(-1, point.body, SurvivalDroidFlight.Point(point), SurvivalDroidFlight.Point(point), radius), 6,roads);
                 }
                 return null;
             }

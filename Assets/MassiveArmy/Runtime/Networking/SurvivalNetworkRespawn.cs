@@ -33,12 +33,13 @@ namespace MassiveArmy.Networking {
             if(point==null)return "Respawn point unavailable";var resolved=ResolveNetworkInventoryPose(point.pose);if(!resolved.HasValue)return "Respawn frame unavailable";
             return authority.ManageRespawnPoint(peer.record.actor,point.id,resolved.Value,rename?action.item:null);
         }
-        string RespawnNetworkPlayer(Peer peer,long pointId){
+        string RespawnNetworkPlayer(Peer peer,long pointId,bool nearSettlement=false){
             var actor=authority.World.Actor(peer.record.actor);if(actor.health>0)return "Player is alive";
             var point=authority.World.RespawnPoint(pointId);
             if(pointId!=0&&(point==null||point.owner!=actor.id))return "Respawn point is no longer yours";
             if(point!=null&&point.pose.frame!=0)return RespawnAboardShip(peer,point);
-            var destination=pointId==0?peer.record.spawn:point.pose;
+            if(nearSettlement&&pointId==0&&!settlementSpawn.HasValue)return "No clear settlement spawn is available";
+            var destination=pointId==0?(nearSettlement?settlementSpawn.Value:peer.record.spawn):point.pose;
             if(destination.frame!=0||!surfaces.TryGetValue(destination.body,out var surface))return "Respawn region unavailable";
             bool found=false;FramePose exit=default;
             // Resolve terrain edits and occupancy on the server; never accept a client destination.
@@ -55,7 +56,8 @@ namespace MassiveArmy.Networking {
             peer.record.interiorWalking=peer.motion.interior=false;peer.motion.ship=null;peer.motion.vehicle=null;peer.motion.vehicleDefinition=null;ResetWalking(peer);peer.motion.pose=exit;peer.motion.pitch=peer.motion.viewYaw=0;peer.motion.verticalSpeed=0;peer.motion.grounded=true;peer.motion.epoch++;peer.input.Clear();return null;
         }
         void RespawnPointsGUI(bool dead){
-            if(dead){networkUi.Label("Choose a respawn location");if(networkUi.Button("Home region"))Submit(new SurvivalAction{kind="respawn"});}
+            if(dead){networkUi.Label("Choose a respawn location");if(networkUi.Button("Home region"))Submit(new SurvivalAction{kind="respawn"});
+                if(networkUi.Button("Near a settlement"))Submit(new SurvivalAction{kind="respawn",item="settlement"});}
             else networkUi.Label("YOUR RESPAWN POINTS");
             foreach(var point in latest.respawnPoints){
                 double cooldown=point.RemainingSeconds(latest.industryTick);networkUi.Label(point.name+(cooldown>0?" · ready in "+Math.Ceiling(cooldown)+" s":""));

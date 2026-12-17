@@ -38,9 +38,13 @@ namespace MassiveArmy.EditorTools
                 {
                     string name=TerrainSurfaceLibrary.LayerNames[layer];
                     Debug.Log("Building terrain texture: "+name);
-                    var colours=ReadSource(name+"_Albedo.png");
-                    var heightPixels=ReadSource(name+"_Height.png");
+                    bool sampleGrass=name=="Grass"||name=="DryGrass";
+                    string folder=sampleGrass?"Borg/":"";
+                    var colours=ReadSource(folder+name+"_Albedo.png");
+                    var heightPixels=ReadSource(folder+name+"_Height.png");
+                    var sourceNormals=sampleGrass?ReadSource(folder+name+"_Normal.png"):null;
                     MakePeriodic(colours);MakePeriodic(heightPixels);
+                    if(sourceNormals!=null)MakePeriodic(sourceNormals);
                     var heights=new float[Size*Size];
                     for(int i=0;i<heights.Length;i++)heights[i]=heightPixels[i].grayscale;
                     // Height normalization is shared across the full image, never per tile or mip.
@@ -56,7 +60,9 @@ namespace MassiveArmy.EditorTools
                         int i=x+y*Size;
                         float dx=(Height(heights,x+1,y)-Height(heights,x-1,y))*.5f*scale;
                         float dy=(Height(heights,x,y+1)-Height(heights,x,y-1))*.5f*scale;
-                        var n=new Vector3(-dx,-dy,1).normalized;
+                        var n=sampleGrass
+                            ? new Vector3(sourceNormals[i].r*2-1,sourceNormals[i].g*2-1,sourceNormals[i].b*2-1).normalized
+                            : new Vector3(-dx,-dy,1).normalized;
                         normals[i]=new Color(n.x*.5f+.5f,n.y*.5f+.5f,n.z*.5f+.5f,1);
                         float h=heights[i];heightPixels[i]=new Color(h,h,h,1);
                         packed[i]=new Color(normals[i].r,normals[i].g,h,Roughness[layer]);
@@ -77,7 +83,8 @@ namespace MassiveArmy.EditorTools
                 if(library==null){library=ScriptableObject.CreateInstance<TerrainSurfaceLibrary>();AssetDatabase.CreateAsset(library,path);}
                 library.albedo=AssetDatabase.LoadAssetAtPath<Texture2DArray>(ResourceFolder+"/AlbedoArray.asset");
                 library.surfaceData=AssetDatabase.LoadAssetAtPath<Texture2DArray>(ResourceFolder+"/SurfaceDataArray.asset");
-                library.layerParameters=parameters;library.NotifySettingsChanged();EditorUtility.SetDirty(library);
+                if(library.layerParameters==null||library.layerParameters.Length!=layers)library.layerParameters=parameters;
+                library.NotifySettingsChanged();EditorUtility.SetDirty(library);
                 AssetDatabase.SaveAssets();AssetDatabase.Refresh();
                 BuildPreview();
                 Debug.Log("Terrain art ready: 27 1K maps, nine layers, two BC7 arrays with mipmaps.");

@@ -29,11 +29,14 @@ namespace MassiveArmy.Networking {
             else Bodies=settings.Generate(home);
             if(restore){
                 if(state.bodies.Count!=Bodies.Length)throw new InvalidDataException("Saved universe body count does not match its generator");
-                foreach(var body in Bodies){var saved=state.bodies.Find(b=>b.body==body.bodyId);if(saved==null||saved.json==null||saved.json.Length>1048576)throw new InvalidDataException("Saved universe body definition is missing or oversized");JsonUtility.FromJsonOverwrite(saved.json,body);Validate(body);}
+                foreach(var body in Bodies){var saved=state.bodies.Find(b=>b.body==body.bodyId);if(saved==null||saved.json==null||saved.json.Length>1048576)throw new InvalidDataException("Saved universe body definition is missing or oversized");body.OverwriteSavedDefinition(saved.json);Validate(body);}
             }
             else {
                 float relief=ReadRelief(state.systemJson);
                 if(relief!=1)foreach(var body in Bodies)if(body.bodyId!=state.homeBody)ScaleRelief(body,relief);
+                int catalogue=home.settlements?.buildingCatalogueVersion??0;
+                if(catalogue!=0)foreach(var body in Bodies)
+                    if(body.settlements?.enabled==true)body.settlements.buildingCatalogueVersion=catalogue;
             }
             foreach(var body in Bodies){Validate(body);if(definitions.ContainsKey(body.bodyId))throw new InvalidDataException("Duplicate universe body identity");definitions.Add(body.bodyId,body);}
             if(Galaxy!=null)foreach(var node in Galaxy.Nodes){node.stableId=Key(state.worldId,"celestial",node.id);if(node.planet>=0){var body=Bodies[node.planet];node.mu=body.gravitationalParameter;node.radius=body.radius;node.name=body.displayName;}}
@@ -87,7 +90,7 @@ namespace MassiveArmy.Networking {
             if(state.regions==null||state.regions.Count!=state.bodies.Count)throw new InvalidDataException("Saved universe region ownership is incomplete");
             var ids=new HashSet<int>();foreach(var body in state.bodies)if(body==null||body.body<=0||!ids.Add(body.body)||body.stableId!=Key(world,"body",body.body))throw new InvalidDataException("Invalid saved body identity");
             var regions=new HashSet<int>();foreach(var region in state.regions)if(region==null||!ids.Contains(region.body)||!regions.Add(region.body)||string.IsNullOrWhiteSpace(region.instance)||region.epoch<1)throw new InvalidDataException("Invalid saved region ownership");
-            var saved=state.bodies.Find(b=>b.body==state.homeBody);if(saved==null)throw new InvalidDataException("Saved home body is missing");var home=ScriptableObject.CreateInstance<PlanetDefinition>();JsonUtility.FromJsonOverwrite(saved.json,home);return new SurvivalUniverse(state,settings,home,true);
+            var saved=state.bodies.Find(b=>b.body==state.homeBody);if(saved==null)throw new InvalidDataException("Saved home body is missing");var home=ScriptableObject.CreateInstance<PlanetDefinition>();home.OverwriteSavedDefinition(saved.json);return new SurvivalUniverse(state,settings,home,true);
         }
         internal PlanetDefinition Definition(int body)=>definitions.TryGetValue(body,out var definition)?definition:null;
         internal SurvivalUniverseManifest Manifest(string instance)=>new SurvivalUniverseManifest{seed=State.seed,world=State.worldId,instance=instance,system=State.systemJson,galaxy=State.galaxyJson,home=State.bodies.Find(b=>b.body==State.homeBody).json};
@@ -96,13 +99,13 @@ namespace MassiveArmy.Networking {
             var parameters=JsonUtility.FromJson<Parameters>(manifest.system);if(parameters==null||!SurvivalServerConfig.Finite(parameters.scale)||parameters.scale<1||parameters.scale>1000||parameters.planetCount<1||parameters.planetCount>1536)throw new InvalidDataException("Invalid universe generation parameters");
             if(!SurvivalServerConfig.ValidTerrainRelief(parameters.Relief))throw new InvalidDataException("Invalid universe generation relief");
             var settings=parameters.Create();if(!string.IsNullOrEmpty(manifest.galaxy)){settings.galaxy=ScriptableObject.CreateInstance<GalaxyDefinition>();JsonUtility.FromJsonOverwrite(manifest.galaxy,settings.galaxy);}
-            var home=ScriptableObject.CreateInstance<PlanetDefinition>();JsonUtility.FromJsonOverwrite(manifest.home,home);Validate(home);
+            var home=ScriptableObject.CreateInstance<PlanetDefinition>();home.OverwriteSavedDefinition(manifest.home);Validate(home);
             var state=new SurvivalUniverseState{worldId=manifest.world,seed=manifest.seed,homeBody=home.bodyId,systemJson=manifest.system,galaxyJson=manifest.galaxy};
             var result=new SurvivalUniverse(state,settings,home,false);foreach(var body in result.Bodies)state.regions.Add(new SurvivalRegionOwnership{body=body.bodyId,instance=manifest.instance});return result;
         }
         internal PlanetDefinition ApplyDefinition(string json){
             if(string.IsNullOrEmpty(json)||json.Length>16384)throw new InvalidDataException("Invalid region definition");var copy=ScriptableObject.CreateInstance<PlanetDefinition>();
-            try{JsonUtility.FromJsonOverwrite(json,copy);Validate(copy);var target=Definition(copy.bodyId);if(target==null)throw new InvalidDataException("Unknown region identity");JsonUtility.FromJsonOverwrite(json,target);surfaces.Remove(target.bodyId);if(Galaxy!=null){var node=Galaxy.Nodes[Galaxy.NodeFor(target)];node.mu=target.gravitationalParameter;node.radius=target.radius;}return target;}finally{ArmyLifetime.Destroy(copy);}
+            try{copy.OverwriteSavedDefinition(json);Validate(copy);var target=Definition(copy.bodyId);if(target==null)throw new InvalidDataException("Unknown region identity");target.OverwriteSavedDefinition(json);surfaces.Remove(target.bodyId);if(Galaxy!=null){var node=Galaxy.Nodes[Galaxy.NodeFor(target)];node.mu=target.gravitationalParameter;node.radius=target.radius;}return target;}finally{ArmyLifetime.Destroy(copy);}
         }
         internal PlanetSurface Surface(int body){if(surfaces.TryGetValue(body,out var surface))return surface;var definition=Definition(body);if(definition==null)return null;surface=new PlanetSurface(definition);surfaces.Add(body,surface);return surface;}
         internal bool Owns(int body,string instance){var region=State.regions.Find(r=>r.body==body);return region!=null&&region.instance==instance;}

@@ -12,6 +12,7 @@ namespace MassiveArmy.Planetary {
     internal sealed class PlayerBuildAuthority {
         readonly IndustrialAuthority authority;readonly Func<int,PlanetSurface> surface;
         internal readonly PlayerModuleProfile[] profiles=PlayerBuildingProfiles.Create(true);
+        internal Func<int,Double3,Quaternion,BuildSolid[],bool> SettlementOverlap;
         readonly Dictionary<int,(string json,PlayerBuildStorage storage)> cache=new Dictionary<int,(string,PlayerBuildStorage)>();
         internal PlayerBuildAuthority(IndustrialAuthority authority,Func<int,PlanetSurface> surface){this.authority=authority;this.surface=surface;}
         internal PlayerBuildStorage Storage(int body){var saved=authority.World.buildStates.Find(s=>s.body==body);string json=saved?.json;if(cache.TryGetValue(body,out var found)&&found.json==json)return found.storage;var storage=json==null?new PlayerBuildStorage():JsonUtility.FromJson<PlayerBuildStorage>(json);cache[body]=(json,storage);return storage;}
@@ -90,6 +91,7 @@ namespace MassiveArmy.Planetary {
             if(authority.World.CampReserved(Pose(actor.pose.body,site,record.position),10))return "Keep neutral camps and pad approaches clear of construction";
             var profile=profiles[(int)record.kind];int body=actor.pose.body;var centre=Point(site,record.position);var rotation=Rotation(site,record);
             if(record.position.magnitude>PlayerBuildingProfiles.SiteRadius||Pose(body,site,record.position).Distance(actor.pose)>PlayerBuildingProfiles.Reach)return "Move within construction reach and site extent";
+            if(SettlementOverlap?.Invoke(body,centre,rotation,profile.Shape(record.open))==true)return "Claim the settlement building before editing its plot";
             foreach(var otherSite in storage.playerBuildSites){if((centre-otherSite.anchor).Magnitude>PlayerBuildingProfiles.SiteRadius+32)continue;var position=Double3.Rotate(Quaternion.Inverse(otherSite.rotation),centre-otherSite.anchor).Float;var q=Quaternion.Inverse(otherSite.rotation)*rotation;
                 foreach(var other in otherSite.modules){if(door&&other.id==record.id)continue;var shape=profiles[(int)other.kind];
                     if(!door&&site==otherSite&&record.parent!=0&&!profile.Room&&!shape.Room){if((other.position-position).sqrMagnitude<.0004f&&(other.kind==profile.kind||shape.Wall&&profile.Wall))return "Module socket already filled";continue;}
