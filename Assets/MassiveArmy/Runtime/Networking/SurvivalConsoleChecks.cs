@@ -13,6 +13,7 @@ namespace MassiveArmy.Networking
         {
             var defaults = ReadServerConfig("{}");
             check(defaults.hungerEnabled && defaults.thirstEnabled, "Legacy server configuration keeps food and water needs enabled");
+            check(defaults.adminPlayerIds.Length == 0, "Legacy server configuration starts with an empty admin list");
             check(!ReadServerConfig("{\"hungerEnabled\":false}").hungerEnabled, "Hunger can be disabled in server configuration");
 
             var world = new IndustrialWorld();
@@ -40,20 +41,22 @@ namespace MassiveArmy.Networking
             var host = new GameObject("Console authority fixture");
             var session = host.AddComponent<SurvivalNetworkSession>();
             session.authority = store;
-            session.consoleAdmins = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+            session.Config = ReadServerConfig("{\"adminPlayerIds\":[\" console-fixture \", \"second-admin\", \"\"]}");
             try
             {
                 store.Save();
-                var peer = new Peer { record = record };
+                var peer = new Peer { record = new SurvivalPlayerRecord { actor = actor.id, identity = "Console-fixture" } };
                 long wood = actor.inventory.Count("wood");
                 const string GiveWood = "give item \"wood\" \"5\"";
                 check(session.ExecuteConsole(peer, GiveWood, out _) != null && actor.inventory.Count("wood") == wood,
                     "An authenticated but unlisted player cannot grant items");
                 check(session.ExecuteConsole(peer, "world save", out _) != null && !File.Exists(checkpoint + ".bak"),
                     "An authenticated but unlisted player cannot trigger a world checkpoint");
-                session.consoleAdmins.Add(record.identity);
+                check(session.PublicConfig().adminPlayerIds.Length == 0 && session.Config.adminPlayerIds.Length == 3,
+                    "The welcome configuration excludes admin IDs without changing the server allowlist");
+                peer.record = record;
                 check(session.ExecuteConsole(peer, GiveWood, out _) == null && actor.inventory.Count("wood") == wood + 5,
-                    "An allowlisted player grants a bounded quantity into their own inventory");
+                    "A player listed in server.json grants a bounded quantity into their own inventory");
                 check(session.ExecuteConsole(peer, "give item wood -1", out _) != null && actor.inventory.Count("wood") == wood + 5,
                     "Malformed grant quantities leave inventory unchanged");
                 check(session.ExecuteConsole(peer, "god", out _) == null && actor.GodMode && actor.health == 100,

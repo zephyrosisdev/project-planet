@@ -8,6 +8,10 @@ namespace MassiveArmy {
         readonly List<Vector3> positions=new List<Vector3>(),normals=new List<Vector3>();readonly List<Vector2> uv=new List<Vector2>();readonly List<Color> colours=new List<Color>();readonly List<int> indices=new List<int>();
         static readonly Vector3[] BoxNormals={Vector3.right,Vector3.left,Vector3.up,Vector3.down,Vector3.forward,Vector3.back};
         public int Triangles=>indices.Count/3;
+        internal int VertexCount=>positions.Count;
+        internal void TransformVertices(int first,Vector3 origin,Quaternion rotation){
+            for(int i=first;i<positions.Count;i++){positions[i]=origin+rotation*positions[i];normals[i]=rotation*normals[i];}
+        }
         public void Clear(){positions.Clear();normals.Clear();uv.Clear();colours.Clear();indices.Clear();}
         public void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color colour){int first=positions.Count;var n=Vector3.Cross(b-a,c-a).normalized;positions.Add(a);positions.Add(b);positions.Add(c);positions.Add(d);for(int i=0;i<4;i++){normals.Add(n);colours.Add(colour);}uv.Add(Vector2.zero);uv.Add(Vector2.right);uv.Add(Vector2.one);uv.Add(Vector2.up);indices.Add(first);indices.Add(first+1);indices.Add(first+2);indices.Add(first);indices.Add(first+2);indices.Add(first+3);}
         public void Triangle(Vector3 a,Vector3 b,Vector3 c,Color colour){int first=positions.Count;var n=Vector3.Cross(b-a,c-a).normalized;positions.Add(a);positions.Add(b);positions.Add(c);for(int i=0;i<3;i++){normals.Add(n);colours.Add(colour);}uv.Add(Vector2.zero);uv.Add(Vector2.right);uv.Add(Vector2.one);indices.Add(first);indices.Add(first+1);indices.Add(first+2);}

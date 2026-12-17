@@ -151,11 +151,11 @@ namespace MassiveArmy.Planetary
             var launch = SurvivalDroidFlight.Launch(ship, slot);
             string error = Authority.OrderDroid(actor.id, ship, slot, job, launch);
             if (error != null) { message = error; return; }
-            if (IndustrialAuthority.DroidJob(job))
+            if (IndustrialAuthority.DroidJob(job)&&world.TrySettlementRoadReservation(out var roads))
                 SurvivalNatureRuntime.GenerateNear(Authority, surface, launch, world.terrainSeed,
                     (point, radius) => point.Distance(ship.pose) > 70 &&
                         !OfflineDroidBlocked(Body(point) + new Double3(PlanetPrecisionPolicy.Direction(Body(point))) * 8,
-                            Body(point) + new Double3(PlanetPrecisionPolicy.Direction(Body(point))) * .5), 6);
+                            Body(point) + new Double3(PlanetPrecisionPolicy.Direction(Body(point))) * .5), 6,roads);
             message = "Order received";
             RefreshOfflineDroidMenu();
         }

@@ -186,6 +186,32 @@ namespace MassiveArmy.Networking {
                 check(normalTouchdown>30&&acceleratedTouchdown>30&&Math.Abs(normalTouchdown-acceleratedTouchdown)<=1&&
                     (normal.Pose.position-accelerated.Pose.position).Magnitude<.001&&largestStep<4,
                     "Normal and accelerated clocks reach the same landing site over the same real time without snapping");
+                start.pose.position=new Double3(0,body.radius+2238.6,0);
+                start.heldClearance=2238.6;
+                start.wasTerrainFlight=true;
+                start.pose.rotation=Quaternion.Euler(-45,0,0);
+                normal.RestoreSimulation(start);
+                for(int tick=0;tick<30;tick++)
+                    normal.StepSimulation(dt,new Vector3(0,-1,1),Vector3.zero,false,false,false,false,false);
+                check(normal.CaptureSimulation().heldClearance<start.heldClearance-59,
+                    "The descent control has priority over pitched-forward assisted thrust");
+                normal.RestoreSimulation(start);
+                normal.StepSimulation(dt,Vector3.zero,Vector3.zero,false,false,false,false,true);
+                check(normal.AutoFlightActive&&normal.AutoFlightProgress>0,"Space starts a landing from a stopped assisted hover at 2.24 km");
+                normal.StepSimulation(dt,Vector3.zero,Vector3.zero,true,false,false,false,false);
+                var cancelled=normal.Pose.position;
+                normal.StepSimulation(dt,Vector3.zero,Vector3.zero,false,false,false,false,false);
+                check(!normal.AutoFlightActive&&!normal.Landed&&(normal.Pose.position-cancelled).Magnitude<.01,
+                    "The brake cancels an automatic descent and restores a stationary hover");
+                normal.StepSimulation(dt,Vector3.zero,Vector3.zero,false,false,false,false,true);
+                double peakSpeed=0;
+                for(int tick=0;tick<1500&&normal.AutoFlightActive;tick++)
+                {
+                    normal.StepSimulation(dt,Vector3.zero,Vector3.zero,false,false,false,false,false);
+                    peakSpeed=Math.Max(peakSpeed,normal.Pose.linearVelocity.Magnitude);
+                }
+                check(normal.Landed&&Math.Abs(normal.Pose.position.Magnitude-body.radius-8.3)<.02&&peakSpeed<PlanetSpacecraft.LandingMaxSpeed,
+                    $"The long descent touches down safely with bounded speed (landed={normal.Landed}, clearance={normal.GroundClearance:F3}, peak={peakSpeed:F1} m/s)");
             }finally{UnityEngine.Object.DestroyImmediate(body);}
         }
     }

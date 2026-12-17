@@ -70,7 +70,7 @@ namespace MassiveArmy.Planetary
         }
         void RefreshPilotHelp(){
             var key=Networking.SurvivalNetworkSession.Bindings.pilotAssist;if(controlsHelpLabel==null||controlsHelpKey==key)return;controlsHelpKey=key;
-            controlsHelpLabel.text=(world.NetworkPresentation?"": "Left mouse: rockets (45 s fail-safe).\n")+$"\nSpace: land / take off · R/C: climb.\nHold K: {CruiseSpeedReadout} in space · J: dock.\n{key}: flight assist · L: orbital coast.\nB: brake / cancel autopilot.\nGreen outline: valid assisted landing site.\nBlue: local two-body orbit reference.\nGreen: gravity forecast (coast only).";
+            controlsHelpLabel.text=(world.NetworkPresentation?"": "Left mouse: rockets (45 s fail-safe).\n")+$"\nSpace: land / take off · R: climb · C: descend.\nHold K: {CruiseSpeedReadout} in space · J: dock.\n{key}: flight assist · L: orbital coast.\nB: brake / cancel autopilot.\nGreen outline: valid assisted landing site.\nBlue: local two-body orbit reference.\nGreen: gravity forecast (coast only).";
         }
         void UpdatePilotHud()
         {
@@ -78,12 +78,19 @@ namespace MassiveArmy.Planetary
             if(pilotVisible!=active){pilotVisible=active;pilotUi.Root.style.display=active?DisplayStyle.Flex:DisplayStyle.None;nextOrbitRefresh=0;}
             if(!active)return;pilotCompass?.Refresh();RefreshPilotHelp();
             Prediction();
-            if(FlightAssistEnabled||Landed)RefreshLandingPreview();
-            landingPanel.style.display=(Landed||AutoFlightActive||LandingPreviewVisible||LandingStatus.Contains("BLOCKED"))?DisplayStyle.Flex:DisplayStyle.None;
+            double clearance=GroundClearance;
+            bool withinLandingRange=clearance<=LandingAltitudeLimit;
+            bool nearSurface=clearance<=TerrainAssistAltitude*2;
+            if(nearSurface||Landed)RefreshLandingPreview();
+            bool warpCutoff=CruiseInhibited&&!withinLandingRange&&!Landed&&!AutoFlightActive;
+            landingPanel.style.display=(Landed||AutoFlightActive||nearSurface||warpCutoff||LandingStatus.Contains("BLOCKED"))?DisplayStyle.Flex:DisplayStyle.None;
             var landingColor=(LandingAvailable||AutoFlightActive)?Color.green:Landed&&!LandingStatus.StartsWith("TAKEOFF BLOCKED")?new Color(.65f,.85f,1):new Color(1,.25f,.15f);
-            landingLabel.text=AutoFlightActive?$"{(autoTakeoff?"TAKING OFF":"LANDING")} · {AutoFlightProgress*100:0}%":LandingStatus;
+            landingLabel.text=AutoFlightActive?$"{(autoTakeoff?"TAKING OFF":"LANDING")} · {AutoFlightProgress*100:0}%":
+                warpCutoff?"WARP CUTOFF · CONTINUE UNDER NORMAL THRUST":LandingStatus;
             landingLabel.style.color=landingColor;
-            landingInfo.text=$"CLEARANCE {GroundClearance:0} m · SPEED {SpeedReadout}\n{Networking.SurvivalNetworkSession.Bindings.pilotAssist} · FLIGHT ASSIST {(FlightAssistEnabled?"ON":"OFF")}";
+            bool skimming=!GearDeployed&&!FlightAssistEnabled&&!Landed&&!AutoFlightActive&&clearance<=7;
+            landingInfo.text=$"CLEARANCE {clearance:0} m · SPEED {SpeedReadout}\n{Networking.SurvivalNetworkSession.Bindings.pilotAssist} · FLIGHT ASSIST {(FlightAssistEnabled?"ON":"OFF")}"+
+                (skimming?"\nTERRAIN CONTACT · G DEPLOY GEAR · SPACE ASSISTED LANDING":"");
             landingDrawing.Lines.Clear();if(LandingPreviewVisible){var from=pose.position;var delta=LandingPosition-from;var up=LandingPosition.Float.normalized;var flat=Vector3.ProjectOnPlane(delta.Float,up);float run=Mathf.Max(100,flat.magnitude),drop=Mathf.Max(10,-Vector3.Dot(delta.Float,up));var forward=flat.sqrMagnitude>.01f?flat.normalized:Vector3.ProjectOnPlane(pose.rotation*Vector3.forward,up).normalized;Vector2 previous=Vector2.zero;
                 for(int i=0;i<=16;i++){var d=((AutoFlightActive?AutoPoint(Mathf.Lerp(AutoFlightProgress,1,i/16f)):LandingCurve(from,LandingPosition,i/16f))-from).Float;var point=new Vector2(30+Vector3.Dot(d,forward)/run*220,10-Vector3.Dot(d,up)/drop*60);if(i>0)landingDrawing.Lines.Add((previous,point,landingColor));previous=point;}landingDrawing.Lines.Add((previous+new Vector2(-18,5),previous+new Vector2(18,5),landingColor));}landingDrawing.MarkDirtyRepaint();
             orbitalDockLabel.text=DockingStatus;weaponLabel.text=world.NetworkPresentation?ReentryReadout+ShipPowerReadout:$"ROCKETS {ActiveRockets}/{RocketCapacity} AIRBORNE · {(ActiveRockets>=RocketCapacity?"WAIT FOR DETONATION":fireDelay>0?"RELOADING":"READY")}"+ReentryReadout+ShipPowerReadout;

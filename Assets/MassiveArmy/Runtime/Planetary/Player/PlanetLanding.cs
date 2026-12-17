@@ -6,18 +6,21 @@ namespace MassiveArmy.Planetary
     public sealed partial class PlanetSpacecraft
     {
         public const float LandingMaxAltitude=600,LandingMaxSpeed=180,TakeoffRise=80;
+        const double MinimumFootClearance=-.35, NearSurfaceLift=16;
         public bool LandingAvailable {get;private set;}
         public string LandingStatus {get;private set;}="LANDED · SPACE TO TAKE OFF";
         public Double3 LandingPosition {get;private set;}
         public Quaternion LandingRotation {get;private set;}=Quaternion.identity;
         public bool ShowLandingPreview=true;
         public bool AutoFlightActive {get;private set;}
+        float LandingAltitudeLimit=>FlightAssistEnabled&&!CruiseActive?TerrainAssistAltitude:LandingMaxAltitude;
         public float AutoFlightProgress=>AutoFlightActive?Mathf.Clamp01(autoElapsed/autoDuration):0;
         Double3 autoStart,autoEnd;Quaternion autoRotation,autoEndRotation;float autoElapsed,autoDuration;bool autoTakeoff;
         Double3 AutoPoint(double t){double eased=t*t*(3-2*t);return autoTakeoff?autoStart+(autoEnd-autoStart)*eased:LandingCurve(autoStart,autoEnd,eased);}
         void BeginAutoFlight(Double3 end,Quaternion rotation,bool takeoff){
             autoStart=pose.position;autoEnd=end;autoRotation=pose.rotation;autoEndRotation=rotation;autoTakeoff=takeoff;autoElapsed=0;
-            autoDuration=takeoff?3.5f:Mathf.Clamp((float)(end-autoStart).Magnitude/45f,3.5f,12);
+            float distance=(float)(end-autoStart).Magnitude;
+            autoDuration=takeoff?3.5f:Math.Max(Mathf.Clamp(distance/45f,3.5f,12),distance/60f);
             SetFlightAssistance(true);AutoFlightActive=true;Landed=false;RotationLocked=false;GearDeployed=true;
             pose.linearVelocity=new Double3();pose.angularVelocity=Vector3.zero;angularVelocity=Vector3.zero;shipFrame.Pose=pose;
             LandingAvailable=false;LandingStatus=takeoff?"TAKING OFF":"LANDING";nextOrbitRefresh=0;nextArcRefresh=0;
@@ -28,14 +31,8 @@ namespace MassiveArmy.Planetary
             // Check both orientations while the hull turns, and the terrain footprint at the next pose.
             if(!simulationOnly)Physics.SyncTransforms();
             bool safe=HullSweep(pose.position,next,pose.rotation)&&HullSweep(pose.position,next,rotation);
-            for(int z=-1;z<=1&&safe;z++)for(int x=-1;x<=1;x++){
-                var local=new Double3(x*26,-8,z*50);var foot=next+Double3.Rotate(rotation,local);
-                double clearance=FootClearance(foot);
-                // A parked hull can touch uneven ground or a subsequently graded plot.
-                // Let it lift out of that contact, but never deepen it or ignore a new obstacle.
-                double minimum=autoTakeoff?Math.Min(-.35,FootClearance(pose.position+Double3.Rotate(pose.rotation,local))-.001):-.35;
-                if(clearance<minimum){safe=false;break;}
-            }
+            safe=safe&&LandingFeetClear(pose.position,pose.rotation,next,rotation,
+                autoTakeoff||elapsed<autoDuration&&next.Magnitude>pose.position.Magnitude);
             if(!safe){AutoFlightActive=false;if(autoTakeoff&&autoElapsed==0)Landed=true;pose.linearVelocity=new Double3();pose.angularVelocity=Vector3.zero;shipFrame.Pose=pose;SetFlightAssistance(true);LandingStatus="AUTO ASSIST STOPPED · PATH BLOCKED";nextLandingRefresh=Time.unscaledTime+2;return;}
             pose.linearVelocity=(next-pose.position)*(1.0/dt);var turn=rotation*Quaternion.Inverse(pose.rotation);turn.ToAngleAxis(out float angle,out Vector3 axis);if(angle>180)angle-=360;pose.angularVelocity=angle==0?Vector3.zero:axis*(angle*Mathf.Deg2Rad/dt);
             pose.position=next;pose.rotation=rotation;autoElapsed=elapsed;
@@ -43,7 +40,7 @@ namespace MassiveArmy.Planetary
             else LandingStatus=(autoTakeoff?"TAKING OFF":"LANDING")+$" · {t*100:0}%";
             shipFrame.Pose=pose;
         }
-        double FootClearance(Double3 foot){var direction=foot.Float.normalized;return foot.Magnitude-SimulationDefinition.radius-Math.Max(surface.SampleHeight(direction),SimulationDefinition.oceanHeight);}
+        double FootClearance(Double3 foot){var direction=PlanetPrecisionPolicy.Direction(foot);return foot.Magnitude-SimulationDefinition.radius-Math.Max(surface.SampleHeight(direction),SimulationDefinition.oceanHeight);}
         int landingRevision;float nextLandingRefresh;readonly Collider[] landingOverlaps=new Collider[128];readonly RaycastHit[] landingHits=new RaycastHit[128];
         readonly Vector4[] landingLines=new Vector4[160];GraphicsBuffer landingBuffer;Material landingMaterial;int landingLineCount;
         static readonly Vector3 HullCentre=new Vector3(0,-2,-7),HullHalf=new Vector3(27,5.5f,48);
@@ -58,7 +55,7 @@ namespace MassiveArmy.Planetary
             if(landingRevision!=SimulationDefinition.Edits.Revision){LandingAvailable=false;LandingStatus="LANDING RED · TERRAIN CHANGED";nextLandingRefresh=0;return false;}
             // Use exactly the displayed destination; recheck its safety without choosing another site.
             Physics.SyncTransforms();if(!CheckApproach(LandingPosition,LandingRotation)){LandingAvailable=false;LandingStatus="LANDING BLOCKED · APPROACH OBSTACLE";return false;}
-            if(Speed>LandingMaxSpeed||GroundClearance>LandingMaxAltitude){LandingAvailable=false;LandingStatus="LANDING UNAVAILABLE · SLOW / DESCEND";return false;}
+            if(Speed>LandingMaxSpeed||GroundClearance>LandingAltitudeLimit){LandingAvailable=false;LandingStatus="LANDING UNAVAILABLE · SLOW / DESCEND";return false;}
             BeginAutoFlight(LandingPosition,LandingRotation,false);Rebase();return true;
         }
         static Double3 LandingCurve(Double3 start,Double3 end,double t){
@@ -67,25 +64,50 @@ namespace MassiveArmy.Planetary
             var horizontal=delta-up*CruiseDot(delta,up);
             // Evaluate the metre-scale curve around the starting point. The
             // interpolation weights never multiply the full planet radius.
-            var a=horizontal*.35;
+            // Give a ship skimming the terrain a rising first leg before turning
+            // and settling onto the site. Higher approaches retain their curve.
+            double lift=Math.Max(0,NearSurfaceLift+CruiseDot(delta,up));
+            var a=horizontal*.35+up*lift;
             var b=delta+up*Math.Min(180,Math.Max(20,delta.Magnitude*.3));
             double q=1-t;
             return start+a*(3*q*q*t)+b*(3*q*t*t)+delta*(t*t*t);
         }
-        bool CheckApproach(Double3 end,Quaternion rotation){var previous=pose.position;for(int i=1;i<=16;i++){var p=LandingCurve(pose.position,end,i/16d);if(!HullSweep(previous,p,rotation))return false;
-                for(int z=-1;z<=1;z++)for(int x=-1;x<=1;x++){if(x!=0&&z==0||x==0&&z!=0)continue;var foot=p+Double3.Rotate(rotation,new Double3(x*26,-8,z*50));var direction=foot.Float.normalized;if(foot.Magnitude<SimulationDefinition.radius+surface.SampleHeight(direction)-.35)return false;}
-                previous=p;}return true;}
+        bool LandingFeetClear(Double3 from,Quaternion fromRotation,Double3 to,Quaternion toRotation,bool recovering){
+            for(int z=-1;z<=1;z++)for(int x=-1;x<=1;x++){
+                var local=new Double3(x*26,-8,z*50);
+                double clearance=FootClearance(to+Double3.Rotate(toRotation,local));
+                if(clearance>=MinimumFootClearance)continue;
+                if(!recovering||clearance<FootClearance(from+Double3.Rotate(fromRotation,local))-.001)return false;
+            }
+            return true;
+        }
+        bool CheckApproach(Double3 end,Quaternion rotation){
+            var previous=pose.position;var previousRotation=pose.rotation;
+            for(int i=1;i<=16;i++){
+                float time=i/16f;
+                double eased=time*time*(3-2*time);
+                var point=LandingCurve(pose.position,end,eased);
+                float turn=Mathf.Clamp01(time/.7f);turn=turn*turn*(3-2*turn);
+                var nextRotation=Quaternion.Slerp(pose.rotation,rotation,turn);
+                if(!HullSweep(previous,point,previousRotation)||!HullSweep(previous,point,nextRotation)||
+                    !LandingFeetClear(previous,previousRotation,point,nextRotation,i<16&&point.Magnitude>previous.Magnitude))return false;
+                previous=point;previousRotation=nextRotation;
+            }
+            return true;
+        }
         public void RefreshLandingPreview(bool force=false){if(AutoFlightActive)return;if(!force&&Time.unscaledTime<nextLandingRefresh)return;nextLandingRefresh=Time.unscaledTime+.2f;LandingAvailable=false;
             if(Landed){if(!LandingStatus.StartsWith("TAKEOFF BLOCKED"))LandingStatus="LANDED · SPACE TO TAKE OFF";LandingPosition=pose.position;LandingRotation=pose.rotation;return;}
+            if(GroundClearance>LandingAltitudeLimit){LandingStatus=$"LANDING RED · HOLD C TO DESCEND BELOW {LandingAltitudeLimit:0} m";return;}
+            if(Speed>LandingMaxSpeed){LandingStatus="LANDING RED · SLOW BELOW 180 m/s";return;}
             landingRevision=SimulationDefinition.Edits.Revision;var up=Direction;var heading=Vector3.ProjectOnPlane(pose.rotation*Vector3.forward,up).normalized;if(heading.sqrMagnitude<.1f)heading=Vector3.ProjectOnPlane(pose.rotation*Vector3.up,up).normalized;
-            var drift=Vector3.ProjectOnPlane(pose.linearVelocity.Float,up);var target=pose.position+new Double3(Vector3.ClampMagnitude(drift*.65f,140));var direction=target.Float.normalized;
+            var drift=Vector3.ProjectOnPlane(pose.linearVelocity.Float,up);var target=pose.position+new Double3(Vector3.ClampMagnitude(drift*.65f,140));var direction=PlanetPrecisionPolicy.Direction(target);
             float h=surface.SampleHeight(direction);var right=Vector3.Cross(up,heading).normalized;
-            float Height(float x,float z){var d=(new Double3(direction)*SimulationDefinition.radius+new Double3(right*x+heading*z)).Float.normalized;return surface.SampleHeight(d);}
+            float Height(float x,float z){var d=PlanetPrecisionPolicy.Direction(new Double3(direction)*SimulationDefinition.radius+new Double3(right*x+heading*z));return surface.SampleHeight(d);}
             float sx=(Height(26,0)-Height(-26,0))/52,sz=(Height(0,50)-Height(0,-50))/100;var normal=(direction-right*sx-heading*sz).normalized;
             LandingRotation=Quaternion.LookRotation(Vector3.ProjectOnPlane(heading,normal).normalized,normal);float high=0,low=0;bool water=h<=SimulationDefinition.oceanHeight;
             for(int z=-4;z<=4;z++)for(int x=-2;x<=2;x++){float px=x*13,pz=z*12.5f;float sample=Height(px,pz);water|=sample<=SimulationDefinition.oceanHeight;float residual=sample-h-sx*px-sz*pz;high=Mathf.Max(high,residual);low=Mathf.Min(low,residual);}
             LandingPosition=surface.GetSurfacePositionPrecise(direction)+new Double3(normal)*(8.3+high);
-            if(GroundClearance>LandingMaxAltitude){LandingStatus="LANDING RED · DESCEND BELOW 600 m";return;}if(Speed>LandingMaxSpeed){LandingStatus="LANDING RED · SLOW BELOW 180 m/s";return;}if(water){LandingStatus="LANDING RED · WATER";return;}
+            if(water){LandingStatus="LANDING RED · WATER";return;}
             if(Vector3.Dot(normal,direction)<Mathf.Cos(8*Mathf.Deg2Rad)||high-low>2.5f){LandingStatus="LANDING RED · STEEP / UNEVEN GROUND";return;}
             Physics.SyncTransforms();if(OverlapsHull(LandingPosition,LandingRotation)||!CheckApproach(LandingPosition,LandingRotation)){LandingStatus="LANDING RED · OBSTRUCTED APPROACH";return;}
             LandingAvailable=true;LandingStatus="LANDING GREEN · SPACE TO LAND";

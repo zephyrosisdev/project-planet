@@ -16,7 +16,8 @@ namespace MassiveArmy.Networking {
         void ChangeClientRegion(SurvivalRegion region){
             if(welcome==null||region?.version!=1||!SurvivalServerConfig.Finite(region.simulationSeconds)||region.simulationSeconds<0)throw new InvalidDataException("Invalid region transition");
             var definition=universe.ApplyDefinition(region.definition);universe.Advance(region.simulationSeconds);welcome.definition=region.definition;
-            visible.Clear();ClearEntityViews();DisposeVehicleSimulations();DisposeShipSimulations();ClearLargeSnapshots();unacknowledged.Clear();predictionHistory.Clear();predicted=null;clientAccumulator=0;lastClientStepAt=0;
+            CaptureClientNavigation(definition.bodyId);
+            visible.Clear();ClearEntityViews(preserveNavigationTable:true);DisposeVehicleSimulations();DisposeShipSimulations();ClearLargeSnapshots();unacknowledged.Clear();predictionHistory.Clear();predicted=null;clientAccumulator=0;lastClientStepAt=0;
             if(HeadlessProbeClient){if(headlessDefinition!=null)Destroy(headlessDefinition);headlessDefinition=Instantiate(definition);}
             else{pendingNetworkPlanet=definition;app.PrepareNetworkPlanet(definition,universe.Settings.RuntimeSizeMultiplier,this);}
         }

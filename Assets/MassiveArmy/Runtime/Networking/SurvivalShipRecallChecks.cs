@@ -13,6 +13,7 @@ namespace MassiveArmy.Networking {
                 var actor=world.Register(1,new FramePose{body=1,y=10000.05});var record=new SurvivalPlayerRecord{actor=1,identity="recall-owner"};world.multiplayer.players.Add(record);var peer=new Peer{record=record,motion=new SurvivalMotion{actor=1,pose=actor.pose}};session.peers.Add(1,peer);
                 var guest=new SurvivalPlayerRecord{actor=2,identity="recall-guest"};world.multiplayer.players.Add(guest);world.Register(2,new FramePose{body=1,y=-10000});var crew=new Peer{record=guest,motion=new SurvivalMotion{actor=2}};
                 var layout=ShipModules.Starter(1);world.ships.Add(layout);var ship=new SurvivalShipState{entity=layout.id,owner=1,landed=false,pose=new FramePose{body=1,x=2000,y=12000},physics=JsonUtility.ToJson(new PlanetShipSimulationSnapshot{pose=new SpacePose{position=new Double3(2000,12000,0),rotation=Quaternion.identity},orbitHold=true})};world.multiplayer.ships.Add(ship);
+                RunTerrainSkimLandingChecks(layout,check);
                 check(session.RecallShip(crew,ship.entity)!=null,"Only the authenticated owner can call a ship");
                 guest.attachedShip=ship.entity;check(session.RecallShip(peer,ship.entity)!=null,"Disconnected passengers also prevent remote ship recall");guest.attachedShip=0;
                 ship.dockedStation=99;check(session.RecallShip(peer,ship.entity)!=null,"Recall cannot steal a ship from a station berth");ship.dockedStation=0;
@@ -52,6 +53,32 @@ namespace MassiveArmy.Networking {
                 using(var blocked=new PlanetSpacecraft(definition,layout,(a,b,q)=>false)){blocked.RestoreSimulation(airborne);blocked.BeginRecall(planned.recallDestination,planned.recallRotation,1000);blocked.StepSimulation(1f/30,Vector3.zero,Vector3.zero,false,false,false,false,false);var stopped=blocked.CaptureSimulation();check(!stopped.recallActive&&!stopped.autoFlight&&(stopped.pose.position-airborne.pose.position).Magnitude==0,"A blocked recall stops at its last safe pose");}
                 check(meshes==Resources.FindObjectsOfTypeAll<Mesh>().Length&&cameras==Resources.FindObjectsOfTypeAll<Camera>().Length,"Recall authority creates no render resources");
             }finally{session.DisposeShipSimulations();session.authority=null;store.Dispose();DestroyImmediate(go);DestroyImmediate(definition);}
+        }
+
+        static void RunTerrainSkimLandingChecks(ShipAssembly layout,Action<bool,string> check){
+            var planet=ScriptableObject.CreateInstance<PlanetDefinition>();
+            planet.radius=10375902;planet.terrainHeight=0;planet.oceanHeight=-100;planet.stampTerrain=false;
+            try{
+                bool pathClear=true;
+                using var ship=new PlanetSpacecraft(planet,layout,(_,_,_)=>pathClear);
+                const float dt=1f/30;
+                var start=new PlanetShipSimulationSnapshot{pose=new SpacePose{position=new Double3(0,planet.radius+5d,0),rotation=Quaternion.identity}};
+                void Step(bool land=false)=>ship.StepSimulation(dt,Vector3.zero,Vector3.zero,false,false,false,false,land);
+                ship.RestoreSimulation(start);
+                Step();
+                check(!ship.Landed&&Math.Abs(ship.GroundClearance-5)<.01,"Manual flight keeps a gear-up hull above the terrain");
+                Step(true);
+                check(ship.AutoFlightActive&&ship.GearDeployed&&ship.GroundClearance>5,"Space starts a rising landing approach from the gear-up terrain floor");
+                for(int tick=0;tick<240&&ship.AutoFlightActive;tick++)Step();
+                check(ship.Landed&&!ship.AutoFlightActive&&Math.Abs(ship.GroundClearance-8.3)<.01,"The skim recovery completes a landing at large-planet scale");
+
+                ship.RestoreSimulation(start);
+                Step(true);var safePose=ship.Pose.position;pathClear=false;Step();
+                check(!ship.AutoFlightActive&&!ship.Landed&&(ship.Pose.position-safePose).Magnitude<.001,"A new obstruction stops the skim recovery at the last safe pose");
+                pathClear=true;var fast=start.pose;fast.linearVelocity=new Double3(200,0,0);start.pose=fast;ship.RestoreSimulation(start);
+                Step(true);
+                check(!ship.AutoFlightActive&&!ship.Landed,"The skim recovery still rejects excessive landing speed");
+            }finally{DestroyImmediate(planet);}
         }
     }
 }

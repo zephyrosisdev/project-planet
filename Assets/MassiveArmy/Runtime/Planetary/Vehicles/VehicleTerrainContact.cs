@@ -28,12 +28,17 @@ namespace MassiveArmy.Planetary
             return new Double3(Up(position))*(-Gravity(position));
         }
         public float Gravity(Double3 position)=>FixedGravity??(float)(surface.Definition.gravitationalParameter/System.Math.Max(1,position.Magnitude*position.Magnitude));
-        public Double3 Surface(Double3 position,float clearance=0)=>surface.ProjectToSurface(position,clearance);
+        public Double3 Surface(Double3 position,float clearance=0)=>position*((surface.WalkingFloor(position)+clearance)/position.Magnitude);
         Vector3 Normal(Double3 position){var d=position*(1/position.Magnitude);var up=d.Float;var tangent=Vector3.Cross(Mathf.Abs(up.y)>.9f?Vector3.right:Vector3.up,up).normalized;var bitangent=Vector3.Cross(up,tangent);double e=surface.Definition.experimentalGpuDoublePrecision?2.0/surface.Definition.radius:PlanetPrecisionPolicy.NormalSampleAngle(surface.Definition.radius);var t=new Double3(tangent)*e;var b=new Double3(bitangent)*e;float x=(float)((surface.SampleHeight(d+t)-surface.SampleHeight(d-t))/(2*e*surface.Definition.radius)),z=(float)((surface.SampleHeight(d+b)-surface.SampleHeight(d-b))/(2*e*surface.Definition.radius));return (up-tangent*x-bitangent*z).normalized;}
         public bool Probe(Double3 point,Vector3 up,float above,float depth,out VehicleGroundContact contact){
             var top=point+new Double3(up)*above;var ground=CanonicalOnlyGround?default:Surface(point);double distance=Vector3.Dot((top-ground).Float,up);
-            bool found=!CanonicalOnlyGround&&distance>=-.01&&distance<=above+depth;contact=CanonicalOnlyGround?default:new VehicleGroundContact{position=ground,normal=Normal(point)};
+            bool found=!CanonicalOnlyGround&&distance>=-.01&&distance<=above+depth;
+            contact=CanonicalOnlyGround?default:new VehicleGroundContact{position=ground,
+                normal=surface.TryTunnelFloor(point,.6f,out var tunnel)?tunnel.normal:Normal(point)};
             float best=found?(float)distance:above+depth;
+            if(surface.TryTransportDeck(point,above,out var bridge)){
+                float d=Vector3.Dot((top-bridge.position).Float,up);if(d>=0&&d<=best){best=d;found=true;contact=bridge;}
+            }
             if(CanonicalProbe!=null&&CanonicalProbe(point,up,above,depth,out var canonical)){
                 float d=Vector3.Dot((top-canonical.position).Float,up);if(d>=0&&d<=best){best=d;found=true;contact=canonical;}
             }
@@ -47,7 +52,15 @@ namespace MassiveArmy.Planetary
         public Vector3 Sweep(Double3 position,Quaternion rotation,VehicleDefinition definition,Vector3 delta)=>Sweep(position,rotation,definition,delta,out _);
         public Vector3 Sweep(Double3 position,Quaternion rotation,VehicleDefinition definition,Vector3 delta,out Vector3 hitNormal,bool includeFloor=false){
             hitNormal=Vector3.zero;LastObstacle=null;
-            if(!UsePhysicsContacts)return CanonicalSweep!=null?CanonicalSweep(position,rotation,definition,delta,out hitNormal):delta;
+            var from=position+new Double3(rotation*Vector3.ProjectOnPlane(definition.chassisCentre,Vector3.up));
+            var to=surface.ConstrainTunnel(from,from+new Double3(delta),definition.chassisSize.x*.5f,
+                definition.chassisCentre.y+definition.chassisSize.y*.5f,out var tunnelWall);
+            if(tunnelWall.sqrMagnitude>0)delta=(to-from).Float;
+            if(!UsePhysicsContacts){
+                var motion=CanonicalSweep!=null?CanonicalSweep(position,rotation,definition,delta,out hitNormal):delta;
+                if(hitNormal.sqrMagnitude==0)hitNormal=tunnelWall;
+                return motion;
+            }
             float length=delta.magnitude;if(length<.00001f)return delta;
             Vector3 Cast(Double3 start,Vector3 motion,bool carrierOnly,out Vector3 normal,out Collider obstacle){
                 normal=Vector3.zero;obstacle=null;float length=motion.magnitude;if(length<.00001f)return motion;
@@ -59,7 +72,7 @@ namespace MassiveArmy.Planetary
                 return motion*(allowed/length);
             }
             var allowedWorld=Cast(position,delta,false,out hitNormal,out var worldObstacle);LastObstacle=worldObstacle;
-            if(MovingCarrier==null)return allowedWorld;
+            if(MovingCarrier==null){if(hitNormal.sqrMagnitude==0)hitNormal=tunnelWall;return allowedWorld;}
             // Query the moving hull in its current pose. The vehicle's inertial
             // displacement remains intact; only its motion relative to the hull is clipped.
             var carried=VehicleParking.TransportPoint(PreviousCarrierPose,MovingCarrier.CarrierPose,position);

@@ -10,7 +10,7 @@ Older servers refuse upgraded saves.
 
 **N** can engage orbit hold at **30 km** on the home planet. Terrain clearance
 still takes priority on bodies with exceptionally high relief; visual atmosphere
-height alone no longer forces a 66–72 km orbit. Orbit hold maintains your current
+height alone no longer forces a 66â€“72 km orbit. Orbit hold maintains your current
 altitude when engaged; it does not automatically descend to 30 km.
 
 The crosshair is restored in the online HUD and hides while menus/chat capture
@@ -25,9 +25,9 @@ corrections are smoothed together, including interior walking at accelerated
 test speeds. A death container has no player/ship movement collider and is not
 used as a second seated character.
 
-After a Home-region respawn, use **Escape → CALL SHIP TO LAND NEAR ME**
+After a Home-region respawn, use **Escape â†’ CALL SHIP TO LAND NEAR ME**
 (also available in the **F4** ship panel). The server finds dry, level ground
-roughly 140–800 m from where you called, then flies your ship there and lands.
+roughly 140â€“800 m from where you called, then flies your ship there and lands.
 Stay near your call location: the destination does not follow your character.
 The ship must be empty, powered, undocked and at the same planet as you.
 Passengers, including disconnected passengers, prevent recall. Landed ships
@@ -37,7 +37,7 @@ obstacles or loss of power also stop it. Move to open ground and retry if the
 route or landing area is blocked. After arrival, board using the ramp as usual.
 Ships farther than `shipRecallShortcutDistance` (default 10 km) first move to a checked approach 300-600 m above the landing site, then fly the final landing normally. Occupants, ownership, same-planet and landing-clearance checks still apply.
 Default recall cruise speed is 1000 m/s, configurable with `shipRecallSpeed`
-(10–10000 m/s); this uses simulation time, including enabled test acceleration.
+(10â€“10000 m/s); this uses simulation time, including enabled test acceleration.
 Site searches are throttled to one per ship per ten wall-clock seconds.
 
 The default `RunServer.bat` now starts the large-planet test world with time controls; `RunServer-LargeWorld.bat` remains an alias.
@@ -225,6 +225,11 @@ and repeated ship physics JSON is cached to reduce client work.
 
 ## Orbit hold and compass correction
 
+The cockpit reports the warp cutoff and landing limits as you approach the
+surface. If the hull is skimming the terrain with the gear retracted, **Space**
+can start an assisted landing at a clear, level site. The approach lifts away
+from the terrain before settling and still checks landing speed and obstacles.
+
 Press N once while piloting in planetary orbital space to enable orbit hold;
 press N again to turn it off. Shift boosts the bounded thruster correction.
 Manual translation, braking, warp, landing or docking cancels hold. Orbit hold
@@ -248,7 +253,7 @@ settings and world state are unchanged.
 ## EVA and neutral camps
 
 Open the rear airlock in space and walk out to enter EVA. WASD controls suit
-thrust, R/C moves up/down and Shift boosts. You inherit the ship�s orbital
+thrust, R/C moves up/down and Shift boosts. You inherit the ship’s orbital
 velocity; releasing controls brakes suit movement without stopping your orbit.
 Return through the open rear hatch below 8 m/s relative speed. Ship ownership
 and invitations still apply, and suit oxygen is consumed outside breathable air.
@@ -259,7 +264,7 @@ within 1 km of a free pad, below 600 m clearance and 180 m/s. Select AUTO LAND;
 the server reserves the pad and checks its approach. LAUNCH FROM PAD rises and
 moves clear before releasing the berth. CANCEL PAD APPROACH stops an approach.
 
-For barter, disembark and stand within 6 m of the kiosk. Choose quantity 1�20
+For barter, disembark and stand within 6 m of the kiosk. Choose quantity 1–20
 and an offer. Shops have finite persistent stocks and accept actual items; there
 is no credits balance or automatic restocking in this playtest. Camp markers
 appear on the compass for the current planet. New camps are generated on first
@@ -305,17 +310,23 @@ backtick or Escape to close it. Commands are case-insensitive.
 - `god` toggles invulnerability and heals the character when enabled.
 - `give item "stone axe" "1"` adds a known item to your own inventory. Item IDs
   such as `stone-axe` are also accepted. Inventory capacity still applies.
-- `whoami` shows your authenticated player ID in multiplayer.
+- `whoami` shows your authenticated player ID in multiplayer. Click **Copy Player ID** or run `whoami copy` to copy it.
 - `world save` starts a multiplayer world checkpoint. The server log confirms completion.
 
-Single Player permits both cheats. To enable server console commands for selected multiplayer
-players, copy their IDs from `whoami` and start the server from the same
-PowerShell window where you set the environment variable:
+Single Player permits both cheats. For multiplayer, copy the authenticated IDs
+from the in-game console, add them to `adminPlayerIds` in the server's
+`server.json`, and restart the server. For one or more admins, use a JSON array
+of ID strings.
 
-```powershell
-$env:SURVIVAL_CONSOLE_ADMINS = 'your-player-id,second-player-id'
-.\RunServer.bat
+```json
+"adminPlayerIds": ["your-player-id", "second-player-id"]
 ```
+
+Both bundled launchers read the list from `server.json` on every launch and copy
+it into the generated large-world configuration. The
+`SURVIVAL_CONSOLE_ADMINS` environment variable also grants access to its listed
+IDs. To revoke access, remove the ID from every source where it appears and
+restart the server.
 
 Multiplayer god mode ends on disconnect. Single Player god mode ends when
 the save is closed. It protects health while the survival meters continue
@@ -325,6 +336,8 @@ The dedicated server creates its initial checkpoint when the world is first
 created. After that, checkpoints run every real-time hour or on `world save`.
 A manual save restarts the hourly timer. The recovery journal records changes
 between checkpoints, including on player disconnect and server shutdown.
+
+New multiplayer survivors start on dry land outside a settlement when a clear site is available. Existing survivors can choose **Near a settlement** on the respawn screen. Home and player-placed respawn points remain available.
 
 ## Ship droids and cargo
 

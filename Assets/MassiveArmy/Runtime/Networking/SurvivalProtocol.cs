@@ -16,8 +16,10 @@ namespace MassiveArmy.Networking {
         public float forwardX,forwardY,forwardZ;public double walkVelocityX,walkVelocityY,walkVelocityZ;public bool grounded,interior;public string notice;
         public SurvivalVehicleState vehicle;public string vehicleDefinition;public float viewYaw;
         public SurvivalShipState ship;
+        public List<SurvivalTowerRide> towerLift=new List<SurvivalTowerRide>();
+        internal SurvivalTowerRide ActiveTowerLift=>towerLift!=null&&towerLift.Count>0?towerLift[0]:default;
         public bool eva;public double evaVelocityX,evaVelocityY,evaVelocityZ,evaSuitX,evaSuitY,evaSuitZ;
-        public SurvivalMotion Copy(){var copy=(SurvivalMotion)MemberwiseClone();if(vehicle!=null)copy.vehicle=vehicle.Copy();if(ship!=null)copy.ship=ship.Copy();return copy;}
+        public SurvivalMotion Copy(){var copy=(SurvivalMotion)MemberwiseClone();if(vehicle!=null)copy.vehicle=vehicle.Copy();if(ship!=null)copy.ship=ship.Copy();if(towerLift?.Count>0)copy.towerLift=new List<SurvivalTowerRide>(towerLift);return copy;}
     }
     [Serializable] internal sealed class SurvivalAction {
         public int version=1;public long sequence,tick,epoch,viewTick;public uint inputSequence;public string kind;public IndustrialCommand command;public Planetary.PlayerBuildCommand building;
@@ -140,7 +142,8 @@ namespace MassiveArmy.Networking {
             state.verticalSpeed-=surface.Definition.gravitationalParameter/Math.Max(1,position.Magnitude*position.Magnitude)*dt;
             var horizontal=WalkingVelocity(state,(forward*move.y+right*move.x)*(float)speed,up,dt,acceleration,braking);
             var next=position+new Planetary.Double3(horizontal*dt+up*(float)(state.verticalSpeed*dt));
-            double floor=surface.Definition.radius+(double)surface.SampleHeight(next)+.05;state.grounded=next.Magnitude<=floor;
+            next=surface.ConstrainTunnel(position,next,Planetary.PlanetPlayerCollision.Radius,Planetary.PlanetPlayerCollision.Height,out _);
+            double floor=surface.WalkingFloor(next)+.05;state.grounded=next.Magnitude<=floor;
             if(state.grounded){next*=floor/Math.Max(1,next.Magnitude);state.verticalSpeed=0;}
             var nextUp=Planetary.PlanetPrecisionPolicy.Direction(next);forward=Quaternion.FromToRotation(up,nextUp)*forward;
             state.pose.x=next.x;state.pose.y=next.y;state.pose.z=next.z;state.forwardX=forward.x;state.forwardY=forward.y;state.forwardZ=forward.z;

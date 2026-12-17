@@ -32,7 +32,7 @@ namespace MassiveArmy {
         internal void StartNetworkSurvival(string definitionJson,SurvivalNetworkSession session){
             StartSurvivalGame();planetSession.NetworkPresentation=true;
             if(planetSession.definition!=null)ArmyLifetime.Destroy(planetSession.definition);
-            var template=ScriptableObject.CreateInstance<Planetary.PlanetDefinition>();JsonUtility.FromJsonOverwrite(definitionJson,template);planetSession.ConfigureDefinition(template,template.terrainSeed);ArmyLifetime.Destroy(template);
+            var template=ScriptableObject.CreateInstance<Planetary.PlanetDefinition>();template.OverwriteSavedDefinition(definitionJson);planetSession.ConfigureDefinition(template,template.terrainSeed);ArmyLifetime.Destroy(template);
             planetSession.configuredRadius=planetSession.definition.radius;planetSession.terrainSeed=planetSession.definition.terrainSeed;planetSession.returnToMenu=()=>{_ = session.Disconnect();};session.BindWorld(planetSession);
         }
 

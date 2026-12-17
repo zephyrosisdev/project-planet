@@ -8,13 +8,23 @@ namespace MassiveArmy.Planetary {
     public sealed class SurvivalWorldPreset:ScriptableObject {
         public string presetId="default-survival";
         [Min(1)] public int revision=1;
+        public bool useSeededBuildingCatalogue;
         public PlanetDefinition homePlanet;
         public PlanetSystemDefinition system;
         public SurvivalWorldPresetData Capture(){
             if(homePlanet==null||system==null)throw new InvalidOperationException("World preset needs a home planet and system");
             var copy=Instantiate(system);
-            try{copy.galaxy=null;var json=JsonUtility.ToJson(copy).Replace("\"galaxy\":{\"instanceID\":0}","\"galaxy\":null");var data=new SurvivalWorldPresetData{presetId=presetId,revision=revision,homeJson=JsonUtility.ToJson(homePlanet),systemJson=json,galaxyJson=system.galaxy==null?null:JsonUtility.ToJson(system.galaxy)};data.Validate();return data;}
-            finally{ArmyLifetime.Destroy(copy);}
+            var home=Instantiate(homePlanet);
+            try{
+                copy.galaxy=null;
+                if(useSeededBuildingCatalogue&&home.settlements?.enabled==true)
+                    home.settlements.buildingCatalogueVersion=SurvivalSettlementSettings.RoadFrontageVersion;
+                var json=JsonUtility.ToJson(copy).Replace("\"galaxy\":{\"instanceID\":0}","\"galaxy\":null");
+                var data=new SurvivalWorldPresetData{presetId=presetId,revision=revision,homeJson=JsonUtility.ToJson(home),systemJson=json,
+                    galaxyJson=system.galaxy==null?null:JsonUtility.ToJson(system.galaxy)};
+                data.Validate();return data;
+            }
+            finally{ArmyLifetime.Destroy(home);ArmyLifetime.Destroy(copy);}
         }
         public static SurvivalWorldPresetData Load(string path=null){
             if(!string.IsNullOrWhiteSpace(path))return SurvivalWorldPresetData.Parse(File.ReadAllText(path));
@@ -30,6 +40,19 @@ namespace MassiveArmy.Planetary {
     [Serializable] public sealed class SurvivalWorldPresetData {
         public int formatVersion=1,revision=1;public string presetId,homeJson,systemJson,galaxyJson;
         public string Fingerprint(){using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(JsonUtility.ToJson(this)))).Replace("-","");}
+        // Pre-universe saves only recorded entity poses. Keep their occupied surface free of newly generated sites.
+        internal SurvivalWorldPresetData ForLegacyOccupiedWorld()
+        {
+            var template=ScriptableObject.CreateInstance<PlanetDefinition>();
+            try{
+                template.OverwriteSavedDefinition(homeJson);
+                if(template.settlements!=null)template.settlements.enabled=false;
+                var copy=(SurvivalWorldPresetData)MemberwiseClone();
+                copy.homeJson=JsonUtility.ToJson(template);
+                return copy;
+            }
+            finally{ArmyLifetime.Destroy(template);}
+        }
         public static SurvivalWorldPresetData Parse(string json){if(string.IsNullOrWhiteSpace(json)||json.Length>1048576)throw new InvalidDataException("World preset is empty or oversized");var data=JsonUtility.FromJson<SurvivalWorldPresetData>(json);if(data==null)throw new InvalidDataException("Invalid world preset JSON");data.Validate();return data;}
         static bool Finite(double value)=>!double.IsNaN(value)&&!double.IsInfinity(value);
         public void Validate(){
@@ -45,7 +68,7 @@ namespace MassiveArmy.Planetary {
         }
         public PlanetDefinition CreateHome(int seed,float scale=1){
             if(!Finite(scale)||scale<1||scale>1000)throw new ArgumentException("World scale must be between 1 and 1000");
-            var home=ScriptableObject.CreateInstance<PlanetDefinition>();try{JsonUtility.FromJsonOverwrite(homeJson,home);home.bodyId=1;home.terrainSeed=seed;home.radius*=scale;home.gravitationalParameter*=(double)scale*scale;return home;}catch{ArmyLifetime.Destroy(home);throw;}
+            var home=ScriptableObject.CreateInstance<PlanetDefinition>();try{home.OverwriteSavedDefinition(homeJson);home.bodyId=1;home.terrainSeed=seed;home.radius*=scale;home.gravitationalParameter*=(double)scale*scale;return home;}catch{ArmyLifetime.Destroy(home);throw;}
         }
         public PlanetSystemDefinition CreateSystem(float scaleOverride=0){
             var template=ScriptableObject.CreateInstance<PlanetSystemDefinition>();GalaxyDefinition galaxy=null;

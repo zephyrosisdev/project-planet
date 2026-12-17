@@ -5,6 +5,18 @@ namespace MassiveArmy.Planetary
     // coordinates belong to the body, independent of cube faces and render origins.
     public static class PlanetClimate
     {
+        internal static Biome BiomeAt(Vector3 direction,int seed,float relief,float sea,float height)
+        {
+            if(height<sea)return Biome.Ocean;
+            if(height<sea+1)return Biome.Beach;
+            var climate=Sample(direction,(seed%1009)*.017f);
+            float temperature=Mathf.Clamp01(climate.x-Mathf.Max(0,height-sea)/Mathf.Max(1000,Mathf.Abs(relief)*1.7f)*.65f);
+            float moisture=climate.y;
+            if(temperature<.14f)return Biome.Glacier;
+            if(temperature<.3f)return Biome.Tundra;
+            if(temperature>.68f)return moisture<.38f?Biome.HotDesert:moisture<.53f?Biome.Savanna:moisture<.68f?Biome.SeasonalForest:Biome.Rainforest;
+            return moisture<.3f?Biome.Steppe:moisture<.5f?Biome.Grassland:moisture>.7f?Biome.TemperateRainforest:Biome.TemperateForest;
+        }
         static float Hash(int x,int y,int z){unchecked{uint h=(uint)x*1597334677u^(uint)y*3812015801u^(uint)z*2798796415u;h^=h>>16;h*=2246822519u;h^=h>>13;return (h&0xffffffu)/16777215f;}}
         public static float Noise(Vector3 p){int x=Mathf.FloorToInt(p.x),y=Mathf.FloorToInt(p.y),z=Mathf.FloorToInt(p.z);var f=p-new Vector3(x,y,z);f=new Vector3(f.x*f.x*(3-2*f.x),f.y*f.y*(3-2*f.y),f.z*f.z*(3-2*f.z));
             return Mathf.Lerp(Mathf.Lerp(Mathf.Lerp(Hash(x,y,z),Hash(x+1,y,z),f.x),Mathf.Lerp(Hash(x,y+1,z),Hash(x+1,y+1,z),f.x),f.y),Mathf.Lerp(Mathf.Lerp(Hash(x,y,z+1),Hash(x+1,y,z+1),f.x),Mathf.Lerp(Hash(x,y+1,z+1),Hash(x+1,y+1,z+1),f.x),f.y),f.z);}

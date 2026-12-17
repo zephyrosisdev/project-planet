@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UIElements;
 using MassiveArmy.Industrial;
@@ -13,8 +14,8 @@ namespace MassiveArmy.Planetary {
     }
     /// <summary>Retained UI only; bounded ephemeris references, no GPU readbacks or world marker objects.</summary>
     internal sealed class PlanetNavigationCompass:VisualElement {
-        const int PlanetLimit=12,MarkerLimit=20;
-        enum Icon {Planet,Ship,Order}
+        const int PlanetLimit=12,SettlementLimit=4,MarkerLimit=20+SettlementLimit;
+        enum Icon {Planet,Ship,Order,Settlement}
         struct Marker {internal long id;internal float x,y,size,bearing,pitch;internal Color color;internal Icon icon;internal bool hidden;}
         sealed class Tape:VisualElement {
             internal readonly Marker[] markers=new Marker[MarkerLimit];internal int count;internal float heading;
@@ -27,6 +28,7 @@ namespace MassiveArmy.Planetary {
                 for(int i=0;i<count;i++){var m=markers[i];if(m.hidden)continue;var c=new Vector2(m.x,m.y);float r=m.size*.5f;p.lineWidth=1.6f;p.strokeColor=m.color;
                     if(m.icon==Icon.Planet){Circle(p,c,r,18);p.BeginPath();p.MoveTo(c+new Vector2(-r*1.35f,r*.45f));p.LineTo(c+new Vector2(r*1.35f,-r*.45f));p.Stroke();}
                     else if(m.icon==Icon.Ship){p.BeginPath();p.MoveTo(c+new Vector2(0,-r));p.LineTo(c+new Vector2(r,r));p.LineTo(c+new Vector2(0,r*.45f));p.LineTo(c+new Vector2(-r,r));p.ClosePath();p.Stroke();}
+                    else if(m.icon==Icon.Settlement){p.BeginPath();p.MoveTo(c+new Vector2(-r,r));p.LineTo(c+new Vector2(-r,0));p.LineTo(c+new Vector2(0,-r));p.LineTo(c+new Vector2(r,0));p.LineTo(c+new Vector2(r,r));p.ClosePath();p.Stroke();}
                     else {p.BeginPath();p.MoveTo(c+new Vector2(0,-r));p.LineTo(c+new Vector2(r,0));p.LineTo(c+new Vector2(0,r));p.LineTo(c+new Vector2(-r,0));p.ClosePath();p.Stroke();}
                     if(Mathf.Abs(m.pitch)>4){float sign=m.pitch>0?-1:1;var tip=c+Vector2.up*(sign*(r+5));p.BeginPath();p.MoveTo(tip+new Vector2(-3,-sign*3));p.LineTo(tip);p.LineTo(tip+new Vector2(3,-sign*3));p.Stroke();}
                     if(Mathf.Abs(m.bearing)>150){float sign=Mathf.Sign(m.bearing);var tip=c+Vector2.right*(sign*(r+5));p.BeginPath();p.MoveTo(tip+new Vector2(-sign*3,-3));p.LineTo(tip);p.LineTo(tip+new Vector2(-sign*3,3));p.Stroke();}
@@ -36,7 +38,10 @@ namespace MassiveArmy.Planetary {
             static void Circle(Painter2D painter,Vector2 centre,float radius,int steps){painter.BeginPath();for(int i=0;i<=steps;i++){float angle=i*Mathf.PI*2/steps;var point=centre+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*radius;if(i==0)painter.MoveTo(point);else painter.LineTo(point);}painter.Stroke();}
         }
         readonly PlanetDevelopment world;readonly bool flight;readonly Tape tape=new Tape();readonly Label readout=new Label(),reference=new Label();readonly Label[] cardinals=new Label[4];
-        readonly PlanetDefinition[] planets=new PlanetDefinition[PlanetLimit];readonly double[] distances=new double[PlanetLimit];readonly string[] names=new string[MarkerLimit];readonly double[] ranges=new double[MarkerLimit];readonly CompassProjection[] projections=new CompassProjection[MarkerLimit];readonly long[] previousIds=new long[MarkerLimit];readonly float[] previousBearings=new float[MarkerLimit];int previousCount;
+        readonly PlanetDefinition[] planets=new PlanetDefinition[PlanetLimit];readonly double[] distances=new double[PlanetLimit];readonly string[] names=new string[MarkerLimit];readonly double[] ranges=new double[MarkerLimit];readonly CompassProjection[] projections=new CompassProjection[MarkerLimit];readonly long[] previousIds=new long[MarkerLimit];readonly Icon[] previousIcons=new Icon[MarkerLimit];readonly float[] previousBearings=new float[MarkerLimit];int previousCount;
+        readonly List<int> nearestSettlements=new List<int>(SettlementLimit);
+        SurvivalSettlementAtlas settlementAtlas;
+        float nextSettlementSelection;
         Vector3 lastForward=Vector3.forward,lastNorth=Vector3.forward;float nextSelection,nextText,lastWidth=-1;int planetCount,omitted,overlapCount,focus=-1,previousFocus=-2,selectedNode=-1;PlanetDefinition lastBody,homePlanet;string homeLabel;
         internal PlanetNavigationCompass(PlanetDevelopment world,bool flight=false){
             this.world=world;this.flight=flight;name="navigation-compass";pickingMode=PickingMode.Ignore;style.position=Position.Absolute;style.top=flight?86:14;style.height=138;style.display=DisplayStyle.None;style.backgroundColor=new Color(.015f,.03f,.045f,.66f);style.borderBottomWidth=1;style.borderBottomColor=new Color(.2f,.55f,.7f,.45f);
@@ -82,15 +87,38 @@ namespace MassiveArmy.Planetary {
             double range=body.position.RelativeTo(observer).Magnitude;if(!includeNearby&&body.bodyId==world.definition.bodyId&&range-body.radius<1000)return;
             double score=selected?-1:Math.Max(0,range-body.radius);int at=0;while(at<planetCount&&distances[at]<=score)at++;if(at>=PlanetLimit){omitted++;return;}if(planetCount==PlanetLimit)omitted++;int end=Math.Min(planetCount,PlanetLimit-1);for(int i=end;i>at;i--){planets[i]=planets[i-1];distances[i]=distances[i-1];}planets[at]=body;distances[at]=score;planetCount=Math.Min(PlanetLimit,planetCount+1);
         }
-        void AddMarker(long id,Double3 delta,Vector3 right,Vector3 forward,Vector3 up,double pitch,string title,double range,Icon icon,Color color){if(tape.count>=MarkerLimit)return;var projection=NavigationCompassMath.Project(Dot(delta,right),Dot(delta,forward),Dot(delta,up),pitch);if(!projection.valid)return;for(int old=0;old<previousCount;old++)if(previousIds[old]==id){projection=new CompassProjection(NavigationCompassMath.StableBearing(projection.bearing,previousBearings[old]),projection.pitchError,projection.scale,true);break;}int at=tape.count++;projections[at]=projection;names[at]=title;ranges[at]=Math.Max(0,range);tape.markers[at]=new Marker{id=id,bearing=(float)projection.bearing,pitch=(float)projection.pitchError,size=21*(float)projection.scale,color=color,icon=icon};}
+        void AddMarker(long id,Double3 delta,Vector3 right,Vector3 forward,Vector3 up,double pitch,string title,double range,Icon icon,Color color){if(tape.count>=MarkerLimit)return;var projection=NavigationCompassMath.Project(Dot(delta,right),Dot(delta,forward),Dot(delta,up),pitch);if(!projection.valid)return;for(int old=0;old<previousCount;old++)if(previousIds[old]==id&&previousIcons[old]==icon){projection=new CompassProjection(NavigationCompassMath.StableBearing(projection.bearing,previousBearings[old]),projection.pitchError,projection.scale,true);break;}int at=tape.count++;projections[at]=projection;names[at]=title;ranges[at]=Math.Max(0,range);tape.markers[at]=new Marker{id=id,bearing=(float)projection.bearing,pitch=(float)projection.pitchError,size=21*(float)projection.scale,color=color,icon=icon};}
+        void AddSettlements(Double3 observer,Vector3 right,Vector3 forward,Vector3 up,double pitch,bool local){
+            var atlas=local?world.GeneratedSettlementAtlas:null;
+            if(atlas!=settlementAtlas||Time.unscaledTime>=nextSettlementSelection){
+                settlementAtlas=atlas;
+                nextSettlementSelection=Time.unscaledTime+.5f;
+                nearestSettlements.Clear();
+                atlas?.Nearest(up,SettlementLimit,nearestSettlements);
+            }
+            if(atlas==null)return;
+            double radius=world.definition.radius;
+            foreach(int index in nearestSettlements){
+                var site=atlas.Sites[index];
+                if(site.PlanetId!=world.definition.bodyId)continue;
+                double range=CubeSphere.ArcDistance(up,site.Direction,(float)radius);
+                var target=new Double3(site.Direction);
+                var delta=target*((radius+site.Elevation)/target.Magnitude)-observer;
+                // Beyond the horizon, guide the pilot along the surface bearing.
+                bool surfaceBearing=!flight||Dot(observer,site.Direction)<radius;
+                if(surfaceBearing)delta-=new Double3(up)*Dot(delta,up);
+                AddMarker(unchecked((long)site.Id),delta,right,forward,up,surfaceBearing?0:pitch,site.Name,range,Icon.Settlement,new Color(.98f,.74f,.37f));
+            }
+        }
         public void Refresh(){
             bool visible=world.showNavigationCompass&&world.Ready&&world.ResidentActive&&!world.LocalPlayerDead&&!world.PersonalMenuOpen&&(flight?world.IsPiloting:!world.IsPiloting&&(world.IsFirstPerson||world.IsDriving));style.display=visible?DisplayStyle.Flex:DisplayStyle.None;if(!visible||world.View==null||parent==null)return;
             float parentWidth=parent.resolvedStyle.width;if(!(parentWidth>0))return;float width=Mathf.Max(1,Mathf.Min(parentWidth-24,Mathf.Clamp(parentWidth*.48f,300,740)));if(width<180){style.display=DisplayStyle.None;return;}if(width!=lastWidth){style.width=width;style.left=(parentWidth-width)*.5f;lastWidth=width;}
             var camera=world.View.transform;var observer=world.ObserverPosition;var bodyOffset=observer.RelativeTo(world.definition.position);bool local=bodyOffset.Magnitude<world.definition.radius*20;var up=local?PlanetPrecisionPolicy.Direction(bodyOffset):Vector3.up;
             var north=Vector3.ProjectOnPlane(Vector3.up,up);if(north.sqrMagnitude<1e-6f)north=Vector3.ProjectOnPlane(lastNorth,up);if(north.sqrMagnitude<1e-6f)north=Vector3.ProjectOnPlane(Vector3.forward,up);north.Normalize();lastNorth=north;
             var flat=Vector3.ProjectOnPlane(camera.forward,up);float flatLength=flat.magnitude;if(flatLength<.015f)flat=Vector3.ProjectOnPlane(lastForward,up);if(flat.sqrMagnitude<1e-6f)flat=north;flat.Normalize();lastForward=flat;var right=Vector3.Cross(up,flat).normalized;double pitch=Math.Atan2(Vector3.Dot(camera.forward,up),flatLength)*180/Math.PI;var east=Vector3.Cross(up,north);float heading=Mathf.Repeat(Mathf.Atan2(Vector3.Dot(flat,east),Vector3.Dot(flat,north))*Mathf.Rad2Deg,360);tape.heading=heading;
-            previousCount=tape.count;for(int i=0;i<previousCount;i++){previousIds[i]=tape.markers[i].id;previousBearings[i]=tape.markers[i].bearing;}tape.count=0;var carrierWorld=world.SystemRuntime?.RespawnCarrierWorld??world;var ship=carrierWorld?.ShipForValidation;
+            previousCount=tape.count;for(int i=0;i<previousCount;i++){previousIds[i]=tape.markers[i].id;previousIcons[i]=tape.markers[i].icon;previousBearings[i]=tape.markers[i].bearing;}tape.count=0;var carrierWorld=world.SystemRuntime?.RespawnCarrierWorld??world;var ship=carrierWorld?.ShipForValidation;
             SelectPlanets(observer);
+            AddSettlements(bodyOffset,right,flat,up,flight?pitch:0,local);
             if(homePlanet!=null){var delta=homePlanet.position.RelativeTo(observer);AddMarker((long)homePlanet.bodyId+1,delta,right,flat,up,pitch,homeLabel,delta.Magnitude-homePlanet.radius,Icon.Planet,new Color(.55f,1,.76f));}
             var model=world.SystemRuntime?.Galaxy;
             for(int i=0;i<planetCount;i++){var body=planets[i];if(body==null)continue;var delta=body.position.RelativeTo(observer);bool selected=model!=null&&model.NodeFor(body)==selectedNode;AddMarker((long)body.bodyId+1,delta,right,flat,up,pitch,body.displayName,Math.Max(0,delta.Magnitude-body.radius),Icon.Planet,selected?new Color(1,.85f,.4f):new Color(.6f,.8f,1));}
