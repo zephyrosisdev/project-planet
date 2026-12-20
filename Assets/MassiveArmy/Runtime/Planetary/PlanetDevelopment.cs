@@ -502,7 +502,7 @@ namespace MassiveArmy.Planetary
 
         public static void BindSurface(ComputeShader shader,PlanetDefinition d){shader.SetFloat("_PlanetRadius",d.radius);shader.SetFloat("_PlanetHeight",d.terrainHeight);shader.SetFloat("_PlanetSeed",(d.terrainSeed%1009)*.017f);shader.SetFloat("_PlanetOcean",d.oceanHeight);shader.SetFloat("_PlanetReliefBound",d.ReliefBound);d.Edits.Bind(shader);}
 
-        static void BindSurface(Material material,PlanetDefinition d){material.SetFloat("_PlanetRadius",d.radius);material.SetFloat("_PlanetHeight",d.terrainHeight);material.SetFloat("_PlanetSeed",(d.terrainSeed%1009)*.017f);material.SetFloat("_PlanetOcean",d.oceanHeight);material.SetFloat("_PlanetReliefBound",d.ReliefBound);d.Edits.Bind(material);}
+        internal static void BindSurface(Material material,PlanetDefinition d){material.SetFloat("_PlanetRadius",d.radius);material.SetFloat("_PlanetHeight",d.terrainHeight);material.SetFloat("_PlanetSeed",(d.terrainSeed%1009)*.017f);material.SetFloat("_PlanetOcean",d.oceanHeight);material.SetFloat("_PlanetReliefBound",d.ReliefBound);d.Edits.Bind(material);}
 
         void Update()
 

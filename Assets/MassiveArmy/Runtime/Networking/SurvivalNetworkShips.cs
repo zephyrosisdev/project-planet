@@ -76,7 +76,14 @@ namespace MassiveArmy.Networking {
             if(shipSimulations.TryGetValue(state.entity,out var previous)&&previous.body!=definition.bodyId){previous.ship.Dispose();shipSimulations.Remove(state.entity);}
             if(!shipSimulations.TryGetValue(state.entity,out var simulation)){
                 simulation=new ShipSimulation{body=definition.bodyId,current=state};var created=simulation;
-                simulation.ship=new PlanetSpacecraft(definition,modules,(from,to,q)=>ShipPathClear(created.current.entity,created.current.pose.body,from,to,created.current.collisionRadius,created.queryTime,created.queryElapsed)&&(!created.current.recalling&&created.current.landingCamp==0||RecallPathClear(created.current,from,to,created.queryElapsed)),universe?.Galaxy,universe?.Bodies,(from,to,dt)=>universe==null?1:universe.SweepCelestials(state.pose.body,from,to,dt,out _),new PlanetShipSimulationLimits{assistSpeed=(float)Config.shipAssistSpeed,assistBoost=(float)Config.shipBoostSpeed,acceleration=(float)Config.shipAcceleration,boostAcceleration=(float)Config.shipBoostAcceleration,assistAcceleration=(float)Config.shipAssistAcceleration,assistBraking=(float)Config.shipAssistBraking,warpSpeed=Config.warpSpeed});shipSimulations.Add(state.entity,simulation);
+                simulation.ship=new PlanetSpacecraft(definition,modules,(from,to,q)=>
+                {
+                    var moving=created.current;
+                    if(!ShipPathClear(moving.entity,moving.pose.body,from,to,moving.collisionRadius,created.queryTime,created.queryElapsed))return false;
+                    bool checkSurvivors=moving.recalling||moving.landingCamp!=0||
+                        created.ship.Navigation.Active&&created.ship.Navigation.SurfaceLanding;
+                    return !checkSurvivors||RecallPathClear(moving,from,to,created.queryElapsed);
+                },universe?.Galaxy,universe?.Bodies,(from,to,dt)=>universe==null?1:universe.SweepCelestials(state.pose.body,from,to,dt,out _),new PlanetShipSimulationLimits{assistSpeed=(float)Config.shipAssistSpeed,assistBoost=(float)Config.shipBoostSpeed,acceleration=(float)Config.shipAcceleration,boostAcceleration=(float)Config.shipBoostAcceleration,assistAcceleration=(float)Config.shipAssistAcceleration,assistBraking=(float)Config.shipAssistBraking,warpSpeed=Config.warpSpeed});shipSimulations.Add(state.entity,simulation);
             }
             simulation.current=state;simulation.ship.SetAssembly(modules);
             if(simulation.restored!=state.physics){simulation.ship.RestoreSimulation(JsonUtility.FromJson<PlanetShipSimulationSnapshot>(state.physics));simulation.restored=state.physics;}

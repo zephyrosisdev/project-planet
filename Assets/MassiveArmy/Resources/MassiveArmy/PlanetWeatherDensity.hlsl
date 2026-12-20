@@ -25,21 +25,21 @@ float3 CloudShape(float3 up){float3 p=WeatherPoint(up);float3 offset=float3(_Wea
  float broad=Noise(p*8.2+offset),medium=Noise(p*18.1+offset),small=Noise(p*41.7+offset);
  float n=broad*.5+medium*.3+small*.2,threshold=lerp(.76,.24,_WeatherCloud.x);
  float cover=smoothstep(threshold-.055,threshold+.055,n);
- // Reuse existing noise for an irregular, thinner column; no extra fetches.
- float base=.12+.16*(1-small)+.08*medium;
- float thickness=.28+.4*smoothstep(.2,.8,broad*.4+medium*.2+small*.4);
+ // A relatively flat condensation base under rounded towers of varying height.
+ float base=.10+.09*(1-small)+.035*medium;
+ float thickness=.31+.60*smoothstep(.2,.78,broad*.42+medium*.34+small*.24);
  // Thin the column toward horizontal coverage edges, forming sloped banks.
  thickness*=lerp(.3,1,sqrt(cover));
  float top=min(.96,base+thickness);
  return float3(cover,base,top);
 }
 float Coverage(float3 up){return CloudShape(up).x;}
-float CloudVertical(float layer,float3 shape){float local=(layer-shape.y)/max(.01,shape.z-shape.y);return saturate(min(local/.35,(1-local)/.5));}
 // Analytic averaging across a ray step avoids visible sheets when a large
 // planet's thin cloud layer is crossed by only a handful of marching samples.
 float CloudVerticalIntegral(float x){
  x=saturate(x);
- return x<.35?x*x/.7:x<.5?x-.175:.575-(1-x)*(1-x);
+ float base=x/.25,top=(1-x)/.6;
+ return x<.25?.25*base*base*base*(1-.5*base):x<.4?x-.125:.575-.6*top*top*top*(1-.5*top);
 }
 float CloudVerticalFiltered(float layer,float3 shape,float halfWidth){
  float span=max(.01,shape.z-shape.y),local=(layer-shape.y)/span,w=max(.00001,halfWidth/span);
@@ -52,7 +52,8 @@ float CloudErosion(float3 detail,float footprintLod){
  #endif
  float erosion=WeatherNoiseAt(detail,lod)*.65+WeatherNoiseAt(detail*2.1,lod)*.35;
  // Optional fine octave bank. Fade count and amplitude before dropping distant
- // samples; keep the original two base fetches and the default third octave.
+ // samples. The optical-depth caches use the two footprint-filtered base octaves.
+ #if !defined(WEATHER_LIGHT_CACHE)
  int requested=clamp((int)_WeatherOctaves.x,2,16);
  [branch]if(_WeatherDetailNoiseLod<1&&_WeatherNoiseTuning.y>0&&requested>2){
   float available=(requested-2)*(1-_WeatherDetailNoiseLod);
@@ -71,39 +72,36 @@ float CloudErosion(float3 detail,float footprintLod){
   }
   erosion=lerp(erosion,fine/max(.00001,total),saturate(_WeatherNoiseTuning.y)*(1-_WeatherDetailNoiseLod));
  }
+ #endif
  return lerp(erosion,smoothstep(.2,.8,erosion),saturate(_WeatherNoiseTuning.w));
 }
 // These are ray-marched density lobes, not particle meshes. Larger, softer
 // interior lobes reuse the same two detail fetches at a lower spatial frequency.
-float3 CloudDetailPoint(float3 p,float interior){
+float3 CloudDetailPoint(float3 p,float layer,float interior){
  float3 moving=WeatherPoint(p);
  float sn=_WeatherDetailMotion.x,cs=_WeatherDetailMotion.y;
  moving=float3(moving.x*cs-moving.z*sn,moving.y,moving.x*sn+moving.z*cs);
- return moving*_WeatherRadius*max(.1,_WeatherNoiseFrequency)/(350*max(.05,_WeatherNoiseSizeScale))*(1-saturate(interior)*_WeatherDetailMotion.z)+float3(_WeatherWind.z,_WeatherWind.w,0);
+ // Keep vertical erosion visible even when planet scaling makes horizontal
+ // noise cells much larger than the entire physical cloud layer.
+ return moving*_WeatherRadius*max(.1,_WeatherNoiseFrequency)/(350*max(.05,_WeatherNoiseSizeScale))*(1-saturate(interior)*_WeatherDetailMotion.z)
+     +float3(_WeatherWind.z,_WeatherWind.w,0)+layer*float3(1.3,3.25,2.2);
 }
 float CloudInterior(float vertical,float cover){return saturate(vertical)*smoothstep(.35,.85,cover);}
-float CloudSampleDensity(float3 p,float vertical,float cover,float detailWeight,float footprintLod){
+float CloudSampleDensity(float3 p,float layer,float vertical,float cover,float detailWeight,float footprintLod){
  float interior=CloudInterior(vertical,cover);
- float erosion=CloudErosion(CloudDetailPoint(p,interior),footprintLod);
+ float erosion=CloudErosion(CloudDetailPoint(p,layer,interior),footprintLod);
  return saturate(cover-erosion*saturate(_WeatherNoiseTuning.x)*detailWeight)*vertical*(1+interior*_WeatherDetailMotion.w);
 }
-float CloudSampleDensity(float3 p,float vertical,float cover,float detailWeight){return CloudSampleDensity(p,vertical,cover,detailWeight,-16);}
-float CloudFootprintLod(float metres){return log2(max(1e-6,metres*max(.1,_WeatherNoiseFrequency)/(350*max(.05,_WeatherNoiseSizeScale))));}
+float CloudFootprintLod(float metres,float layerSpan){
+ float horizontal=metres*max(.1,_WeatherNoiseFrequency)/(350*max(.05,_WeatherNoiseSizeScale));
+ return log2(max(1e-6,max(horizontal,4.1*layerSpan)));
+}
 float WeatherLayer(float3 p){
  #ifdef PLANET_GPU_DOUBLE
  if(_WeatherNativeDouble>.5){double square=dot((double3)p,(double3)p),inverse=(double)rsqrt((float)square);inverse*=1.5-.5*square*inverse*inverse;inverse*=1.5-.5*square*inverse*inverse;return (float)((square*inverse-1-(double)_WeatherAtmosphere.z)/(double)_WeatherAtmosphere.w);}
  #endif
  return (length(p)-1-_WeatherAtmosphere.z)/_WeatherAtmosphere.w;
 }
-float CloudDensity(float3 p,float footprintLod){
- float layer=WeatherLayer(p);
- if(layer<=0||layer>=1)return 0;
- float3 shape=CloudShape(normalize(p));float vertical=CloudVertical(layer,shape);
- if(vertical<=0)return 0;
- float cover=shape.x;if(cover<.001)return 0;
- return CloudSampleDensity(p,vertical,cover,1,footprintLod);
-}
-float CloudDensity(float3 p){return CloudDensity(p,-16);}
 bool WeatherRayShell(float3 centre,float eyeAltitude,float3 ray,float shellAltitude,out float2 range){
  #ifdef PLANET_GPU_DOUBLE
  if(_WeatherNativeDouble>.5){double alongD=dot((double3)ray,(double3)centre),cD=((double)eyeAltitude-shellAltitude)*(2+(double)eyeAltitude+shellAltitude),disc=alongD*alongD-cD;range=0;if(disc<0)return false;double inverse=(double)rsqrt(max(1e-30,(float)disc));inverse*=1.5-.5*disc*inverse*inverse;inverse*=1.5-.5*disc*inverse*inverse;double root=disc*inverse;range=float2((float)(alongD-root),(float)(alongD+root));return range.y>0;}

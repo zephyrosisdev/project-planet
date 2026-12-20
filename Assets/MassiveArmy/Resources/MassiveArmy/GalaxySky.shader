@@ -36,7 +36,7 @@ Shader "MassiveArmy/Generated galaxy sky" {SubShader {Tags {"RenderType"="Transp
   float r=length(i.uv),disc=max(.65,i.data.x);float core=1-smoothstep(disc*.85,disc,r);
   float glow=exp(-r*r*1.8)*.42,trail=(1-core)*CelestialStarTrailGlow(i.uv*.25,i.trail);
   float granules=.92+.08*sin(i.uv.x*57+i.data.w)*sin(i.uv.y*43-i.data.w);
-  float3 colour=i.colour.rgb*(core*granules+glow+trail);
+  float3 colour=i.colour.rgb*(core*granules+glow+trail*CelestialStarTrailEmission(_CelestialWarp.w));
   float alpha=saturate(core+glow+.7*sqrt(trail));
   if(i.data.y>.5){float ring=exp(-pow((r-1.5)*6,2));colour=float3(1,.5,.12)*ring;alpha=saturate(core+ring);}
   clip(alpha-.006);float3 ray=normalize(i.ray);float b=-dot(i.sphere.xyz,ray),c=dot(i.sphere.xyz,i.sphere.xyz)-i.sphere.w*i.sphere.w;

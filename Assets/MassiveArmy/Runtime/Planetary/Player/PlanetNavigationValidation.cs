@@ -3,6 +3,8 @@ using System;
 using System.Diagnostics;
 using System.Text;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.HighDefinition;
 
 namespace MassiveArmy.Planetary
 {
@@ -11,6 +13,358 @@ namespace MassiveArmy.Planetary
         public static string Run() => RunScale(1);
         public static string RunScaled() => RunScale(100);
         public static string RunBinaryObservation() => RunScale(100, true);
+
+        public static void RunTableRenderBatch()
+        {
+            const int size = 384;
+            var scene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
+            var oldTarget = RenderTexture.active;
+            var output = new RenderTexture(size,size,24,RenderTextureFormat.ARGBHalf);
+            var pixels = new Texture2D(size,size,TextureFormat.RGBA32,false,true);
+            var surfaceMaterial = new Material(Resources.Load<Shader>("MassiveArmy/NavigationPlanetPreview"));
+            var previewBody = ScriptableObject.CreateInstance<PlanetDefinition>();
+            var markerMaterial = new Material(Resources.Load<Shader>("MassiveArmy/NavigationHologram"));
+            var settlementMesh = new Mesh();
+            var land = new Texture2DArray(4,4,6,TextureFormat.RGBA32,false,true);
+            var sea = new Texture2DArray(4,4,6,TextureFormat.RGBA32,false,true);
+            try
+            {
+                ShipNavigationStation.BindGlobeMaterial(surfaceMaterial);
+                PlanetDevelopment.BindSurface(surfaceMaterial,previewBody);
+                output.Create();
+                var cameraObject = new GameObject("Table validation camera");
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(cameraObject,scene);
+                var camera = cameraObject.AddComponent<Camera>();
+                camera.enabled = false;
+                camera.scene = scene;
+                camera.targetTexture = output;
+                var hd = cameraObject.AddComponent<HDAdditionalCameraData>();
+                hd.clearColorMode = HDAdditionalCameraData.ClearColorMode.Color;
+                hd.backgroundColorHDR = Color.black;
+                var table = new GameObject("Table validation fixture");
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(table,scene);
+                table.transform.SetPositionAndRotation(new Vector3(7,3,-11),Quaternion.Euler(4,31,2));
+                int CountPixels(Func<Color32,bool> match)
+                {
+                    RenderPipeline.SubmitRenderRequest(camera,new RenderPipeline.StandardRequest { destination = output });
+                    RenderTexture.active = output;
+                    pixels.ReadPixels(new Rect(0,0,size,size),0,0);
+                    int count = 0;
+                    foreach (var pixel in pixels.GetPixels32()) if (match(pixel)) count++;
+                    return count;
+                }
+                using (var lines = new NavigationTableLines(table.transform,1.3f,1.65f))
+                {
+                    lines.Begin();
+                    lines.Add(new Vector3(-1,.25f,-.3f),new Vector3(1,.25f,-.3f),new Color(1,.12f,.7f),5);
+                    var centre = new Vector3(0,.25f,.35f);
+                    for (int i=0;i<48;i++)
+                    {
+                        Vector3 Point(int index)
+                        {
+                            float angle = index * Mathf.PI * 2 / 48;
+                            return centre + new Vector3(Mathf.Cos(angle),0,Mathf.Sin(angle)) * .48f;
+                        }
+                        lines.Add(Point(i),Point(i+1),new Color(.05f,.85f,1),3);
+                    }
+                    lines.Finish(1);
+                    foreach (float eyeHeight in new[] { 2.75f, .82f })
+                    {
+                        camera.transform.position = table.transform.TransformPoint(new Vector3(0,eyeHeight,-3.2f));
+                        camera.transform.LookAt(table.transform.TransformPoint(Vector3.up * .24f));
+                        int traces = CountPixels(c => c.r > 95 && c.b > 70 && c.r > c.g * 2);
+                        int rings = CountPixels(c => c.b > 95 && c.g > 70 && c.g > c.r * 2);
+                        Check(traces > 80 && rings > 80,$"Table lines missing at camera height {eyeHeight}: {traces} route pixels, {rings} orbit pixels");
+                        UnityEngine.Debug.Log($"Navigation table at camera height {eyeHeight}: {traces} route pixels, {rings} ring pixels.");
+                    }
+                }
+
+                var paint = new Color[16];
+                void Fill(Texture2DArray texture,float height)
+                {
+                    Array.Fill(paint,new Color(0,0,0,height));
+                    for (int face=0;face<6;face++) texture.SetPixels(paint,face);
+                    texture.Apply();
+                }
+                Fill(land,1);
+                Fill(sea,0);
+                var globe = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                globe.transform.SetParent(table.transform,false);
+                globe.transform.localPosition = Vector3.up * .66f;
+                globe.transform.localScale = Vector3.one * 1.12f;
+                globe.GetComponent<MeshRenderer>().sharedMaterial = surfaceMaterial;
+                camera.transform.position = table.transform.TransformPoint(new Vector3(0,2.75f,-3.2f));
+                camera.transform.LookAt(globe.transform.position);
+                var globeProperties = new MaterialPropertyBlock();
+                globeProperties.SetFloat("_PlanetRadius",120000);
+                globeProperties.SetFloat("_PlanetHeight",1000);
+                globeProperties.SetFloat("_PlanetOcean",.5f);
+                var display = globe.GetComponent<MeshRenderer>();
+                globeProperties.SetTexture("_PreviewSurface",land);
+                display.SetPropertyBlock(globeProperties);
+                int colouredLand = CountPixels(c => c.r > 60 && (c.r > c.b * 1.15f || c.g > c.b * 1.15f));
+                var landCentre = pixels.GetPixel(size/2,size/2);
+                globeProperties.SetTexture("_PreviewSurface",sea);
+                display.SetPropertyBlock(globeProperties);
+                int blueOcean = CountPixels(c => c.b > 25 && c.b > c.r + 10 && c.b >= c.g);
+                var seaCentre = pixels.GetPixel(size/2,size/2);
+                int staleLand = CountPixels(c => c.r > 60 && (c.r > c.b * 1.15f || c.g > c.b * 1.15f));
+                Check(colouredLand > 100 && blueOcean > 100 && staleLand < colouredLand * .1f,
+                    $"Globe did not switch surface materials: {colouredLand} land, {blueOcean} ocean, {staleLand} stale land pixels. Centre: {landCentre} to {seaCentre}");
+
+                var markers = new GameObject("Navigation settlement marker fixture");
+                markers.transform.SetParent(table.transform,false);
+                markers.transform.localPosition = globe.transform.localPosition;
+                markers.AddComponent<MeshFilter>().sharedMesh = settlementMesh;
+                markers.AddComponent<MeshRenderer>().sharedMaterial = markerMaterial;
+                markerMaterial.SetMatrix("_ObjectToTable",Matrix4x4.Translate(markers.transform.localPosition));
+                markerMaterial.SetVector("_Projection",new Vector4(1.3f,1.65f,1,2.3f));
+                markerMaterial.SetColor("_Tint",new Color(1,.58f,.12f,1));
+                markerMaterial.SetColor("_Secondary",new Color(1,.58f,.12f,1));
+                var facing = table.transform.InverseTransformDirection(camera.transform.position - globe.transform.position).normalized;
+                var site = new SurvivalSettlementSite { Direction = facing, IsCapital = true };
+                ShipNavigationStation.WriteSettlementMesh(settlementMesh,new[] { site });
+                int visible = CountPixels(c => c.r > 45 && c.r > c.b * 1.15f);
+                site.Direction = -facing;
+                settlementMesh.Clear();
+                ShipNavigationStation.WriteSettlementMesh(settlementMesh,new[] { site });
+                int hidden = CountPixels(c => c.r > 45 && c.r > c.b * 1.15f);
+                Check(visible > 0 && hidden == 0,$"Settlement marker depth failed: {visible} front pixels, {hidden} rear pixels");
+                UnityEngine.Debug.Log($"Navigation table render passed. Globe changed from {colouredLand} land pixels to {blueOcean} ocean pixels. Settlement marker: {visible} front pixels, {hidden} rear pixels.");
+
+                var rotation = Quaternion.Euler(15,35,-20);
+                var radial = (facing + Vector3.right * .22f).normalized;
+                var target = globe.transform.position + table.transform.TransformDirection(radial * .56f);
+                var expected = Quaternion.Inverse(rotation) * radial;
+                float previousRadius = 0;
+                foreach (float zoom in new[] { .85f, 1f, 2.6f })
+                {
+                    camera.transform.position = table.transform.TransformPoint(ShipNavigationStation.GlobeEyeAtZoom(zoom));
+                    camera.transform.LookAt(globe.transform.position);
+                    var screen = camera.WorldToScreenPoint(target);
+                    var ray = camera.ScreenPointToRay(screen);
+                    var origin = table.transform.InverseTransformDirection(ray.origin - globe.transform.position);
+                    var forward = table.transform.InverseTransformDirection(ray.direction);
+                    Check(ShipNavigationStation.TryPickGlobeSurface(origin,forward,rotation,out var picked) &&
+                        Vector3.Distance(picked,expected) < .0001f, $"Globe landing point drifted at zoom {zoom}");
+                    float radius = Vector2.Distance(screen,camera.WorldToScreenPoint(globe.transform.position));
+                    Check(radius > previousRadius,$"Globe failed to enlarge at zoom {zoom}");
+                    previousRadius = radius;
+                }
+                UnityEngine.Debug.Log("Globe zoom passed at minimum, default and maximum magnification.");
+
+                const float radiusMetres = 12000000, localScale = 1024;
+                var nearbySite = Quaternion.AngleAxis(2000 / radiusMetres * Mathf.Rad2Deg,
+                    Vector3.Cross(facing,Vector3.right).normalized) * facing;
+                var displayed = ShipNavigationStation.MapGlobeDirection(nearbySite,facing,localScale);
+                var nearbyScreen = camera.WorldToScreenPoint(globe.transform.position + table.transform.TransformDirection(displayed * .56f));
+                var nearbyRay = camera.ScreenPointToRay(nearbyScreen);
+                Check(ShipNavigationStation.TryPickGlobeSurface(
+                    table.transform.InverseTransformDirection(nearbyRay.origin - globe.transform.position),
+                    table.transform.InverseTransformDirection(nearbyRay.direction),Quaternion.identity,out var nearbyPicked,localScale),
+                    "A site two kilometres from the settlement stays visible in regional view");
+                float missedBy = CubeSphere.ArcDistance(nearbySite,nearbyPicked,radiusMetres);
+                Check(missedBy < 5, $"Regional landing picker drifted by {missedBy:F2} m");
+
+                // A close-up must use the actual height function even when the cached face is ocean.
+                globeProperties.SetVector("_GlobeProjection",new Vector4(facing.x,facing.y,facing.z,localScale));
+                globeProperties.SetFloat("_PlanetRadius",radiusMetres);
+                globeProperties.SetFloat("_PlanetHeight",0);
+                globeProperties.SetFloat("_PlanetOcean",-1);
+                display.SetPropertyBlock(globeProperties);
+                int regionalLand = CountPixels(c => c.r > 60 && (c.r > c.b * 1.15f || c.g > c.b * 1.15f));
+                Check(regionalLand > 100,$"Regional terrain did not switch to the full height function ({regionalLand} land pixels)");
+                UnityEngine.Debug.Log($"Regional globe zoom passed. A site 2 km from a settlement was picked within {missedBy:F2} m.");
+            }
+            finally
+            {
+                RenderTexture.active = oldTarget;
+                UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene);
+                UnityEngine.Object.DestroyImmediate(land);
+                UnityEngine.Object.DestroyImmediate(sea);
+                TerrainSurfaceLibrary.Unbind(surfaceMaterial);
+                UnityEngine.Object.DestroyImmediate(surfaceMaterial);
+                UnityEngine.Object.DestroyImmediate(previewBody);
+                UnityEngine.Object.DestroyImmediate(markerMaterial);
+                UnityEngine.Object.DestroyImmediate(settlementMesh);
+                UnityEngine.Object.DestroyImmediate(pixels);
+                UnityEngine.Object.DestroyImmediate(output);
+            }
+        }
+
+        public static void RunSiteLandingBatch()
+        {
+            RunSiteLanding(1, false);
+            RunSiteLanding(100, true);
+            UnityEngine.Debug.Log("Navigation site landing passed: local globe reference, dry touchdown, obstruction abort, ocean hover, direct landing warp, and far-side landing warp.");
+        }
+
+        static void RunSiteLanding(float scale, bool ocean)
+        {
+            var settings = ScriptableObject.CreateInstance<GalaxyDefinition>();
+            settings.starSystems = 2;
+            settings.planetsPerSystem = 1;
+            var authored = ScriptableObject.CreateInstance<PlanetSystemDefinition>();
+            authored.galaxy = settings;
+            var system = authored.CreateScaledCopy(scale);
+            var home = ScriptableObject.CreateInstance<PlanetDefinition>();
+            home.radius = 120000 * scale;
+            home.gravitationalParameter = 9.81 * home.radius * home.radius;
+            home.terrainHeight = 0;
+            home.stampTerrain = false;
+            home.oceanHeight = ocean ? 20 : -20;
+            var galaxy = new GalaxyModel(system.galaxy, system, home, out var bodies);
+            bool clear = true;
+            using var ship = new PlanetSpacecraft(home, null, (from, to, rotation) => clear, galaxy, bodies);
+            try
+            {
+                string id = galaxy.Nodes[galaxy.NodeFor(home)].stableId;
+                var target = Vector3.up;
+                var from = new Double3(new Vector3(300, home.radius, 150).normalized);
+                var source = from * ((home.radius + (ocean ? 350.0 : 8.4)) / from.Magnitude);
+                var forward = Vector3.ProjectOnPlane(Vector3.forward, from.Float).normalized;
+                var initial = new PlanetShipSimulationSnapshot
+                {
+                    pose = new SpacePose { position = source, rotation = Quaternion.LookRotation(forward, from.Float) },
+                    assist = true, gear = true, landed = !ocean
+                };
+                void Complete(bool obstruct)
+                {
+                    clear = true;
+                    ship.RestoreSimulation(initial);
+                    Check(ship.EngageSiteLanding(id, target, out var reason), reason);
+                    bool reloaded = false;
+                    for (int i = 0; i < 8000 && ship.Navigation.Active; i++)
+                    {
+                        double end = galaxy.Time + .05;
+                        galaxy.Publish(end,bodies);
+                        ship.StepSimulation(.05f,default,default,false,false,false,false,false,endTime:end);
+                        if (!reloaded && ship.Navigation.phase == NavigationPhase.SurfaceFinal)
+                        {
+                            var snapshot = JsonUtility.FromJson<PlanetShipSimulationSnapshot>(JsonUtility.ToJson(ship.CaptureSimulation()));
+                            Check(snapshot.navigation.landingDirection == target && snapshot.navigation.surfaceWater == ocean && snapshot.autoFlight,
+                                "Landing site and final descent must survive save/restore");
+                            ship.RestoreSimulation(snapshot);
+                            clear = !obstruct;
+                            reloaded = true;
+                        }
+                    }
+                    Check(reloaded, $"Final approach not reached: {ship.Navigation.phase}, {ship.Navigation.message}, {ship.Pose.position.Float}");
+                    if (obstruct)
+                    {
+                        Check(ship.Navigation.phase == NavigationPhase.Faulted && !ship.Landed && ship.FlightAssistEnabled,
+                            "An obstructed final approach must abort and stabilize");
+                        return;
+                    }
+                    Check(ship.Navigation.phase == NavigationPhase.Arrived && ship.Landed != ocean && ship.FlightAssistEnabled,
+                        $"Unexpected landing result: {ship.Navigation.phase}, {ship.Navigation.message}");
+                    var position = ship.Pose.position;
+                    Check(Math.Sqrt(position.x * position.x + position.z * position.z) < 1, "Arrival missed the selected site");
+                    if (ocean)
+                    {
+                        double clearance = ship.GroundClearance;
+                        for (int i = 0; i < 120; i++) ship.Integrate(.05f, default, default);
+                        Check(clearance >= 60 && Math.Abs(clearance - ship.GroundClearance) < .1 && !ship.Landed,
+                            "Pilot assist did not hold altitude above the ocean");
+                    }
+                }
+
+                ship.RestoreSimulation(initial);
+                Check(!ship.EngageSiteLanding(id, new Vector3(float.NaN,0,0), out _),
+                    "Auto land must reject a nonfinite site");
+                Complete(false);
+                if (ocean) foreach (bool farSide in new[] { false, true })
+                {
+                    var shortcut = initial;
+                    var direction = farSide ? Vector3.down : new Vector3(.012f, 1, 0).normalized;
+                    shortcut.pose.position = new Double3(direction) * (home.radius + 30000);
+                    ship.RestoreSimulation(shortcut);
+                    Check(ship.EngageSiteLanding(id, target, out var reason), reason);
+                    bool usedLandingWarp = false, usedOverhead = false;
+                    for (int i = 0; i < 6000 && ship.Navigation.Active; i++)
+                    {
+                        double end = galaxy.Time + .05;
+                        galaxy.Publish(end, bodies);
+                        ship.StepSimulation(.05f,default,default,false,false,false,false,false,endTime:end);
+                        usedLandingWarp |= ship.Navigation.phase == NavigationPhase.Warp && ship.Navigation.warpLeg == NavigationWarpLeg.Landing;
+                        usedOverhead |= ship.Navigation.phase == NavigationPhase.Warp && ship.Navigation.warpLeg == NavigationWarpLeg.LandingOverhead;
+                    }
+                    Check(usedLandingWarp && usedOverhead == farSide && ship.Navigation.phase == NavigationPhase.Arrived && !ship.Landed &&
+                        Math.Sqrt(ship.Pose.position.x * ship.Pose.position.x + ship.Pose.position.z * ship.Pose.position.z) < 1,
+                        $"Local approach (far side={farSide}, landing warp={usedLandingWarp}, overhead={usedOverhead}) ended in {ship.Navigation.phase}: {ship.Navigation.message}");
+                }
+                if (!ocean)
+                {
+                    Complete(true);
+                    clear = true;
+                    CheckWarpSiteLanding(ship, galaxy, bodies);
+                }
+            }
+            finally
+            {
+                foreach (var body in bodies) UnityEngine.Object.DestroyImmediate(body);
+                UnityEngine.Object.DestroyImmediate(system.galaxy);
+                UnityEngine.Object.DestroyImmediate(system);
+                UnityEngine.Object.DestroyImmediate(authored);
+                UnityEngine.Object.DestroyImmediate(settings);
+            }
+        }
+
+        static void CheckWarpSiteLanding(PlanetSpacecraft departingShip, GalaxyModel galaxy, PlanetDefinition[] bodies)
+        {
+            const float dt = .05f;
+            var home = bodies[0];
+            var destination = bodies[1];
+            destination.stampTerrain = false;
+            destination.terrainHeight = 0;
+            destination.oceanHeight = -20;
+            int from = galaxy.NodeFor(home), to = galaxy.NodeFor(destination);
+            galaxy.Publish(0,bodies);
+            departingShip.RestoreSimulation(new PlanetShipSimulationSnapshot
+            {
+                pose = new SpacePose
+                {
+                    position = new Double3(0,home.radius + home.atmosphereHeight + 35000,0),
+                    linearVelocity = new Double3(400,-30,120),
+                    rotation = Quaternion.identity
+                }
+            });
+
+            Check(departingShip.IsLocalOrbitReference(from) && !departingShip.IsLocalOrbitReference(to),
+                "The globe must show the ship reference only on its departure planet");
+            var targetDirection = (galaxy.Current[from].position + departingShip.Pose.position - galaxy.Current[to].position).Float.normalized;
+            Check(departingShip.EngageSiteLanding(galaxy.Nodes[to].stableId,targetDirection,out var reason),reason);
+            Check(departingShip.Navigation.hybrid,"Expected a warp leg in the site landing plan");
+            bool warped = false;
+            void Step(PlanetSpacecraft ship)
+            {
+                galaxy.Publish(galaxy.Time+dt,bodies);
+                ship.StepSimulation(dt,default,default,false,false,false,false,false,endTime:galaxy.Time);
+            }
+            while (departingShip.Navigation.Active && galaxy.Time < 1800)
+            {
+                Step(departingShip);
+                var state = departingShip.Navigation;
+                warped |= state.phase == NavigationPhase.Warp;
+                var relative = galaxy.Current[from].position + departingShip.Pose.position - galaxy.Current[to].position;
+                if (warped && state.phase == NavigationPhase.Approach && relative.Magnitude < state.radius * 1.6) break;
+            }
+            Check(warped && departingShip.Navigation.phase == NavigationPhase.Approach,
+                $"Warp leg ended in {departingShip.Navigation.phase}: {departingShip.Navigation.message}");
+
+            var transferred = JsonUtility.FromJson<PlanetShipSimulationSnapshot>(JsonUtility.ToJson(departingShip.CaptureSimulation()));
+            transferred.pose.position += galaxy.Current[from].position - galaxy.Current[to].position;
+            transferred.pose.linearVelocity += galaxy.Current[from].velocity - galaxy.Current[to].velocity;
+            using var arrivingShip = new PlanetSpacecraft(destination,null,(a,b,rotation)=>true,galaxy,bodies);
+            arrivingShip.RestoreSimulation(transferred);
+            Check(arrivingShip.IsLocalOrbitReference(to) && !arrivingShip.IsLocalOrbitReference(from),
+                "The globe ship reference must move to the arrival planet");
+            double limit = galaxy.Time + 1500;
+            while (arrivingShip.Navigation.Active && galaxy.Time < limit) Step(arrivingShip);
+            var relativeSite = arrivingShip.Pose.position - new Double3(targetDirection) * (destination.radius+8.3);
+            Check(arrivingShip.Navigation.phase == NavigationPhase.Arrived && arrivingShip.Landed && relativeSite.Magnitude < 1,
+                $"Warp landing ended in {arrivingShip.Navigation.phase}: {arrivingShip.Navigation.message}. Distance from selected site {relativeSite.Magnitude:F1} m");
+        }
 
         static string RunScale(float scale, bool binaryObservationOnly = false)
         {
@@ -96,13 +450,44 @@ namespace MassiveArmy.Planetary
                 behind.pose.position = (toward * -.98 + side * Math.Sqrt(1 - .98 * .98)) * departureRadius;
                 behind.pose.linearVelocity = default;
                 ship.RestoreSimulation(behind);
-                Check(ship.EngageNavigation(target, false, out reason) && ship.Navigation.departureDirection.Magnitude > .5,
-                    reason ?? "A destination behind the departure planet must plot a route around it");
-                Finish(3600);
-                Check(ship.OrbitalVelocityHoldEnabled, "The route around the departure planet did not complete orbital handoff");
+                Check(ship.EngageNavigation(target, false, out reason) && ship.Navigation.warpLeg == NavigationWarpLeg.Clearance,
+                    reason ?? "A destination behind the departure planet must plot a clearance hop");
+                bool clearanceWarp = false, destinationWarp = false, restoredHop = false;
+                Finish(3600, () =>
+                {
+                    var state = ship.Navigation;
+                    if (state.phase != NavigationPhase.Warp) return;
+                    clearanceWarp |= state.warpLeg == NavigationWarpLeg.Clearance;
+                    destinationWarp |= state.warpLeg == NavigationWarpLeg.Destination;
+                    if (restoredHop || state.warpLeg != NavigationWarpLeg.Clearance || state.warpProgress < .3) return;
+                    var saved = JsonUtility.FromJson<PlanetShipSimulationSnapshot>(JsonUtility.ToJson(ship.CaptureSimulation()));
+                    Check(saved.navigation.warpLeg == NavigationWarpLeg.Clearance && saved.navigation.clearanceBody != null,
+                        "The clearance hop lost its continuation after saving");
+                    ship.RestoreSimulation(saved);
+                    restoredHop = true;
+                });
+                Check(clearanceWarp && destinationWarp && restoredHop && ship.OrbitalVelocityHoldEnabled,
+                    $"The two-hop route did not complete orbital handoff: {ship.Navigation.message}");
+                MeasureBlockedDeparture(behind, target, false);
+                MeasureBlockedDeparture(behind, target, true);
 
                 SetOrigin();
+                var parked = ship.CaptureSimulation();
+                parked.pose.position = new Double3(Vector3.up) * (home.radius + Math.Max(
+                    new PlanetSurface(home).SampleHeight(Vector3.up),home.oceanHeight) + 8.4);
+                parked.pose.linearVelocity = default;
+                parked.pose.rotation = Quaternion.identity;
+                parked.landed = parked.gear = true;
+                ship.RestoreSimulation(parked);
                 Check(ship.EngageNavigation(star, false, out reason), reason);
+                Check(ship.AutoFlightActive && ship.GearDeployed, "Engaging star autopilot on the ground must start a gear-down takeoff");
+                for (int i = 0; i < 100 && ship.AutoFlightActive; i++)
+                {
+                    galaxy.Publish(galaxy.Time + .05,bodies);
+                    ship.StepSimulation(.05f,default,default,false,false,false,false,false,endTime:galaxy.Time);
+                }
+                Check(!ship.Landed && !ship.AutoFlightActive && !ship.GearDeployed && ship.Navigation.Active,
+                    $"Autopilot failed to resume after takeoff: {ship.Navigation.message}");
                 Finish(1600);
                 Check(ship.Navigation.arrival.Bound, "Single-star arrival did not establish orbit");
 
@@ -257,6 +642,45 @@ namespace MassiveArmy.Planetary
                 Check(ship.Navigation.phase == NavigationPhase.Cancelled && !ship.Navigation.Active, "Observation hold did not release on cancellation");
                 return $"Observation hold at scale {scale:F0} ({(anchor == starNode ? "single star" : "binary barycentre")}): arrived at {arrivalTime:F1}s, " +
                     $"peak radial error over 2400 simulated seconds {peakHoldError:F1} m powered, {peakCoastError:F1} m coasting. Snapshot restore and cancellation passed.";
+            }
+
+            void MeasureBlockedDeparture(PlanetShipSimulationSnapshot initial, string target, bool conventional)
+            {
+                SetOrigin();
+                ship.RestoreSimulation(initial);
+                Check(ship.EngageNavigation(target, false, out var reason), reason);
+                if (conventional)
+                {
+                    var snapshot = ship.CaptureSimulation();
+                    var state = snapshot.navigation;
+                    state.clearanceUsed = true;
+                    state.warpLeg = NavigationWarpLeg.Destination;
+                    state.clearanceBody = null;
+                    snapshot.navigation = state;
+                    ship.RestoreSimulation(snapshot);
+                }
+                const float dt = .05f;
+                var samples = new double[(int)(3600 * timeScale / dt)];
+                int count = 0;
+                long memory = GC.GetAllocatedBytesForCurrentThread();
+                while (count < samples.Length && ship.Navigation.EnRoute &&
+                    !(ship.Navigation.phase == NavigationPhase.Warp && ship.Navigation.warpLeg == NavigationWarpLeg.Destination))
+                {
+                    long start = Stopwatch.GetTimestamp();
+                    galaxy.Publish(galaxy.Time + dt, bodies);
+                    ship.Integrate(dt,default,default,simulationEndTime:galaxy.Time);
+                    samples[count++] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                }
+                memory = GC.GetAllocatedBytesForCurrentThread() - memory;
+                Check(ship.Navigation.phase == NavigationPhase.Warp && ship.Navigation.warpLeg == NavigationWarpLeg.Destination,
+                    $"Blocked departure comparison failed: {ship.Navigation.message}");
+                Array.Sort(samples,0,count);
+                double milliseconds = 0;
+                for (int i = 0; i < count; i++) milliseconds += samples[i];
+                int snapshotBytes = Encoding.UTF8.GetByteCount(JsonUtility.ToJson(ship.CaptureSimulation()));
+                UnityEngine.Debug.Log($"Blocked departure {scale:F0}× {(conventional ? "conventional" : "clearance hop")}: {galaxy.Time:F1}s to main warp, " +
+                    $"median/p95 simulation step {samples[count/2]:F4}/{samples[(int)((count-1)*.95)]:F4} ms, " +
+                    $"{count*1000/milliseconds:F0} effective steps/s, {memory} allocated bytes, {snapshotBytes} raw snapshot bytes.");
             }
 
             (double steps, long bytes, int wire) Measure(bool guided)

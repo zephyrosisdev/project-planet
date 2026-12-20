@@ -111,7 +111,7 @@ namespace MassiveArmy.Planetary {
             }
         }
         public void Refresh(){
-            bool visible=world.showNavigationCompass&&world.Ready&&world.ResidentActive&&!world.LocalPlayerDead&&!world.PersonalMenuOpen&&(flight?world.IsPiloting:!world.IsPiloting&&(world.IsFirstPerson||world.IsDriving));style.display=visible?DisplayStyle.Flex:DisplayStyle.None;if(!visible||world.View==null||parent==null)return;
+            bool visible=world!=null&&world.showNavigationCompass&&world.Ready&&world.ResidentActive&&!world.LocalPlayerDead&&!world.PersonalMenuOpen&&(flight?world.IsPiloting:!world.IsPiloting&&(world.IsFirstPerson||world.IsDriving));style.display=visible?DisplayStyle.Flex:DisplayStyle.None;if(!visible||world.View==null||parent==null)return;
             float parentWidth=parent.resolvedStyle.width;if(!(parentWidth>0))return;float width=Mathf.Max(1,Mathf.Min(parentWidth-24,Mathf.Clamp(parentWidth*.48f,300,740)));if(width<180){style.display=DisplayStyle.None;return;}if(width!=lastWidth){style.width=width;style.left=(parentWidth-width)*.5f;lastWidth=width;}
             var camera=world.View.transform;var observer=world.ObserverPosition;var bodyOffset=observer.RelativeTo(world.definition.position);bool local=bodyOffset.Magnitude<world.definition.radius*20;var up=local?PlanetPrecisionPolicy.Direction(bodyOffset):Vector3.up;
             var north=Vector3.ProjectOnPlane(Vector3.up,up);if(north.sqrMagnitude<1e-6f)north=Vector3.ProjectOnPlane(lastNorth,up);if(north.sqrMagnitude<1e-6f)north=Vector3.ProjectOnPlane(Vector3.forward,up);north.Normalize();lastNorth=north;

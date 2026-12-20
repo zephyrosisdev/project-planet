@@ -16,6 +16,11 @@ namespace MassiveArmy.Planetary {
     }
     public sealed partial class PlanetSpacecraft {
         readonly Label[] altitudeGraduations=new Label[5];Label altimeterLabel,bankLabel,flightSpeedLabel;int instrumentPlanet=-1;float nextInstrumentReference;
+        internal bool IsLocalOrbitReference(int node)
+        {
+            FlightReference(out var radial, out _, out double radius, out _);
+            return node >= 0 && node == instrumentPlanet && radial.Magnitude <= radius * 20;
+        }
         void BuildFlightInstruments(VisualElement root){for(int i=0;i<altitudeGraduations.Length;i++){var mark=altitudeGraduations[i]=PilotLabel(root,"",11);mark.style.position=UnityEngine.UIElements.Position.Absolute;mark.style.width=60;mark.style.unityTextAlign=TextAnchor.MiddleRight;}altimeterLabel=PilotLabel(root,"",14);bankLabel=PilotLabel(root,"",13);flightSpeedLabel=PilotLabel(root,"",13);foreach(var label in new[]{altimeterLabel,bankLabel,flightSpeedLabel}){label.style.position=UnityEngine.UIElements.Position.Absolute;label.style.color=new Color(.3f,1,.75f);}altimeterLabel.name="pilot-altimeter";bankLabel.name="pilot-bank";flightSpeedLabel.name="pilot-velocity";}
         internal void FlightReference(out Double3 radial,out Double3 velocity,out double radius,out string name){
             var definition=SimulationDefinition;

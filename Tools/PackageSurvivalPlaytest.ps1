@@ -50,13 +50,19 @@ foreach($target in $targets){
     }
     if($target.name -eq 'Client' -and $IncludeWeatherTrace){Copy-Item -LiteralPath (Join-Path $taskRoot 'Tools/MultiplayerChecks/RunWeatherTrace.bat') -Destination (Join-Path $destination 'RunWeatherTrace.bat')}
     if($target.name -eq 'Client'){
-        $launcher=Get-Content -LiteralPath (Join-Path $taskRoot 'Tools/MultiplayerChecks/RunSinglePlayer-LargeWorld.bat') -Raw
-        $largeLauncher=if($freshSave){$launcher.Replace('large-test-100',$playtestWorld+'-100x')}else{$launcher}
-        Set-Content -LiteralPath (Join-Path $destination 'RunSinglePlayer-LargeWorld.bat') -Value $largeLauncher -Encoding ascii
+        $launcherSource=Join-Path $taskRoot 'Tools/Launchers/RunSinglePlayer.bat'
+        $launcherDestination=Join-Path $destination 'RunSinglePlayer.bat'
+        $clientArgs=''
+        if($freshSave){$clientArgs=" -survival-world $playtestWorld"}
         if($WorldScale -gt 0){
             $slot=if($freshSave){"$playtestWorld-${WorldScale}x"}else{"large-test-$WorldScale"}
-            $launcher=$launcher.Replace('large-test-100',$slot).Replace('-planet-size-multiplier 100',"-planet-size-multiplier $WorldScale")
-            Set-Content -LiteralPath (Join-Path $destination 'RunSinglePlayer.bat') -Value $launcher -Encoding ascii
+            $clientArgs=" -survival-world $slot -planet-size-multiplier $WorldScale"
+        }
+        if($clientArgs){
+            $launcher=Get-Content -LiteralPath $launcherSource -Raw
+            $launcher.Replace(' %*', $clientArgs+' %*') | Set-Content -LiteralPath $launcherDestination -Encoding ascii -NoNewline
+        }else{
+            Copy-Item -LiteralPath $launcherSource -Destination $launcherDestination
         }
     }
     if($target.name -eq 'Server'){
@@ -64,12 +70,10 @@ foreach($target in $targets){
         $config.maxPlayers=2;$config.displayName='Friends Survival';$config.worldId='friends-survival';$config.instanceId='friends-1';$config.savePath=''
         if($WorldScale -gt 0){$config.systemSizeMultiplier=$WorldScale;$config.worldId="friends-survival-$($WorldScale)x";$config.instanceId="friends-$($WorldScale)x";$config.displayName="Friends Survival $($WorldScale)x"}
         if($freshSave){$config.worldId=$playtestWorld;$config.instanceId=$playtestWorld;$config.displayName='Seeded Settlements Playtest'}
+        if($IncludeTestClock){$config.allowTestTimeControls=$true}
         $config|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $destination 'server.defaults.json') -Encoding utf8
-        $serverTools=Join-Path $taskRoot 'Tools/MultiplayerChecks'
-        Copy-Item -LiteralPath (Join-Path $serverTools 'RunServerLargeWorld.ps1'),(Join-Path $serverTools 'RunServer-LargeWorld.bat') -Destination $destination
-        Copy-Item -LiteralPath (Join-Path $serverTools 'RunServer-LargeWorld.bat') -Destination (Join-Path $destination 'RunServer.bat')
-        # Large-world testing includes the test clock in its single launcher.
-        # IncludeTestClock remains accepted for existing packaging commands.
+        $launchers=Join-Path $taskRoot 'Tools/Launchers'
+        Copy-Item -LiteralPath (Join-Path $launchers 'RunServer.bat'),(Join-Path $launchers 'RunServer.ps1') -Destination $destination
     }
     $assembly=Join-Path $destination $target.assembly
     $manifest.artifacts+=@{name=$target.name;executable=$target.exe;assemblySha256=(Get-FileHash -LiteralPath $assembly -Algorithm SHA256).Hash;executableSha256=(Get-FileHash -LiteralPath (Join-Path $destination $target.exe) -Algorithm SHA256).Hash}
@@ -85,8 +89,7 @@ if($Zip){
         "$hash  $($target.name).zip"|Set-Content -LiteralPath ($archive+'.sha256') -Encoding ascii
     }
 }
-# Publish only after both archives and their checksums exist. The standalone
-# launchers can create logs and save files as soon as users see the dated folder.
+# Publish only after the package and any requested archives are complete.
 [IO.Directory]::CreateDirectory($publishRoot)|Out-Null
 Move-Item -LiteralPath $output -Destination $published
 Write-Output $published

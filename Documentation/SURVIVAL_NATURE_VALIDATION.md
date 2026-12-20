@@ -4,7 +4,7 @@ Delivery: `survival-7`, protocol 13, server save content 5. Update client and se
 
 ## Implemented behavior
 
-- Default `RunServer.bat` uses the same 100x world and test-clock helper as `RunServer-LargeWorld.bat`, preserving its generated world/instance IDs. Numpad +/- selects 1x/2x/4x/8x; startup remains 1x.
+- `RunServer.bat` uses the standard world and enables the numpad +/- controls for 1x/2x/4x/8x. Hunger and thirst are off for the session.
 - Empty, owned ships beyond the configurable 10 km recall threshold move to a checked 300-600 m approach, then complete normal automatic landing. Ownership, passenger, planet, obstruction and landing checks remain authoritative.
 - Deterministic 160 m canonical surface cells populate progressively near on-foot players. Biomes select trees, stumps, mineral nodes, kindling, fruit and vegetables; airless regions generate minerals. Generation and timed depletion/regrowth are persisted in the existing industrial checkpoint/journal.
 - Stone axe, pickaxe, knife, hunting rifle, ammunition and cooking recipes use the existing inventory, action bar and UI Toolkit crafting interface. F collects aimed plants; equipped tools/weapons use LMB. Trees leave harvestable stumps; carcasses require a knife. Existing provenance-tagged equipment keeps its identity and harvesting/weapon behavior.

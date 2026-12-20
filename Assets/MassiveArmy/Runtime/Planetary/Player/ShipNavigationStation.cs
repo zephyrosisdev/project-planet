@@ -8,14 +8,16 @@ using Cursor = UnityEngine.Cursor;
 
 namespace MassiveArmy.Planetary
 {
-    internal sealed class ShipNavigationStation : IDisposable
+    internal sealed partial class ShipNavigationStation : IDisposable
     {
-        const float Width = 2.6f, Height = 1.65f;
+        const float Width = 2.6f, Height = 1.65f, MapHeight = .24f;
         const int MarkerLimit = 40, GalaxyMarkerLimit = 97, Samples = 32;
+        static readonly Vector3 TableCameraEye = new Vector3(0, 2.75f, -3.2f);
         static readonly int Tint = Shader.PropertyToID("_Tint"), Projection = Shader.PropertyToID("_Projection"),
             TableMatrix = Shader.PropertyToID("_ObjectToTable"), Pulse = Shader.PropertyToID("_Pulse"), Grid = Shader.PropertyToID("_Grid");
         static readonly Color Cyan = new Color(.12f, .82f, 1f, .76f), Amber = new Color(1f, .57f, .14f, .85f),
-            Green = new Color(.28f, 1, .57f, .85f), Violet = new Color(.69f, .24f, 1, .86f);
+            Green = new Color(.28f, 1, .57f, .85f), Violet = new Color(.79f, .38f, 1, .95f),
+            OrbitTint = new Color(.2f, .67f, .92f, .64f);
 
         readonly PlanetSpacecraft ship;
         readonly Transform table;
@@ -25,7 +27,7 @@ namespace MassiveArmy.Planetary
         readonly List<Marker> markers = new List<Marker>(MarkerLimit);
         readonly List<(int node, double distance)> candidates = new List<(int, double)>();
         readonly List<MeshRenderer> fittings = new List<MeshRenderer>();
-        readonly LineRenderer route, warp, orbit, brackets;
+        readonly NavigationTableLines chartLines;
         readonly Vector3[] line = new Vector3[Samples + 1];
         readonly VisualElement panel;
         readonly Label status, selection, info, announcementText;
@@ -72,6 +74,11 @@ namespace MassiveArmy.Planetary
             internal CursorLockMode CursorLock;
             internal NavigationPhase PreviousPhase;
             internal ShipNavigationState Plan;
+            internal int GlobeNode;
+            internal Quaternion GlobeRotation;
+            internal float GlobeZoom = 1, GlobeZoomTarget = 1;
+            internal Vector3 LandingDirection;
+            internal bool LandingOverWater;
         }
 
         internal OpenSession CaptureOpenSession() => !Open ? null : new OpenSession
@@ -79,7 +86,9 @@ namespace MassiveArmy.Planetary
             Selected=selected, Focus=focus, OverviewSystem=overviewSystem, LastLocalSystem=lastLocalSystem,
             Scanning=scanning, ScanningSystem=scanningSystem, ScanAt=scanAt, Zoom=zoom, ZoomTarget=zoomTarget,
             ShowMoons=showMoons, ShowSignals=showSignals, ShowPaths=showPaths, Pan=mapPan, Rotation=mapRotation,
-            CursorVisible=oldCursor, CursorLock=oldLock, PreviousPhase=previousPhase, Plan=plan
+            CursorVisible=oldCursor, CursorLock=oldLock, PreviousPhase=previousPhase, Plan=plan,
+            GlobeNode=globeNode, GlobeRotation=globeRotation, GlobeZoom=globeZoom, GlobeZoomTarget=globeZoomTarget,
+            LandingDirection=siteDirection, LandingOverWater=siteWater
         };
 
         internal void ResumeOpenSession(OpenSession session)
@@ -94,12 +103,15 @@ namespace MassiveArmy.Planetary
             signalsToggle.SetValueWithoutNotify(showSignals);
             mapPan=session.Pan; mapRotation=session.Rotation; plan=session.Plan;
             oldCursor=session.CursorVisible; oldLock=session.CursorLock; previousPhase=session.PreviousPhase;
+            globeNode=session.GlobeNode; globeRotation=session.GlobeRotation;
+            globeZoom=session.GlobeZoom; globeZoomTarget=session.GlobeZoomTarget;
+            siteDirection=session.LandingDirection; siteWater=session.LandingOverWater;
             // The camera was already at the table before the reference frame changed.
             enteredAt=Time.unscaledTime-.38f;
         }
 
         internal ShipNavigationStation(PlanetSpacecraft ship, Transform hull, Camera camera, Material steel,
-            VisualElement root, List<string> survey, Action save, Action<string,string> request)
+            VisualElement root, List<string> survey, Action save, Action<string,string> request, Action<string,Vector3> requestLanding)
         {
             this.ship = ship;
             this.camera = camera;
@@ -109,6 +121,7 @@ namespace MassiveArmy.Planetary
                 galaxyScale = Math.Max(galaxyScale, catalogue.Nodes[node].semiMajor * .4);
             this.save = save;
             this.request = request;
+            this.requestLanding = requestLanding;
             var prefab = Resources.Load<GameObject>("MassiveArmy/HolographicNavigationTable");
             table = UnityEngine.Object.Instantiate(prefab, hull, false).transform;
             table.name = "Holographic navigation table";
@@ -132,10 +145,7 @@ namespace MassiveArmy.Planetary
             arrow.triangles = new[] { 0, 1, 3, 0, 3, 2, 0, 2, 1, 1, 2, 3 };
             arrow.RecalculateNormals();
             NewMarker(arrow);
-            route = NewLine("Conventional route", .011f);
-            warp = NewLine("Warp corridor", .013f);
-            orbit = NewLine("Known orbit", .006f);
-            brackets = NewLine("Track lock", .009f);
+            chartLines = new NavigationTableLines(table, Width * .5f, Height);
 
             panel = new VisualElement { name = "ship-navigation-station" };
             panel.style.position = Position.Absolute;
@@ -162,13 +172,20 @@ namespace MassiveArmy.Planetary
             engage = AddButton("Engage autopilot", Engage);
             cancel = AddButton("Cancel autopilot", () => { if (request == null) ship.ReleaseNavigationControl(); else request("navigation-cancel", null); });
             AddButton("Focus selection", () => Focus(selected));
-            AddButton("Centre on ship", () => Focus(-2));
+            centreOnShip = AddButton("Centre on ship", CentreOnShip);
             AddButton("System overview", () => { overviewSystem = selected < 0 ? -1 : ship.NavigationCatalogue.Nodes[selected].system; Focus(-1); });
             AddButton("Galaxy overview", () => Focus(-3));
+            planetPicker = new DropdownField("Planet");
+            planetPicker.RegisterValueChangedCallback(_ => SelectPlanetChoice());
+            planetPicker.style.display = DisplayStyle.None;
+            panel.Add(planetPicker);
+            planetView = AddButton("Planet view", () => ViewSelectedPlanet());
+            autoLand = AddButton("Auto land", EngageSelectedSite);
+            autoLand.style.display = DisplayStyle.None;
             pathsToggle = AddToggle("Orbital paths", showPaths, value => showPaths = value);
             moonsToggle = AddToggle("Moons", showMoons, value => showMoons = value);
             signalsToggle = AddToggle("Unidentified signals", showSignals, value => showSignals = value);
-            AddLabel("Drag to pan · Right drag to rotate\nScroll to zoom · Double click to focus\nDistances and marker sizes are compressed");
+            mapControls = AddLabel(ChartControls);
             AddButton("Close  [Esc]", Close);
             panel.style.display = DisplayStyle.None;
             root.Add(panel);
@@ -205,19 +222,6 @@ namespace MassiveArmy.Planetary
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
             markers.Add(new Marker { node = -1, renderer = renderer });
-        }
-
-        LineRenderer NewLine(string name, float width)
-        {
-            var go = new GameObject(name);
-            go.transform.SetParent(table, false);
-            var renderer = go.AddComponent<LineRenderer>();
-            renderer.useWorldSpace = false;
-            renderer.sharedMaterial = hologram;
-            renderer.shadowCastingMode = ShadowCastingMode.Off;
-            renderer.startWidth = renderer.endWidth = width;
-            renderer.positionCount = 0;
-            return renderer;
         }
 
         Label AddLabel(string value)
@@ -268,6 +272,7 @@ namespace MassiveArmy.Planetary
             var mouse = Mouse.current;
             lastPointer = mouse?.position.ReadValue() ?? Vector2.zero;
             leftHeld = mouse?.leftButton.isPressed == true;
+            if (ship.Navigation.Active && ship.Navigation.hybrid && globeNode < 0) Focus(-3);
             panel.style.display = DisplayStyle.Flex;
             panel.BringToFront();
             refreshAt = 0;
@@ -283,6 +288,7 @@ namespace MassiveArmy.Planetary
             closingRotation = Quaternion.Inverse(ship.Rotation) * camera.transform.rotation;
             dragging = false;
             hovered = -1;
+            HideGlobe();
             panel.style.display = DisplayStyle.None;
             Cursor.lockState = oldLock;
             Cursor.visible = oldCursor;
@@ -303,8 +309,16 @@ namespace MassiveArmy.Planetary
                 return true;
             }
             if (Keyboard.current?.escapeKey.wasPressedThisFrame == true || !ship.CockpitPowered) { Close(); return false; }
-            var eye = table.localPosition + table.localRotation * new Vector3(0, 2.75f, -3.2f);
-            var look = Quaternion.LookRotation(table.localPosition + Vector3.up * .55f - eye, Vector3.up);
+            bool planetViewOpen = globeNode >= 0;
+            if (planetViewOpen && !Mathf.Approximately(globeZoom, globeZoomTarget))
+            {
+                globeZoom *= Mathf.Pow(globeZoomTarget / globeZoom, 1 - Mathf.Exp(-Time.unscaledDeltaTime * 12));
+                refreshAt = 0;
+            }
+            var tableEye = planetViewOpen ? GlobeEyeAtZoom(globeZoom) : TableCameraEye;
+            var eye = table.localPosition + table.localRotation * tableEye;
+            float height = planetViewOpen ? GlobeCentre.y : MapHeight;
+            var look = Quaternion.LookRotation(table.localPosition + table.localRotation * Vector3.up * height - eye, Vector3.up);
             var t = Mathf.SmoothStep(0, 1, (Time.unscaledTime - enteredAt) / .38f);
             ship.PresentNavigationCamera(Vector3.Lerp(fromEye, eye, t), Quaternion.Slerp(fromRotation, look, t));
             HandlePointer();
@@ -322,14 +336,22 @@ namespace MassiveArmy.Planetary
             bool released = left.wasReleasedThisFrame || !held && leftHeld;
             leftHeld = held;
             bool overPanel = panel.panel != null && panel.worldBound.Contains(RuntimePanelUtils.ScreenToPanel(panel.panel, new Vector2(current.x, Screen.height - current.y)));
+            var delta = current - lastPointer;
+            lastPointer = current;
+            float wheel = mouse.scroll.ReadValue().y;
+            if (globeNode >= 0)
+            {
+                if (!overPanel && wheel != 0)
+                    ZoomGlobe(wheel > 0);
+                HandleGlobePointer(current, delta, overPanel, pressed, held, released);
+                return;
+            }
             if (pressed)
             {
                 clicked = overPanel ? -2 : Pick(current);
                 startPointer = current;
                 dragging = false;
             }
-            var delta = current - lastPointer;
-            lastPointer = current;
             if (!overPanel)
             {
                 if (held && clicked == -1 && (current - startPointer).sqrMagnitude > 36) dragging = true;
@@ -343,15 +365,15 @@ namespace MassiveArmy.Planetary
                     mapRotation = Quaternion.Euler(-delta.y * .35f, delta.x * .35f, 0) * mapRotation;
                     refreshAt = 0;
                 }
-                float wheel = mouse.scroll.ReadValue().y;
                 if (wheel != 0) zoomTarget = Mathf.Clamp(zoomTarget * (wheel > 0 ? 1.3f : 1 / 1.3f), .35f, 35);
                 if (released && !dragging && (current - startPointer).sqrMagnitude <= 36 && clicked >= 0)
                 {
-                    if (selected == clicked && Time.unscaledTime - lastClick < .32f) Focus(clicked);
+                    bool doubleClick = selected == clicked && Time.unscaledTime - lastClick < .32f;
                     if (selected != clicked) plan = default;
                     selected = clicked;
                     lastClick = Time.unscaledTime;
                     refreshAt = 0;
+                    if (doubleClick && !ViewSelectedPlanet()) Focus(selected);
                 }
             }
             if (released) clicked = -1;
@@ -418,7 +440,11 @@ namespace MassiveArmy.Planetary
             var galaxy = ship.NavigationCatalogue;
             if (selected < 0 || galaxy == null) return;
             if (ship.TryPlotNavigation(galaxy.Nodes[selected].stableId, !Known(galaxy, selected), out plan, out notice))
-                notice = plan.hybrid ? "Conventional departure, warp, conventional approach" : "Conventional flight";
+            {
+                notice = plan.warpLeg == NavigationWarpLeg.Clearance ? "Clearance hop before destination warp" :
+                    plan.hybrid ? "Conventional departure, warp, conventional approach" : "Conventional flight";
+                if (plan.hybrid) Focus(-3);
+            }
             else plan = default;
             refreshAt = 0;
         }
@@ -433,6 +459,8 @@ namespace MassiveArmy.Planetary
 
         void Focus(int node)
         {
+            globeNode = -1;
+            siteDirection = default;
             focus = node;
             zoomTarget = node == -3 || node == -1 ? 1 : node == -2 ? 4 : 6;
             mapPan = Vector3.zero;
@@ -460,7 +488,14 @@ namespace MassiveArmy.Planetary
                 {
                     NavigationPhase.Departure => "Autopilot engaged · departing",
                     NavigationPhase.Charging => "Warp drive charging",
-                    NavigationPhase.Warp => "Warp transit engaged",
+                    NavigationPhase.Warp => state.warpLeg switch
+                    {
+                        NavigationWarpLeg.Clearance => "Warp clearance hop",
+                        NavigationWarpLeg.Landing or NavigationWarpLeg.LandingOverhead => "Warping to landing approach",
+                        _ => "Warp transit engaged"
+                    },
+                    NavigationPhase.SurfaceApproach => "Auto land · approaching selected site",
+                    NavigationPhase.SurfaceFinal => state.message,
                     NavigationPhase.Approach when state.hybrid && state.warpProgress >= 1 => "Conventional propulsion restored",
                     NavigationPhase.Arrived or NavigationPhase.HoldingObservation or NavigationPhase.Cancelled or NavigationPhase.Faulted => state.message,
                     _ => null
@@ -489,16 +524,36 @@ namespace MassiveArmy.Planetary
                 lastLocalSystem = local;
             }
             int system = focus == -1 && overviewSystem >= 0 ? overviewSystem : local;
+            if (Open && globeNode >= 0)
+            {
+                UpdateGlobe(galaxy);
+                foreach (var marker in markers) marker.renderer.enabled = false;
+                chartLines.Finish(0);
+                UpdateReadouts(galaxy, here, local, now, state);
+                return;
+            }
+            HideGlobe();
             centre = focus >= 0 ? DisplayPosition(galaxy, focus, here) : focus == -3 ? default : focus == -2 || system < 0 ? here : galaxy.Current[galaxy.SystemNodes[system]].position;
             scale = focus >= 0 ? Math.Max(10000, galaxy.Nodes[focus].radius * 30) :
                 focus == -3 ? galaxyScale : focus == -2 || system < 0 ? 500000 : Math.Max(100000, galaxy.NavigationSystemExtent(system) * .4);
             scale /= zoom;
+            var preview = state.Active ? state : plan;
+            int routeBody = ship.FindNavigationNode(preview.destination), originBody = ship.FindNavigationNode(preview.origin);
+            bool routeChart = preview.hybrid && routeBody >= 0 && (focus == -3 || focus == -1 && system < 0);
+            if (routeChart)
+            {
+                var start = originBody >= 0 ? galaxy.Current[originBody].position : preview.entry;
+                var end = galaxy.Current[routeBody].position;
+                centre = (start + end) * .5;
+                scale = Math.Max(100000, (end - start).Magnitude * .18) / zoom;
+            }
             candidates.Clear();
             for (int i = 0; i < galaxy.Nodes.Length; i++)
             {
                 var body = galaxy.Nodes[i];
                 if (body.kind == CelestialKind.Barycentre || body.kind == CelestialKind.BlackHole || !showMoons && body.kind == CelestialKind.Moon) continue;
-                if (focus == -3 && body.kind != CelestialKind.Star || focus == -1 && system >= 0 && body.system != system) continue;
+                if (focus == -3 && body.kind != CelestialKind.Star && (!routeChart || i != routeBody && i != originBody)
+                    || focus == -1 && system >= 0 && body.system != system) continue;
                 if (!Known(galaxy, i) && (!showSignals || focus != -3 && !Located(i)
                     && (galaxy.Current[i].position - here).Magnitude > PlanetNavigationSensors.Range(galaxy, i, false))) continue;
                 candidates.Add((i, (galaxy.Current[i].position - centre).Magnitude));
@@ -532,7 +587,7 @@ namespace MassiveArmy.Planetary
                 Style(marker.renderer, tint, active || !known ? .85f : .15f);
             }
             for (int i = count; i < markers.Count; i++) markers[i].renderer.enabled = false;
-            UpdatePaths(galaxy, here, state);
+            UpdatePaths(galaxy, here, state, system, routeChart);
             if (Open || scanning >= 0 || scanningSystem >= 0) UpdateReadouts(galaxy, here, local, now, state);
         }
 
@@ -556,12 +611,12 @@ namespace MassiveArmy.Planetary
             double distance = delta.Magnitude;
             if (distance > 0)
                 delta *= Math.Log(1 + distance / scale) / distance * .63;
-            var projected = delta.Float;
-            projected.y *= .58f;
-            return new Vector3(0, .77f, 0) + mapRotation * projected + mapPan;
+            var projected = mapRotation * delta.Float;
+            projected.y = Mathf.Clamp(projected.y * .21f, -.12f, .38f);
+            return new Vector3(0, MapHeight, 0) + projected + mapPan;
         }
 
-        void Style(Renderer renderer, Color colour, float pulse, float grid = 0)
+        void Style(Renderer renderer, Color colour, float pulse, float grid = 0, Vector4 globeProjection = default)
         {
             var t = renderer.transform;
             properties.SetMatrix(TableMatrix, Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale));
@@ -569,50 +624,55 @@ namespace MassiveArmy.Planetary
             properties.SetVector(Projection, new Vector4(Width * .5f, Height, reveal, 2.3f));
             properties.SetFloat(Pulse, pulse);
             properties.SetFloat(Grid, grid);
+            properties.SetVector(GlobeProjection, globeProjection);
             renderer.SetPropertyBlock(properties);
         }
 
-        void UpdatePaths(GalaxyModel galaxy, Double3 here, ShipNavigationState state)
+        void UpdatePaths(GalaxyModel galaxy, Double3 here, ShipNavigationState state, int system, bool routeChart)
         {
             var preview = state.Active ? state : plan;
-            route.positionCount = warp.positionCount = orbit.positionCount = brackets.positionCount = 0;
-            if (showPaths && preview.destination != null && !preview.observation)
+            chartLines.Begin();
+            int destination = ship.FindNavigationNode(preview.destination);
+            if (destination >= 0)
             {
-                if (preview.phase == NavigationPhase.Warp)
-                    SetTrack(warp, here, preview.exit, Violet);
+                if (routeChart || preview.observation)
+                {
+                    int origin = ship.FindNavigationNode(preview.origin);
+                    var start = routeChart && origin >= 0 ? DisplayPosition(galaxy, origin, here) : here;
+                    AddTrack(start, DisplayPosition(galaxy, destination, here), preview.hybrid ? Violet : Amber, 5);
+                }
+                else if (preview.phase == NavigationPhase.Warp)
+                    AddTrack(preview.entry, preview.exit, Violet, 5);
                 else if (preview.phase == NavigationPhase.Approach || preview.phase == NavigationPhase.Verifying)
                 {
-                    int target = ship.FindNavigationNode(preview.destination);
-                    var centre = galaxy.Current[target].position;
+                    var centre = galaxy.Current[destination].position;
                     var radial = here - centre;
                     var insertion = centre + radial * (preview.radius / Math.Max(1, radial.Magnitude));
-                    SetTrack(route, here, state.Active ? insertion : preview.exit, state.Active ? Green : Amber);
+                    AddTrack(here, state.Active ? insertion : preview.exit, state.Active ? Green : Amber, 4);
                 }
-                else
+                else if (preview.phase <= NavigationPhase.Charging)
                 {
-                    SetTrack(route, here, preview.entry, state.Active ? Green : Amber);
-                    SetTrack(warp, preview.entry, preview.exit, Violet);
+                    AddTrack(here, preview.entry, state.Active ? Green : Amber, 4);
+                    AddTrack(preview.entry, preview.exit, Violet, 5);
                 }
+                else if (preview.phase == NavigationPhase.SurfaceApproach || preview.phase == NavigationPhase.SurfaceFinal)
+                    AddTrack(here, galaxy.Current[destination].position + new Double3(preview.landingDirection) * galaxy.Nodes[destination].radius, Green, 4);
             }
 
-            if (showPaths && selected >= 0 && Known(galaxy, selected))
+            if (showPaths && reveal > 0)
             {
-                var node = galaxy.Nodes[selected];
-                if (node.parent >= 0 && node.semiMajor > 0)
+                if (Open && focus == -1 && system >= 0)
                 {
-                    var parent = galaxy.Current[node.parent].position;
-                    double minor = node.semiMajor * Math.Sqrt(1 - node.eccentricity * node.eccentricity);
-                    for (int i = 0; i <= Samples; i++)
-                    {
-                        double angle = i * Math.PI * 2 / Samples;
-                        line[i] = Map(parent + Double3.Rotate(node.plane, new Double3(
-                            node.semiMajor * (Math.Cos(angle) - node.eccentricity), 0, minor * Math.Sin(angle))));
-                    }
-                    orbit.positionCount = line.Length;
-                    orbit.SetPositions(line);
-                    Style(orbit, Cyan, 0);
+                    // Candidates already respect the active system and the visibility toggles.
+                    foreach (var candidate in candidates)
+                        if (Known(galaxy, candidate.node))
+                            AddOrbit(galaxy, candidate.node);
                 }
+                else if (selected >= 0 && Known(galaxy, selected) &&
+                    (showMoons || galaxy.Nodes[selected].kind != CelestialKind.Moon))
+                    AddOrbit(galaxy, selected);
             }
+
             if (hovered >= 0)
             {
                 var p = Map(DisplayPosition(galaxy, hovered, here));
@@ -621,18 +681,36 @@ namespace MassiveArmy.Planetary
                     float a = i * Mathf.PI * 2 / Samples;
                     line[i] = p + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * .112f;
                 }
-                brackets.positionCount = line.Length;
-                brackets.SetPositions(line);
-                Style(brackets, Color.white, .5f);
+                AddPolyline(Color.white, 2);
             }
+            chartLines.Finish(reveal);
         }
 
-        void SetTrack(LineRenderer renderer, Double3 start, Double3 end, Color colour)
+        void AddOrbit(GalaxyModel galaxy, int index)
+        {
+            var node = galaxy.Nodes[index];
+            if (node.parent < 0 || node.semiMajor <= 0) return;
+            var parent = galaxy.Current[node.parent].position;
+            double minor = node.semiMajor * Math.Sqrt(1 - node.eccentricity * node.eccentricity);
+            for (int i = 0; i < Samples; i++)
+            {
+                double angle = i * Math.PI * 2 / Samples;
+                var offset = new Double3(node.semiMajor * (Math.Cos(angle) - node.eccentricity), 0, minor * Math.Sin(angle));
+                line[i] = Map(parent + Double3.Rotate(node.plane, offset));
+            }
+            line[Samples] = line[0];
+            AddPolyline(index == selected ? Cyan : OrbitTint, index == selected ? 4 : 3);
+        }
+
+        void AddTrack(Double3 start, Double3 end, Color colour, float width)
         {
             for (int i = 0; i <= Samples; i++) line[i] = Map(start + (end - start) * (i / (double)Samples));
-            renderer.positionCount = line.Length;
-            renderer.SetPositions(line);
-            Style(renderer, colour, 0);
+            AddPolyline(colour, width);
+        }
+
+        void AddPolyline(Color32 colour, float width)
+        {
+            for (int i = 1; i < line.Length; i++) chartLines.Add(line[i-1], line[i], colour, width);
         }
 
         void UpdateReadouts(GalaxyModel galaxy, Double3 here, int localSystem, float now, ShipNavigationState state)
@@ -683,7 +761,14 @@ namespace MassiveArmy.Planetary
                 }
             }
 
-            string phase = state.phase == NavigationPhase.Idle ? "Manual flight" : state.HoldingObservation ? "Holding observation point" : state.phase.ToString();
+            string phase = state.phase switch
+            {
+                NavigationPhase.Idle => "Manual flight",
+                NavigationPhase.HoldingObservation => "Holding observation point",
+                NavigationPhase.SurfaceApproach => "Site approach",
+                NavigationPhase.SurfaceFinal => "Final descent",
+                _ => state.phase.ToString()
+            };
             string timing = state.EnRoute ? $"\nElapsed {state.elapsed:0}s · ETA ~{Math.Max(0, state.estimate - state.elapsed):0}s" : "";
             if (state.phase == NavigationPhase.Warp) timing += $"\nWarp transit {state.warpProgress:P0}";
             status.text = $"{phase} · {ship.SpeedReadout}{timing}";
@@ -720,6 +805,7 @@ namespace MassiveArmy.Planetary
             plot.SetEnabled(selected >= 0 && (Known(galaxy, selected) || Located(selected)) && !state.EnRoute);
             engage.SetEnabled(plan.destination != null && !state.EnRoute);
             cancel.SetEnabled(state.Active);
+            UpdatePlanetControls(galaxy, state, localSystem);
         }
 
         string Describe(GalaxyModel galaxy, int node, double distance)
@@ -798,6 +884,13 @@ namespace MassiveArmy.Planetary
             ArmyLifetime.Destroy(chargeTone);
             ArmyLifetime.Destroy(arrow);
             ArmyLifetime.Destroy(hologram);
+            CancelGlobeSettlementRequest();
+            ArmyLifetime.Destroy(settlementMesh);
+            boundGlobeEdits?.Unbind(globeMaterial);
+            globeTerrain?.Dispose();
+            TerrainSurfaceLibrary.Unbind(globeMaterial);
+            ArmyLifetime.Destroy(globeMaterial);
+            chartLines.Dispose();
             ArmyLifetime.Destroy(table.gameObject);
         }
     }

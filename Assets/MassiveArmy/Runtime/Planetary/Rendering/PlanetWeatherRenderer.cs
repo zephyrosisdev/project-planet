@@ -24,13 +24,14 @@ namespace MassiveArmy.Planetary
     public sealed partial class PlanetWeatherRenderer : IDisposable
     {
         readonly PlanetDevelopment world;readonly Material material;readonly Texture3D noise;readonly ComputeShader lightCompute;
+        readonly int lightKernel, groundShadowKernel;
         readonly PlanetDefinition[] bodies=new PlanetDefinition[17];readonly double[] distances=new double[17];
         readonly MaterialPropertyBlock[] blocks=new MaterialPropertyBlock[17];
         readonly CustomSampler sample=GpuSamples.Get("Planet.Weather"),lightSample=GpuSamples.Get("Planet.Weather.CloudLightCache");readonly Recorder recorder;
         static readonly string[] LightParameters={"_WeatherAtmosphere","_WeatherCloud","_WeatherWind","_WeatherDetailMotion","_WeatherNoiseTuning","_WeatherOctaves"};
         readonly CloudLightRefresh lightRefresh=new CloudLightRefresh();
         readonly Vector4[] cachedLightParameters=new Vector4[6];Vector3 cachedSun;float cachedRadius,cachedNoiseSize,cachedNoiseFrequency,cachedNativeDouble;
-        RenderTexture localDepth,weather,lightCache;int width,height;
+        RenderTexture localDepth,weather,lightCache,lightWrite,groundShadow,groundShadowWrite;int width,height;
 #if SURVIVAL_GRAPHICS_PROBE
         internal int DiagnosticStage;internal bool DiagnosticPointNoise;
 #endif
@@ -42,7 +43,8 @@ namespace MassiveArmy.Planetary
         public int VisibleBodies {get;private set;}
         public int VolumetricBodies {get;private set;}
         public bool LocalAtmosphereDrawn {get;private set;}
-        public long TextureBytes=>(localDepth!=null?(long)width*height*4+(long)weather.width*weather.height*8:0)+299593+(lightCache!=null?(long)lightCache.width*lightCache.height*lightCache.volumeDepth*4:0)+AirTextureBytes;
+        public long TextureBytes=>(localDepth!=null?(long)width*height*4+(long)weather.width*weather.height*8:0)+299593+
+            (lightCache!=null?8L*((long)lightCache.width*lightCache.height*lightCache.volumeDepth+(long)groundShadow.width*groundShadow.height):0)+AirTextureBytes;
         public double GpuMilliseconds=>recorder!=null&&recorder.gpuSampleBlockCount>0?recorder.gpuElapsedNanoseconds/1e6:0;
         public PlanetWeatherRenderer(PlanetDevelopment world){
             this.world=world;material=new Material(Resources.Load<Shader>("MassiveArmy/PlanetWeather"));
@@ -50,6 +52,8 @@ namespace MassiveArmy.Planetary
             InitializeTrace();
 #endif
             lightCompute=Resources.Load<ComputeShader>("MassiveArmy/PlanetWeatherLight");
+            lightKernel=lightCompute.FindKernel("BuildLight");
+            groundShadowKernel=lightCompute.FindKernel("BuildGroundShadow");
             var data=new byte[64*64*64];for(int i=0;i<data.Length;i++)data[i]=(byte)PlanetWeather.Hash((uint)i+8317);
             noise=new Texture3D(64,64,64,TextureFormat.R8,true){name="Shared seamless weather density",wrapMode=TextureWrapMode.Repeat,filterMode=FilterMode.Trilinear};noise.SetPixelData(data,0);noise.Apply(true,true);material.SetTexture("_WeatherNoise",noise);
             for(int i=0;i<blocks.Length;i++)blocks[i]=new MaterialPropertyBlock();
@@ -63,14 +67,40 @@ namespace MassiveArmy.Planetary
                 localDepth=new RenderTexture(w,h,0,RenderTextureFormat.RFloat,RenderTextureReadWrite.Linear){name="Local planet weather occlusion",filterMode=FilterMode.Point};localDepth.Create();
                 weather=new RenderTexture(rw,rh,0,RenderTextureFormat.ARGBHalf,RenderTextureReadWrite.Linear){name="Scalable resolution planetary weather",filterMode=FilterMode.Bilinear};weather.Create();
             }
-            if(lightCache==null||lightCache.width!=settings.ShadowWidth||lightCache.volumeDepth!=settings.ShadowLayers){
-                if(lightCache!=null){lightCache.Release();ArmyLifetime.Destroy(lightCache);}lightRefresh.Reset();
-                lightCache=new RenderTexture(settings.ShadowWidth,settings.ShadowWidth/2,0,RenderTextureFormat.RFloat,RenderTextureReadWrite.Linear){name="Planet cloud sunlight optical depth",dimension=TextureDimension.Tex3D,volumeDepth=settings.ShadowLayers,enableRandomWrite=true,filterMode=FilterMode.Bilinear,wrapModeU=TextureWrapMode.Repeat,wrapModeV=TextureWrapMode.Clamp,wrapModeW=TextureWrapMode.Clamp};lightCache.Create();
+            if(!settings.HasClouds){
+                if(lightCache!=null)ReleaseCloudCaches();
+                return;
+            }
+            if(lightCache==null||lightCache.width!=settings.CloudLightWidth||lightCache.volumeDepth!=settings.ShadowLayers||
+                groundShadow.width!=settings.GroundShadowWidth){
+                ReleaseCloudCaches();
+                lightCache=CloudCache(settings.CloudLightWidth,settings.ShadowLayers,"Cloud interior light");
+                lightWrite=CloudCache(settings.CloudLightWidth,settings.ShadowLayers,"Cloud interior light refresh");
+                groundShadow=CloudCache(settings.GroundShadowWidth,1,"Cloud ground shadow");
+                groundShadowWrite=CloudCache(settings.GroundShadowWidth,1,"Cloud ground shadow refresh");
+            }
+        }
+        static RenderTexture CloudCache(int width,int layers,string name){
+            var cache=new RenderTexture(width,width/2,0,RenderTextureFormat.RFloat,RenderTextureReadWrite.Linear){
+                name=name,dimension=layers>1?TextureDimension.Tex3D:TextureDimension.Tex2D,volumeDepth=layers,
+                enableRandomWrite=true,filterMode=FilterMode.Bilinear,wrapModeU=TextureWrapMode.Repeat,
+                wrapModeV=TextureWrapMode.Clamp,wrapModeW=TextureWrapMode.Clamp};
+            cache.Create();
+            return cache;
+        }
+        void ReleaseCloudCaches(){
+            lightRefresh.Reset();
+            Release(ref lightCache);Release(ref lightWrite);Release(ref groundShadow);Release(ref groundShadowWrite);
+            static void Release(ref RenderTexture texture){
+                if(texture==null)return;
+                texture.Release();ArmyLifetime.Destroy(texture);texture=null;
             }
         }
         static bool Visible(PlanetDefinition d)=>d!=null&&d.hasAtmosphere&&d.surfacePressure>.001f&&d.atmosphereHeight>0;
         void Insert(PlanetDefinition body,UniversePosition observer,Camera view){if(!Visible(body))return;double distance=body.position.RelativeTo(observer).Magnitude;
-            if((body.radius+Mathf.Max(body.atmosphereHeight,body.weather!=null&&body.weather.HasClouds?body.weather.cloudAltitude+body.weather.cloudThickness:0))/Math.Max(1,distance)*view.pixelHeight/Math.Tan(view.fieldOfView*Math.PI/360)<1)return;
+            float cloudTop=0;
+            if(body.weather?.HasClouds==true){body.weather.Layer(body,out float bottom,out float thickness);cloudTop=bottom+thickness;}
+            if((body.radius+Mathf.Max(body.atmosphereHeight,cloudTop))/Math.Max(1,distance)*view.pixelHeight/Math.Tan(view.fieldOfView*Math.PI/360)<1)return;
             int at=0;while(at<VisibleBodies&&distances[at]<distance)at++;if(at==bodies.Length)return;VisibleBodies=Math.Min(bodies.Length,VisibleBodies+1);
             for(int i=VisibleBodies-1;i>at;i--){bodies[i]=bodies[i-1];distances[i]=distances[i-1];}bodies[at]=body;distances[at]=distance;}
         bool Properties(MaterialPropertyBlock block,PlanetDefinition body,UniversePosition observer,Camera view){
@@ -99,7 +129,7 @@ namespace MassiveArmy.Planetary
             // distance; non-resident worlds still cap their cost at four samples.
             if(near>0)VolumetricBodies++;if(body==world.definition)LocalAtmosphereDrawn=true;
             double clock=world.SystemRuntime?.Civilisation?.RenderTime??world.SystemRuntime?.WeatherTime??world.SimulationTicks*BattleSettings.Tick;double phase=clock*settings.windSpeed/body.radius%(Math.PI*2);uint seed=PlanetWeather.Hash(unchecked((uint)body.terrainSeed));
-            block.Clear();block.SetFloat("_WeatherNativeDouble",world.NativePlanetDoublesFor(body)?1:0);block.SetFloat("_WeatherPrecisionEnabled",1);block.SetVector("_WeatherLightSize",new Vector4(lightCache.width,lightCache.height,lightCache.volumeDepth,0));block.SetFloat("_WeatherEyeAltitude",(float)(altitude/body.radius));block.SetVector("_WeatherBounds",bounds);block.SetVector("_WeatherCentre",centre/body.radius);block.SetFloat("_WeatherRadius",body.radius);block.SetFloat("_WeatherLocal",body==world.definition?1:0);
+            block.Clear();block.SetFloat("_WeatherNativeDouble",world.NativePlanetDoublesFor(body)?1:0);block.SetFloat("_WeatherPrecisionEnabled",1);block.SetFloat("_WeatherEyeAltitude",(float)(altitude/body.radius));block.SetVector("_WeatherBounds",bounds);block.SetVector("_WeatherCentre",centre/body.radius);block.SetFloat("_WeatherRadius",body.radius);block.SetFloat("_WeatherLocal",body==world.definition?1:0);
             block.SetVector("_CelestialWarp",celestialWarp);
             block.SetVector("_WeatherAtmosphere",new Vector4(body.atmosphereHeight/body.radius,settings.haze*Mathf.Sqrt(Mathf.Clamp(body.surfacePressure,0,4)),bottom/body.radius,thickness/body.radius));
             SetAirProperties(block,body);
@@ -130,25 +160,51 @@ namespace MassiveArmy.Planetary
         int LightSignature(MaterialPropertyBlock block){unchecked{int hash=17;foreach(string name in LightParameters){var value=block.GetVector(name);if(name=="_WeatherWind"||name=="_WeatherDetailMotion")value.x=value.y=0;if(name=="_WeatherCloud")value.z=0;hash=hash*31+value.GetHashCode();}hash=hash*31+world.definition.radius.GetHashCode();hash=hash*31+block.GetFloat("_WeatherNativeDouble").GetHashCode();hash=hash*31+block.GetFloat("_WeatherNoiseSizeScale").GetHashCode();return hash*31+block.GetFloat("_WeatherNoiseFrequency").GetHashCode();}}
         void BuildLight(CommandBuffer cmd,MaterialPropertyBlock block){
             var lighting=block.GetVector("_WeatherLighting");if(lighting.x<=0&&lighting.y<=0)return;
+            var lightSize=new Vector4(lightCache.width,lightCache.height,lightCache.volumeDepth,0);
+            block.SetVector("_WeatherLightSize",lightSize);
             var sun=world.LightingForValidation?.Sun;var direction=sun!=null?-sun.transform.forward:Vector3.up;
             if(cachedSun.sqrMagnitude>.5f&&Vector3.Dot(direction,cachedSun)<.9961947f)lightRefresh.Reset();
             bool motion=block.GetVector("_WeatherWind")!=cachedLightParameters[2]||block.GetVector("_WeatherDetailMotion")!=cachedLightParameters[3]||direction!=cachedSun;
             var settings=world.definition.weather;
-            int rows=lightRefresh.Take(LightSignature(block),lightCache.width,lightCache.height,lightCache.volumeDepth,Time.unscaledTimeAsDouble,settings.shadowRefreshInterval,settings.shadowUpdateVoxelsPerFrame,motion,out int offset,out bool capture);
+            int lightRowCost=lightWrite.width*lightWrite.volumeDepth;
+            int rowCost=groundShadowWrite.width+lightRowCost*lightWrite.height/groundShadowWrite.height;
+            // Ground columns use eight taps and interior columns use six. Charge eight
+            // for both, and reserve one interior row for integer stripe rounding.
+            int budget=Math.Max(rowCost,settings.shadowUpdateVoxelsPerFrame*3/4-lightRowCost);
+            int rows=lightRefresh.Take(LightSignature(block),rowCost,groundShadowWrite.height,1,Time.unscaledTimeAsDouble,
+                settings.shadowRefreshInterval,budget,motion,out int offset,out bool capture);
             if(rows>0){
-                // Hold one density/sun snapshot across the sweep. Only a bounded row
-                // strip is rewritten; reuse the same texture, with no second large cache.
+                // Hold one density/sun snapshot across the sweep. Display only complete maps.
                 if(capture){for(int i=0;i<LightParameters.Length;i++)cachedLightParameters[i]=block.GetVector(LightParameters[i]);cachedSun=direction;cachedRadius=world.definition.radius;cachedNoiseSize=block.GetFloat("_WeatherNoiseSizeScale");cachedNoiseFrequency=block.GetFloat("_WeatherNoiseFrequency");cachedNativeDouble=block.GetFloat("_WeatherNativeDouble");}
                 cmd.SetComputeFloatParam(lightCompute,"_WeatherNativeDouble",cachedNativeDouble);
                 for(int i=0;i<LightParameters.Length;i++)cmd.SetComputeVectorParam(lightCompute,LightParameters[i],cachedLightParameters[i]);
                 cmd.SetComputeFloatParam(lightCompute,"_WeatherRadius",cachedRadius);cmd.SetComputeFloatParam(lightCompute,"_WeatherNoiseLod",0);cmd.SetComputeFloatParam(lightCompute,"_WeatherDetailNoiseLod",0);
                 cmd.SetComputeFloatParam(lightCompute,"_WeatherNoiseSizeScale",cachedNoiseSize);cmd.SetComputeFloatParam(lightCompute,"_WeatherNoiseFrequency",cachedNoiseFrequency);cmd.SetComputeVectorParam(lightCompute,"_WeatherSun",cachedSun);
-                cmd.SetComputeTextureParam(lightCompute,0,"_WeatherNoise",noise);cmd.SetComputeTextureParam(lightCompute,0,"_WeatherLightWrite",lightCache);cmd.SetComputeVectorParam(lightCompute,"_WeatherLightSize",block.GetVector("_WeatherLightSize"));
+                cmd.SetComputeTextureParam(lightCompute,groundShadowKernel,"_WeatherNoise",noise);
+                cmd.SetComputeTextureParam(lightCompute,groundShadowKernel,"_WeatherGroundShadowWrite",groundShadowWrite);
+                cmd.SetComputeVectorParam(lightCompute,"_WeatherGroundShadowSize",new Vector4(groundShadowWrite.width,groundShadowWrite.height,0,0));
                 cmd.SetComputeIntParam(lightCompute,"_WeatherLightRowOffset",offset);cmd.SetComputeIntParam(lightCompute,"_WeatherLightRowCount",rows);
-                cmd.DispatchCompute(lightCompute,0,(lightCache.width+7)/8,(rows+7)/8,lightCache.volumeDepth);
+                cmd.DispatchCompute(lightCompute,groundShadowKernel,(groundShadowWrite.width+7)/8,(rows+7)/8,1);
+                int firstLightRow=offset*lightWrite.height/groundShadowWrite.height;
+                int lightRows=(offset+rows)*lightWrite.height/groundShadowWrite.height-firstLightRow;
+                if(lightRows>0){
+                    cmd.SetComputeTextureParam(lightCompute,lightKernel,"_WeatherNoise",noise);
+                    cmd.SetComputeTextureParam(lightCompute,lightKernel,"_WeatherLightWrite",lightWrite);
+                    cmd.SetComputeVectorParam(lightCompute,"_WeatherLightSize",lightSize);
+                    cmd.SetComputeIntParam(lightCompute,"_WeatherLightRowOffset",firstLightRow);
+                    cmd.SetComputeIntParam(lightCompute,"_WeatherLightRowCount",lightRows);
+                    cmd.DispatchCompute(lightCompute,lightKernel,(lightWrite.width+7)/8,(lightRows+7)/8,lightWrite.volumeDepth);
+                }
+                if(offset+rows==groundShadowWrite.height){
+                    (lightCache,lightWrite)=(lightWrite,lightCache);
+                    (groundShadow,groundShadowWrite)=(groundShadowWrite,groundShadow);
+                }
             }
             // The analytic path supplies lighting until every row has been initialized.
             lighting.z=lightRefresh.Valid?1:0;block.SetVector("_WeatherLighting",lighting);
+            block.SetTexture("_WeatherLightCache",lightCache);
+            block.SetTexture("_WeatherGroundShadow",groundShadow);
+            block.SetVector("_WeatherGroundShadowSize",new Vector4(groundShadow.width,groundShadow.height,1f/groundShadow.width,1f/groundShadow.height));
         }
         public void Draw(CustomPassContext ctx,ScaledSpaceRenderer distant){
 #if SURVIVAL_GRAPHICS_PROBE
@@ -181,7 +237,7 @@ namespace MassiveArmy.Planetary
             cmd.SetGlobalVector("_WeatherDepthProjection",new Vector4(vp.m22,vp.m23,gl?2:1,gl?-1:0));
             var light=world.LightingForValidation?.Sun;cmd.SetGlobalVector("_WeatherSun",light!=null?-light.transform.forward:Vector3.up);
             float power=light!=null&&light.enabled&&light.gameObject.activeInHierarchy?Mathf.Clamp01(light.intensity/10000):0;
-            cmd.SetGlobalVector("_WeatherSunColour",light!=null?(Vector4)(light.color.linear*power):Vector4.zero);cmd.SetGlobalTexture("_WeatherLightCache",lightCache);
+            cmd.SetGlobalVector("_WeatherSunColour",light!=null?(Vector4)(light.color.linear*power):Vector4.zero);
             bool cabin=world.TryWeatherCabin(out var cabinEye,out var cabinRotation);
             cmd.SetGlobalVector("_WeatherCabinEye",new Vector4(cabinEye.x,cabinEye.y,cabinEye.z,cabin?1:0));
             if(cabin){world.ShipForValidation.CabinBounds(cabinEye,out var aftBounds,out var bridgeBounds);cmd.SetGlobalMatrix("_WeatherWorldToCabin",Matrix4x4.Rotate(cabinRotation));
@@ -205,7 +261,7 @@ namespace MassiveArmy.Planetary
             TraceWeather(ctx,vp,cabin,cabinEye);
 #endif
         }
-        void ReleaseTargets(){lightRefresh.Reset();if(localDepth!=null){localDepth.Release();ArmyLifetime.Destroy(localDepth);}if(weather!=null){weather.Release();ArmyLifetime.Destroy(weather);}if(lightCache!=null){lightCache.Release();ArmyLifetime.Destroy(lightCache);}localDepth=weather=lightCache=null;}
+        void ReleaseTargets(){ReleaseCloudCaches();if(localDepth!=null){localDepth.Release();ArmyLifetime.Destroy(localDepth);}if(weather!=null){weather.Release();ArmyLifetime.Destroy(weather);}localDepth=weather=null;}
         public void ReleaseView(){ReleaseTargets();ReleaseAir();}
         public void Dispose(){
 #if UNITY_EDITOR || SURVIVAL_GRAPHICS_PROBE || SURVIVAL_WEATHER_TRACE

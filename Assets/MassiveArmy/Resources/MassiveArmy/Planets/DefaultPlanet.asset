@@ -39,9 +39,9 @@ MonoBehaviour:
     clouds: 1
     coverage: 0.439
     cloudAltitude: 22000
-    cloudThickness: 2872
+    cloudThickness: 4800
     windSpeed: 25
-    cloudDensity: 1
+    cloudDensity: 0.84
     adaptiveLocalDetail: 1
     localDetailDistance: 50000
     localDetailFeatureSize: 350
@@ -61,7 +61,7 @@ MonoBehaviour:
     multipleScattering: 0.475
     forwardScattering: 0.65
     cloudBrightness: 0.894
-    interiorAmbient: 0.6
+    interiorAmbient: 0.39
     lightScattering: 0.881
     cloudShadowStrength: 1
     internalShadowContrast: 3

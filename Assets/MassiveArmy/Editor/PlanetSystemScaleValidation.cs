@@ -16,7 +16,7 @@ namespace MassiveArmy.EditorTools
             PlanetDefinition[] baselineBodies=null;
             try{
                 Check(PlanetWeather.RenderScale(PlanetCloudQuality.Medium)==.5f&&PlanetWeather.MarchSteps(PlanetCloudQuality.Medium)==12,"Default cloud quality retains existing resolution and march budget");
-                Check(PlanetWeather.RenderScale(PlanetCloudQuality.High)==.75f&&PlanetWeather.MarchSteps(PlanetCloudQuality.High)==16&&PlanetWeather.RenderScale(PlanetCloudQuality.Ultra)==1&&PlanetWeather.MarchSteps(PlanetCloudQuality.Ultra)==24,"High and Ultra cloud resolution and march budgets are explicit");
+                Check(PlanetWeather.RenderScale(PlanetCloudQuality.High)==.75f&&PlanetWeather.MarchSteps(PlanetCloudQuality.High)==20&&PlanetWeather.RenderScale(PlanetCloudQuality.Ultra)==1&&PlanetWeather.MarchSteps(PlanetCloudQuality.Ultra)==32,"High and Ultra cloud resolution and march budgets are explicit");
                 Check(PlanetPrecisionPolicy.Select(500)==PlanetPrecisionMode.CameraRelative&&PlanetPrecisionPolicy.Select(120000)==PlanetPrecisionMode.Compensated&&PlanetPrecisionPolicy.Select(120000000)==PlanetPrecisionMode.ExtendedLocal,"Precision mode is selected independently from each body's radius");
                 var preciseBody=ScriptableObject.CreateInstance<PlanetDefinition>();
                 try{
@@ -37,7 +37,7 @@ namespace MassiveArmy.EditorTools
                     if(preset.text.Contains("\""+field.Name+"\""))Check(field.GetValue(authored.weather).Equals(field.GetValue(expected)),"Default planet uses supplied cloud setting: "+field.Name);
                 var adaptive=new PlanetWeather{cloudAltitude=22000,cloudThickness=2872};
                 adaptive.Layer(baselineHome,out float layerBottom,out float layerThickness);
-                Check(layerBottom==22000&&layerThickness==2872,"Authored 22 km clouds are no longer silently clamped by atmosphere height");
+                Check(layerBottom==22000&&Mathf.Abs(layerThickness-6318.4f)<.01f,"The deeper render layer applies to existing authored cloud settings");
                 Check(adaptive.LocalDetailBlend(0)>0&&adaptive.LocalDetailBlend(100000)==0&&adaptive.LocalDetailBlend(30000)<adaptive.LocalDetailBlend(15000),"Local cloud detail blends smoothly by physical distance without changing the orbital profile");
                 var weather=new PlanetWeather();
                 Check(weather.Detail(1e9f,10000,400,1000)>.99f,"Large on-screen planets retain full cloud detail at astronomical distances");
@@ -46,8 +46,9 @@ namespace MassiveArmy.EditorTools
                 weather.renderScaleOverride=.75f;weather.marchStepsOverride=48;weather.shadowResolutionOverride=256;weather.shadowLayersOverride=12;
                 Check(weather.EffectiveRenderScale==.75f&&weather.EffectiveMarchSteps==48&&weather.ShadowWidth==256&&weather.ShadowLayers==12,"Live resolution and sampling overrides are bounded and respected");
                 weather.shadowResolutionOverride=4096;Check(weather.ShadowWidth==4096,"Cloud shadow override supports 4096 without changing quality presets");
+                Check(weather.GroundShadowWidth==4096&&weather.CloudLightWidth==512,"High-resolution ground shadows do not expand the layered light volume");
                 weather.shadowResolutionOverride=8192;Check(weather.ShadowWidth==4096,"Cloud shadow override clamps to 4096");
-                ValidatePrecision(Check);ValidateWeatherShaders(Check);
+                ValidateWeatherShaders(Check);ValidatePrecision(Check);
                 var baseline=new GalaxyModel(stars,source,baselineHome,out baselineBodies);
                 foreach(float scale in new[]{1f,10f,100f,1000f}){
                     var settings=source.CreateScaledCopy(scale);var home=UnityEngine.Object.Instantiate(baselineHome);home.radius*=scale;home.gravitationalParameter*=(double)scale*scale;PlanetDefinition[] bodies=null,legacy=null;
@@ -93,6 +94,7 @@ namespace MassiveArmy.EditorTools
             var shader=Resources.Load<Shader>("MassiveArmy/PlanetWeather");var material=new Material(shader);
             var noise=new Texture3D(4,4,4,TextureFormat.RFloat,false);var pixels=new Color[64];for(int i=0;i<pixels.Length;i++)pixels[i]=new Color(.5f,0,0,1);noise.SetPixels(pixels);noise.Apply();
             var cache=new RenderTexture(256,128,0,RenderTextureFormat.RFloat){dimension=UnityEngine.Rendering.TextureDimension.Tex3D,volumeDepth=12,enableRandomWrite=true};cache.Create();
+            var shadowMap=new RenderTexture(256,128,0,RenderTextureFormat.RFloat){enableRandomWrite=true};shadowMap.Create();
             try{
                 for(int pass=0;pass<material.passCount;pass++)check(material.SetPass(pass),"Cloud shader pass failed: "+pass);
                 check(!ShaderUtil.ShaderHasError(shader),"Cloud shader compile error");
@@ -108,7 +110,20 @@ namespace MassiveArmy.EditorTools
                 var request=UnityEngine.Rendering.AsyncGPUReadback.Request(cache);request.WaitForCompletion();check(!request.hasError,"Cloud lighting GPU readback failed");
                 var data=request.GetData<float>();bool finite=true,shadow=false;foreach(float value in data){finite&=!float.IsNaN(value)&&!float.IsInfinity(value);shadow|=value>0;}
                 check(finite&&shadow,"Animated dense-cloud lighting produced invalid or empty optical depth");
-            }finally{UnityEngine.Object.DestroyImmediate(material);UnityEngine.Object.DestroyImmediate(noise);cache.Release();UnityEngine.Object.DestroyImmediate(cache);}
+                int groundKernel=compute.FindKernel("BuildGroundShadow");
+                compute.SetTexture(groundKernel,"_WeatherNoise",noise);
+                compute.SetTexture(groundKernel,"_WeatherGroundShadowWrite",shadowMap);
+                compute.SetVector("_WeatherGroundShadowSize",new Vector4(shadowMap.width,shadowMap.height,0,0));
+                compute.SetInt("_WeatherLightRowCount",shadowMap.height);
+                compute.Dispatch(groundKernel,shadowMap.width/8,shadowMap.height/8,1);
+                var ground=UnityEngine.Rendering.AsyncGPUReadback.Request(shadowMap);
+                ground.WaitForCompletion();check(!ground.hasError,"Ground cloud-shadow readback failed");
+                float maximum=0,minimum=16;
+                finite=true;
+                foreach(float value in ground.GetData<float>()){finite&=float.IsFinite(value);minimum=Mathf.Min(minimum,value);maximum=Mathf.Max(maximum,value);}
+                check(finite&&maximum>minimum,"Ground shadow contains finite, varying optical depth");
+                Debug.Log("Cloud weather GPU validation passed");
+            }finally{UnityEngine.Object.DestroyImmediate(material);UnityEngine.Object.DestroyImmediate(noise);cache.Release();UnityEngine.Object.DestroyImmediate(cache);shadowMap.Release();UnityEngine.Object.DestroyImmediate(shadowMap);}
         }
         static void ValidatePrecision(Action<bool,string> check){
             var shader=Resources.Load<ComputeShader>("MassiveArmy/PlanetTerrainValidation");int kernel=shader.FindKernel("Precision");

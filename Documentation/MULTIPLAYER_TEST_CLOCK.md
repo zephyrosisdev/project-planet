@@ -4,17 +4,16 @@ Protocol 13 adds an explicitly opted-in server test clock. Offline survival is
 unchanged. Existing content-2 saves remain supported; update both clients and
 the dedicated server together.
 
-Start the packaged `RunServer.bat` (`RunServer-LargeWorld.bat` is an alias). It combines the separate large
-planet test world and time controls in one launcher. It creates or reuses
-`server.large-100.json` with the same large-world identity/save as before,
-enables test controls, and starts at 1x. The source `server.json` is unchanged.
-There is no separate TestClock BAT in new packages.
+`RunServer.bat` enables the test clock for the session. In a fresh playtest
+package, the launcher creates `server.json` from the bundled defaults. For
+direct executable launches, set `allowTestTimeControls` to `true` in
+`server.json` or package with `-IncludeTestClock` to enable it in those defaults.
 Numpad **+ / -** selects **1x, 2x, 4x or 8x** for everyone. The online status and
 pilot HUD show the setting. Any authenticated player can change it when the
 server has opted in. Chat/menu focus suppresses these shortcuts.
 
-Both launchers create/reuse the same large-world test configuration. To start without the test launcher, invoke the executable with `-batchmode -nographics -server-config server.json`. The underlying defaults remain
-`allowTestTimeControls: false` and `testTimeScale: 1`. Invalid speeds, acceleration
+The standard defaults are `allowTestTimeControls: false` and `testTimeScale: 1`.
+Invalid speeds, acceleration
 without server opt-in, and requests above 8x are rejected. The configured starting
 speed is reapplied on restart; saved world state and elapsed simulation time are
 retained.

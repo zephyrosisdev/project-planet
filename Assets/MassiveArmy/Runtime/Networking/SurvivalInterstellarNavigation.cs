@@ -25,7 +25,8 @@ namespace MassiveArmy.Networking
             }
             if (craft.HasNavigationTable) return;
             craft.AttachNavigationTable(networkToolkit.Root, clientSurvey, null,
-                (kind, id) => Submit(new SurvivalAction { kind = kind, entity = ship, item = id }));
+                (kind, id) => Submit(new SurvivalAction { kind = kind, entity = ship, item = id }),
+                (id, direction) => Submit(new SurvivalAction { kind = "navigation-land", entity = ship, item = id, landingDirection = direction }));
         }
 
         bool TryOpenClientNavigation() => clientNavigationCraft != null
@@ -145,7 +146,20 @@ namespace MassiveArmy.Networking
             if (ship.dockedStation != 0) return "Undock before engaging autopilot";
             if (node.planet >= 0 && !universe.Owns(universe.Bodies[node.planet].bodyId, Config.instanceId))
                 return "Destination is outside this server's travel region";
-            if (!simulation.ship.EngageNavigation(node.stableId, !known, out var reason)) return reason;
+            bool landing = action.kind == "navigation-land";
+            if (landing && (!known || node.planet < 0)) return "Chart the planet before selecting a landing site";
+            bool takingOff = ship.landed;
+            if (takingOff && authority.World.DroidBay(ship.entity)?.Deployed == true)
+                return "Recall both droids before takeoff";
+            if (takingOff && !SealForTakeoff(ship, false)) return "Clear the hatch and ramp before takeoff";
+            simulation.queryTime = StationTime();
+            simulation.queryElapsed = 0;
+            string reason;
+            bool engaged = landing
+                ? simulation.ship.EngageSiteLanding(node.stableId, action.landingDirection, out reason)
+                : simulation.ship.EngageNavigation(node.stableId, !known, out reason);
+            if (!engaged) return reason;
+            if (takingOff) SealForTakeoff(ship);
             CaptureShip(ship, simulation);
             return null;
         }

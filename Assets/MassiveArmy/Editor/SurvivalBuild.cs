@@ -63,8 +63,23 @@ namespace MassiveArmy.EditorTools {
             if(graphicsProbe)File.WriteAllText(Path.Combine(Path.GetDirectoryName(output),"graphics-probe-only"),"Survival diagnostic fixture only. Offline army/RTS compute kernels omitted. Not a release, RTS, capacity or performance acceptance build. See SurvivalServerShaderFilter.RetiredRtsShaders for the exact exclusion list.");
             File.WriteAllText(Path.Combine(Path.GetDirectoryName(output),"survival-only"),"Offline survival and multiplayer. RTS/army modes and their stress benchmarks are retired.");
             File.WriteAllText(Path.Combine(Path.GetDirectoryName(output),"world-preset.example.json"),JsonUtility.ToJson(worldPreset,true));
-            if(server){string config=Path.Combine(Path.GetDirectoryName(output),"server.json");if(!File.Exists(config))File.Copy("Server/server.example.json",config);}
+            if (!graphicsProbe && !weatherTrace)
+                InstallLaunchers(Path.GetDirectoryName(output), server);
             Debug.Log("Built "+Path.GetFullPath(output));
+        }
+
+        static void InstallLaunchers(string folder, bool server)
+        {
+            if (!server)
+            {
+                File.Copy("Tools/Launchers/RunSinglePlayer.bat", Path.Combine(folder, "RunSinglePlayer.bat"), true);
+                return;
+            }
+
+            string config = Path.Combine(folder, "server.json");
+            if (!File.Exists(config)) File.Copy("Server/server.example.json", config);
+            File.Copy("Tools/Launchers/RunServer.bat", Path.Combine(folder, "RunServer.bat"), true);
+            File.Copy("Tools/Launchers/RunServer.ps1", Path.Combine(folder, "RunServer.ps1"), true);
         }
     }
     // RTS was retired by the user on 2026-11-13. All player builds omit its

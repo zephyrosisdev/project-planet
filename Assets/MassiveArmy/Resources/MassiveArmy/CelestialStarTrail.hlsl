@@ -46,4 +46,11 @@ float CelestialStarTrailGlow(float2 local, float extent)
         * (1 - smoothstep(0, 1, progress)) * glow * edge;
 }
 
+// Feed the existing HDR bloom with the bright part of each streak. The soft
+// tail still falls off to zero, and the unstretched star keeps its exposure.
+float CelestialStarTrailEmission(float warpStrength)
+{
+    return 1 + 7 * smoothstep(0, .80, warpStrength);
+}
+
 #endif

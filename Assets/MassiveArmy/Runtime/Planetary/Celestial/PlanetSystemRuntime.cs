@@ -25,6 +25,12 @@ namespace MassiveArmy.Planetary
         PlanetDevelopment[] worlds;bool[] failed;PlanetDevelopment root;
         int arrivalTarget=-1;Double3 arrivalOffset;bool arrivalHolding;
         internal bool ArrivalPreparing=>arrivalTarget>=0;
+        PlanetShipSimulationSnapshot siteCheckpoint;
+        internal bool RestoringSiteCheckpoint=>siteCheckpoint!=null;
+        internal void PrepareSiteCheckpoint(int index,PlanetShipSimulationSnapshot snapshot){
+            siteCheckpoint=snapshot;
+            InterceptArrival(index,Bodies[index].position.Add(snapshot.pose.position),false);
+        }
         internal void InterceptArrival(int index,UniversePosition position,bool matchVelocity=true){
             var ship=ActiveWorld.ShipForValidation;if(matchVelocity)ship.MatchWarpArrivalFrame(Bodies[index].velocity-ActiveWorld.definition.velocity);
             arrivalTarget=index;arrivalOffset=position.RelativeTo(Bodies[index].position);arrivalHolding=ship.FlightAssistEnabled;PreparePlanet(index);
@@ -131,6 +137,19 @@ namespace MassiveArmy.Planetary
             if(networkPresentation||IsRemoteView)return;
             if(ActiveWorld==null||!ActiveWorld.Ready||ActiveWorld.Paused)return;
             var carrier=ActiveWorld.ShipForValidation;
+            if(siteCheckpoint!=null){
+                if(arrivalTarget<0||failed[arrivalTarget]){
+                    siteCheckpoint=null;arrivalTarget=-1;carrier?.CancelNavigation("Saved site region could not be prepared",true);
+                }
+                else if(worlds[arrivalTarget]?.Ready==true&&(ActiveWorld.IsPiloting||ActiveWorld.PlayerForValidation?.AttachedToShip==true)){
+                    var saved=siteCheckpoint;
+                    EnterPlanet(arrivalTarget,true);
+                    ActiveWorld.ShipForValidation.RestoreSimulation(saved);
+                    ActiveWorld.ShipForValidation.Rebase();
+                    siteCheckpoint=null;
+                }
+                return;
+            }
             if(carrier?.AutoFlightActive==true)return;
             if(carrier!=null&&(carrier.Navigation.Active||carrier.Navigation.phase==NavigationPhase.Arrived))
             {
