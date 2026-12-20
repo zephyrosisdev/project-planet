@@ -26,7 +26,7 @@ namespace MassiveArmy.Planetary
             int signature=Signature(body),revision=body.edits?.Revision??0;
             if(!previews.TryGetValue(body.bodyId,out var preview)){preview=new Preview{link=new LinkedListNode<int>(body.bodyId)};previews.Add(body.bodyId,preview);}else recent.Remove(preview.link);
             recent.AddLast(preview.link);
-            if(preview.Surface!=null&&preview.signature==signature&&preview.revision==revision)return preview;
+            if(preview.Surface!=null&&ReferenceEquals(preview.source,body)&&preview.signature==signature&&preview.revision==revision)return preview;
             ArmyLifetime.Destroy(preview.visual);preview.visual=null;preview.source=body;preview.signature=signature;preview.revision=revision;
             // A preview owns only compact stamp descriptors; unvisited gameplay definitions remain untouched.
             if(body.edits==null){preview.visual=UnityEngine.Object.Instantiate(body);preview.visual.name=body.name+" visual field";}

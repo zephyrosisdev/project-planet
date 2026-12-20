@@ -21,6 +21,8 @@ Shader "MassiveArmy/Planet weather" {
  float _WeatherDiagnosticStage,_WeatherDiagnosticCloudAlpha;float3 _WeatherNoiseProbePoint;
  float _WeatherRadius,_WeatherLocal,_WeatherNoiseLod,_WeatherEyeAltitude;
  Texture3D<float> _WeatherLightCache;SamplerState sampler_WeatherLightCache;
+ Texture2D<float> _WeatherGroundShadow;SamplerState sampler_WeatherGroundShadow;
+ float4 _WeatherGroundShadowSize;
  float4 _WeatherLighting,_WeatherCloudLod,_WeatherLightEffects,_WeatherLightSize;float _WeatherPrecisionEnabled;float3 _WeatherSunColour;
  float4 _WeatherCabinEye;float4x4 _WeatherWorldToCabin;
  float3 _WeatherAftMin,_WeatherAftMax,_WeatherBridgeMin,_WeatherBridgeMax;
@@ -86,9 +88,10 @@ Shader "MassiveArmy/Planet weather" {
   float change=(2*dot(eye,delta)+dot(delta,delta))/(length(eye+delta)+length(eye));
   return saturate((_WeatherEyeAltitude+change-_WeatherAtmosphere.z)/_WeatherAtmosphere.w);
  }
+ float2 CloudCacheUv(float3 up){return float2(atan2(up.z,up.x)/6.283185307+.5,asin(clamp(up.y,-1,1))/3.141592654+.5);}
  float CloudOpticalDepthAt(float3 p,float layer){
   float radius=length(p);float3 up=p/radius;
-  [branch]if(_WeatherLighting.z>.5){float3 uv=float3(atan2(up.z,up.x)/6.283185307+.5,asin(clamp(up.y,-1,1))/3.141592654+.5,(layer*max(1,_WeatherLightSize.z-1)+.5)/max(1,_WeatherLightSize.z));return _WeatherLightCache.SampleLevel(sampler_WeatherLightCache,uv,0);}
+  [branch]if(_WeatherLighting.z>.5){float3 uv=float3(CloudCacheUv(up),(layer*max(1,_WeatherLightSize.z-1)+.5)/max(1,_WeatherLightSize.z));return _WeatherLightCache.SampleLevel(sampler_WeatherLightCache,uv,0);}
   float3 shape=CloudShape(up);float remaining=max(0,shape.z-max(layer,shape.y));
   return shape.x*.58*.575*_WeatherCloud.y*_WeatherAtmosphere.w*remaining/max(.12,dot(up,_WeatherSun));
  }
@@ -108,11 +111,27 @@ Shader "MassiveArmy/Planet weather" {
   float energy=direct*(.45+.55*min(4,phase))+multiple;
   // Contrast belongs in the shadow response, not an overall exposure reduction:
   // most daylight cloud surfaces stay white, with dense pockets dropping to grey.
-  float shade=lerp(clamp(_WeatherLightEffects.z,.02,.6),1.12,smoothstep(.02,.38,energy));
+  float ambient=clamp(_WeatherLightEffects.z,.02,.6)*lerp(.66,1,smoothstep(.13,.68,layer));
+  float shade=lerp(ambient,1.12,smoothstep(.02,.38,energy));
   float3 sunlight=_WeatherSunColour;
   [branch]if(_AirScattering.x>.5)sunlight*=AirSunTransmission(normalize(p),max(0,length(p)-1));
   float3 scattered=_WeatherCloudColour*(.012+sunlight*day*shade);
   return lerp(simple,scattered,_WeatherLighting.x)*max(.25,_WeatherLightEffects.w);
+ }
+ float GroundShadowOpticalDepth(float3 up){
+  // Cubic reconstruction using four bilinear taps. The periodic longitude
+  // sampler keeps the shadow continuous across the wrap.
+  float2 grid=CloudCacheUv(up)*_WeatherGroundShadowSize.xy-.5;
+  float2 cell=floor(grid),f=frac(grid),g=1-f;
+  float2 w0=g*g*g/6,w1=(4+f*f*(3*f-6))/6;
+  float2 w2=(4+g*g*(3*g-6))/6,w3=f*f*f/6;
+  float2 a=w0+w1,b=w2+w3;
+  float2 lo=(cell-.5+w1/a)*_WeatherGroundShadowSize.zw;
+  float2 hi=(cell+1.5+w3/b)*_WeatherGroundShadowSize.zw;
+  return _WeatherGroundShadow.SampleLevel(sampler_WeatherGroundShadow,lo,0)*a.x*a.y
+       + _WeatherGroundShadow.SampleLevel(sampler_WeatherGroundShadow,float2(hi.x,lo.y),0)*b.x*a.y
+       + _WeatherGroundShadow.SampleLevel(sampler_WeatherGroundShadow,float2(lo.x,hi.y),0)*a.x*b.y
+       + _WeatherGroundShadow.SampleLevel(sampler_WeatherGroundShadow,hi,0)*b.x*b.y;
  }
  float GroundCloudShadow(float3 ray,float stop){
   [branch]if(_WeatherLighting.y<=0||_WeatherCloud.w<.5||stop>1e15)return 0;
@@ -121,12 +140,16 @@ Shader "MassiveArmy/Planet weather" {
   float3 p=ray*(stop/_WeatherRadius)-_WeatherCentre;float radius=length(p),bottom=1+_WeatherAtmosphere.z;
   if(radius<.98||radius>=bottom+_WeatherAtmosphere.w)return 0;
   float day=saturate(dot(p/radius,_WeatherSun)*5);if(day<=0)return 0;
-  if(radius<bottom){float2 enter;if(!WeatherSphereFrom(p,_WeatherSun,bottom,enter))return 0;p+=_WeatherSun*max(0,enter.y);}
+  bool below=radius<=bottom;
+  if(below){float2 enter;if(!WeatherSphereFrom(p,_WeatherSun,bottom,enter))return 0;p+=_WeatherSun*max(0,enter.y);}
   // Optical depth integrates the varying cloud column: thin wisps transmit
   // sunlight, while thick banks approach the configured maximum shadow.
   float contrast=_WeatherCloudLod.y>0?max(.5,_WeatherCloudLod.y):1.65;
   float strength=min(.75,_WeatherLighting.y*(5.0/3.0));
-  return saturate(strength*day*(1-exp(-CloudOpticalDepth(p)*contrast)));
+  float tau;
+  [branch]if(below&&_WeatherLighting.z>.5)tau=GroundShadowOpticalDepth(normalize(p));
+  else tau=CloudOpticalDepth(p);
+  return saturate(strength*day*(1-exp(-tau*contrast)));
  }
  float4 Air(float3 ray,float start,float end,int samples){
   if(end<=start)return 0;
@@ -159,8 +182,7 @@ Shader "MassiveArmy/Planet weather" {
   float3 middlePoint=ray*middle-_WeatherCentre,up=normalize(middlePoint),shape=CloudShape(up);float mask=shape.x;
   float farAlpha=1-exp(-mask*_WeatherCloud.y*distance*.58*.575*(shape.z-shape.y)*(1+CloudInterior(1,mask)*_WeatherDetailMotion.w));float4 farCloud=float4(CloudLight(middlePoint,.65,ray)*farAlpha,farAlpha);
   [branch]if(_WeatherCloud.z<=.001)return NightCloud(farCloud,middlePoint);
-  // Keep the original maximum cost; reduce marching and noise bandwidth with
-  // distance. Non-resident planets are capped at four samples by the renderer.
+  // Reduce marching and noise bandwidth when a body occupies less of the view.
   int maximum=_WeatherCloudLod.x>0?(int)_WeatherCloudLod.x:12;
   int samples=_WeatherCloud.z>.66?maximum:_WeatherCloud.z>.33?max(4,maximum*2/3):4;
   if(_WeatherCloudLod.x>0)samples=min(samples,(int)_WeatherCloudLod.x);
@@ -173,7 +195,7 @@ Shader "MassiveArmy/Planet weather" {
    float cover=localShape.x;if(cover<.001||vertical<.001)continue;// Use the existing mip chain to integrate sub-pixel/sub-step detail.
    // A large on-screen planet must not force metre-scale erosion to mip zero.
    float footprint=max(step*_WeatherRadius,2*t*_WeatherRadius*_WeatherView.y/max(1,_WeatherHalfSize.y));
-   float density=CloudSampleDensity(p,vertical,cover,_WeatherCloud.z,CloudFootprintLod(footprint));
+   float density=CloudSampleDensity(p,layer,vertical,cover,_WeatherCloud.z,CloudFootprintLod(footprint,2*halfWidth));
    [branch]if(_WeatherAdaptiveDetail.x>0){
     float3 relative=ray*(t*_WeatherRadius);float sn=_WeatherLocalRotation.x,cs=_WeatherLocalRotation.y;
     float3 rotated=float3(relative.x*cs-relative.z*sn,relative.y,relative.x*sn+relative.z*cs);

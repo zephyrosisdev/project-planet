@@ -24,6 +24,7 @@ namespace MassiveArmy.Networking {
     [Serializable] internal sealed class SurvivalAction {
         public int version=1;public long sequence,tick,epoch,viewTick;public uint inputSequence;public string kind;public IndustrialCommand command;public Planetary.PlayerBuildCommand building;
         public InventoryAddress from,to;public long count,entity;public int slot;public string item;
+        public Vector3 landingDirection;
     }
     [Serializable] internal sealed class SurvivalPlayerProxy {
         public int version=2;public long actor,serverTick,parent;public string name,parentKind,parentLocal;[NonSerialized] public FramePose pose;public float pitch,forwardX,forwardY,forwardZ;

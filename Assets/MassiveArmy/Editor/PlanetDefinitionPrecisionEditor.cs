@@ -23,8 +23,8 @@ namespace MassiveArmy.EditorTools
             }
             serializedObject.ApplyModifiedProperties();
             DrawDefaultInspector();
-            if(body.weather!=null){var weather=body.weather;long bytes=(long)weather.ShadowWidth*(weather.ShadowWidth/2)*weather.ShadowLayers*4;
-                EditorGUILayout.HelpBox($"Cloud shadow cache: {weather.ShadowWidth} × {weather.ShadowWidth/2} × {weather.ShadowLayers} layers, {bytes/1048576.0:0.##} MiB (cache only). High resolutions also increase per-frame lighting work.",MessageType.Info);
+            if(body.weather!=null){var weather=body.weather;
+                EditorGUILayout.HelpBox($"Terrain shadows {weather.GroundShadowWidth} × {weather.GroundShadowWidth/2}. Cloud lighting {weather.CloudLightWidth} × {weather.CloudLightWidth/2} × {weather.ShadowLayers} layers. Both caches use {weather.CloudCacheBytes/1048576.0:0.##} MiB with refresh buffers.",MessageType.Info);
             }
         }
     }

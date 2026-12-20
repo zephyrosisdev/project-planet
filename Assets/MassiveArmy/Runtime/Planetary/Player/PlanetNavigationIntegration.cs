@@ -44,11 +44,19 @@ namespace MassiveArmy.Planetary
         }
         internal Vector3 NavigationTablePosition() => NavigationTablePosition(PilotModule);
 
-        internal void AttachNavigationTable(VisualElement root, List<string> survey, Action save, Action<string,string> request = null)
+        internal void AttachNavigationTable(VisualElement root, List<string> survey, Action save,
+            Action<string,string> request = null, Action<string,Vector3> requestLanding = null)
         {
             if (FlightGalaxy == null || assembly != null && PilotModule == null) return;
-            navigationStation ??= new ShipNavigationStation(this, hull.transform, camera, steel, root, survey, save, request);
+            navigationStation ??= new ShipNavigationStation(this, hull.transform, camera, steel, root, survey, save, request, requestLanding);
         }
+
+        internal bool HasNavigationSettlements(PlanetDefinition planet) =>
+            world.IsSurvival && planet.settlements?.enabled == true &&
+            planet.settlements.settlementCount > 0 && planet.BreathableAt(0);
+
+        internal SurvivalSettlementAtlas ResidentNavigationSettlements(PlanetDefinition planet) =>
+            world.definition.bodyId == planet.bodyId ? world.GeneratedSettlementAtlas : null;
 
         internal bool NavigationTableAimed(Vector3 eye, Vector3 look, float reach)
         {
@@ -127,13 +135,30 @@ namespace MassiveArmy.Planetary
                         {
                             catalogue.Publish(checkpoint.time, SystemRuntime.Bodies);
                             var source = SystemRuntime.Bodies[saved];
+                            bool aboard = checkpoint.aboard && !LocalPlayerDead && spacecraft.NearDeck(checkpoint.feet);
+                            bool restoreSiteRegion = saved != 0 && aboard && checkpoint.ship.navigation.SurfaceLanding;
+                            var originalPose = checkpoint.ship.pose;
+                            bool autoFlight = checkpoint.ship.autoFlight, landed = checkpoint.ship.landed, assist = checkpoint.ship.assist;
                             checkpoint.ship.pose.position += source.position.RelativeTo(definition.position);
                             checkpoint.ship.pose.linearVelocity += source.velocity - definition.velocity;
+                            if (restoreSiteRegion)
+                            {
+                                checkpoint.ship.autoFlight = checkpoint.ship.landed = false;
+                                checkpoint.ship.assist = true;
+                            }
                             spacecraft.RestoreSimulation(checkpoint.ship);
-                            if (checkpoint.aboard && !LocalPlayerDead && spacecraft.NearDeck(checkpoint.feet))
+                            if (aboard)
                             {
                                 SetFirstPerson(true);
                                 player.RestoreShipView(spacecraft, checkpoint.feet, checkpoint.facing, checkpoint.pitch);
+                            }
+                            if (restoreSiteRegion)
+                            {
+                                checkpoint.ship.pose = originalPose;
+                                checkpoint.ship.autoFlight = autoFlight;
+                                checkpoint.ship.landed = landed;
+                                checkpoint.ship.assist = assist;
+                                SystemRuntime.PrepareSiteCheckpoint(saved, checkpoint.ship);
                             }
                             if (spacecraft.FindNavigationNode(spacecraft.Navigation.destination) < 0)
                                 spacecraft.CancelNavigation("Saved destination is unavailable", true);
@@ -154,7 +179,7 @@ namespace MassiveArmy.Planetary
 
         internal void RecordNavigationCheckpoint()
         {
-            if (NetworkPresentation || !navigationLoaded || SystemRuntime?.ActiveWorld != this || IndustrialAuthority == null ||
+            if (NetworkPresentation || !navigationLoaded || SystemRuntime?.ActiveWorld != this || SystemRuntime.RestoringSiteCheckpoint || IndustrialAuthority == null ||
                 spacecraft?.NavigationCatalogue == null || spacecraft.Navigation.phase == NavigationPhase.Idle) return;
             var state = spacecraft.CaptureSimulation();
             if (state.cruiseActive)

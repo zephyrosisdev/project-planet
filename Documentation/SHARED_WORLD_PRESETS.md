@@ -28,27 +28,16 @@ Gravity scales to preserve the authored surface acceleration. The same preset,
 seed and resolved multiplier produce the same planet definitions in both modes.
 The server sends those resolved definitions to clients.
 
-## Safe larger-world testing
+## Launching the standard world
 
-In the packaged server, run `RunServer.bat` (`RunServer-LargeWorld.bat` is an alias). This combines 100x planets
-with test time controls (numpad + / -, starting at 1x) and
-creates `server.large-100.json` with distinct world/instance IDs and an automatic
-separate save directory. It leaves `server.json` and its save alone. For example:
+`RunServer.bat` uses the server's `server.json`, and `RunSinglePlayer.bat` opens
+the client with its regular offline save slot. New worlds already use the
+standard 100x scale. Offline and server worlds have separate saves.
 
-```powershell
-.\RunServer-LargeWorld.bat -Multiplier 20
-```
-
-The client includes `RunSinglePlayer-LargeWorld.bat`, which opens the game with
-a separate `large-test-100` offline slot at 100x. Choose **Single Player** as usual.
-Offline and server worlds have separate saves even with identical generation.
-
-Existing worlds load their recorded planet definitions. Changing a preset or
-multiplier does **not** resize a saved planet, relocate buildings or reset players.
-This includes the existing friends server's 1x world: use the large-world
-launcher to test 100x. Restarting that test world also preserves its first settings.
-Choose new IDs/slot for another generation rather than editing a populated save.
-Do not delete your original world to apply a scale change.
+Existing worlds load their recorded planet definitions, scale and object
+positions. To try a different scale on a server, copy `server.json`, give the
+copy unique world and instance IDs and an unused save path, and set
+`systemSizeMultiplier`. Pass that file to `RunServer.bat`.
 
 Offline saves now record definitions and versioned preset metadata through the
 existing industrial checkpoint/journal. Older offline saves did not store those

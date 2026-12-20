@@ -42,8 +42,10 @@ Shader "MassiveArmy/Galaxy backdrop" {SubShader {Tags {"RenderType"="Transparent
  }
  float4 StarFrag(Varying i):SV_Target{
   float core=exp(-dot(i.uv,i.uv)*4);
-  float strength=(core+(1-core)*CelestialStarTrailGlow(i.uv,i.trail))*i.colour.a;
-  clip(strength-.008);return float4(i.colour.rgb*strength*1.8,1);
+  float trail=(1-core)*CelestialStarTrailGlow(i.uv,i.trail);
+  clip((core+trail)*i.colour.a-.008);
+  float emission=(core+trail*CelestialStarTrailEmission(_CelestialWarp.w))*i.colour.a*1.8;
+  return float4(i.colour.rgb*emission,1);
  }
  ENDHLSL
  Pass {Cull Off ZWrite Off ZTest LEqual Blend One One

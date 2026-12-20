@@ -398,6 +398,7 @@ namespace MassiveArmy.Networking {
                     case "navigation-scan":
                     case "navigation-system-scan":
                     case "navigation-engage":
+                    case "navigation-land":
                     case "navigation-cancel":
                         actionError=ApplyNavigationAction(peer,action);break;
                     case "ship-recall":actionError=RecallShip(peer,action.entity);break;
@@ -617,7 +618,7 @@ namespace MassiveArmy.Networking {
             var keys=new List<uint>(predictionHistory.Keys);foreach(uint key in keys)if(key<=snapshot.motion.sequence)predictionHistory.Remove(key);
             Status="Connected";
         }
-        internal void BindWorld(PlanetDevelopment world){clientWorld=world;world.ConfigureNetworkUniverse(universe.Settings,universe.Galaxy,universe.Bodies);if(chat==null){chat=gameObject.AddComponent<SurvivalChat>();chat.Bind(this);}}
+        internal void BindWorld(PlanetDevelopment world){clientWorld=world;world.ConfigureNetworkUniverse(universe.Settings,universe.Galaxy,universe.Bodies);BindOnlineCompass();if(chat==null){chat=gameObject.AddComponent<SurvivalChat>();chat.Bind(this);}}
         void ClientTick(){
             if(closing||!Online)return;
             bool dismissedNavigation=DismissPendingNavigation();

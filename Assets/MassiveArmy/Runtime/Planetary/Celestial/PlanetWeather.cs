@@ -9,11 +9,11 @@ namespace MassiveArmy.Planetary
         [Tooltip("Live render quality. Medium preserves the original half-resolution / 12-step budget. High and Ultra cost more GPU time.")]
         public PlanetCloudQuality quality=PlanetCloudQuality.Medium;
         public static float RenderScale(PlanetCloudQuality q)=>q==PlanetCloudQuality.Ultra?1:q==PlanetCloudQuality.High?.75f:.5f;
-        public static int MarchSteps(PlanetCloudQuality q)=>q==PlanetCloudQuality.Low?6:q==PlanetCloudQuality.High?16:q==PlanetCloudQuality.Ultra?24:12;
+        public static int MarchSteps(PlanetCloudQuality q)=>q==PlanetCloudQuality.Low?6:q==PlanetCloudQuality.High?20:q==PlanetCloudQuality.Ultra?32:12;
         [Header("Live resolution overrides (zero uses quality preset)")]
         [Range(0,1)]public float renderScaleOverride;
         [Range(0,64)]public int marchStepsOverride;
-        [Tooltip("Lighting/shadow map width; rounded to a power of two. Zero uses 64/128/256/512 by quality. Maximum override 4096. At 4096, the layered RFloat cache uses 256 MiB with 8 layers or 512 MiB with 16 layers, and can be very expensive to rebuild.")]
+        [Tooltip("Base cloud-shadow map width; rounded to a power of two. Zero uses 64/128/256/512 by quality. Terrain shadows use twice this width, up to 4096. Interior lighting uses at most 512.")]
         [Range(0,4096)]public int shadowResolutionOverride;
         [Range(0,16)]public int shadowLayersOverride;
         [Header("Cloud light cache refresh")]
@@ -26,7 +26,10 @@ namespace MassiveArmy.Planetary
         public float EffectiveRenderScale=>renderScaleOverride>0?Mathf.Clamp(renderScaleOverride,.25f,1):RenderScale(quality);
         public int EffectiveMarchSteps=>marchStepsOverride>0?Mathf.Clamp(marchStepsOverride,4,64):MarchSteps(quality);
         public int ShadowWidth=>shadowResolutionOverride>0?Mathf.Clamp(Mathf.ClosestPowerOfTwo(shadowResolutionOverride),64,4096):quality==PlanetCloudQuality.Low?64:quality==PlanetCloudQuality.High?256:quality==PlanetCloudQuality.Ultra?512:128;
+        public int CloudLightWidth => Mathf.Min(512, ShadowWidth);
+        public int GroundShadowWidth => Mathf.Min(4096, ShadowWidth * 2);
         public int ShadowLayers=>shadowLayersOverride>0?Mathf.Clamp(shadowLayersOverride,4,16):quality==PlanetCloudQuality.Ultra?16:quality==PlanetCloudQuality.High?12:8;
+        public long CloudCacheBytes => 4L * (CloudLightWidth * CloudLightWidth * ShadowLayers + GroundShadowWidth * GroundShadowWidth);
         public PlanetCloudSystem clouds=PlanetCloudSystem.Scattered;
         [Range(0,1)]public float coverage=.52f;
         [Min(0)]public float cloudAltitude=2200,cloudThickness=1600,windSpeed=25;
@@ -112,7 +115,10 @@ namespace MassiveArmy.Planetary
             float screenDetail=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.02f,Mathf.Max(.05f,fullDetailScreenFraction),fraction));
             return visibleDetail*Mathf.Max(distanceDetail,screenDetail);
         }
-        public void Layer(PlanetDefinition body,out float bottom,out float thickness){bottom=Mathf.Max(0,cloudAltitude);thickness=Mathf.Max(1,cloudThickness);}
+        public void Layer(PlanetDefinition body,out float bottom,out float thickness){
+            bottom=Mathf.Max(0,cloudAltitude);
+            thickness=Mathf.Max(1,cloudThickness*2.2f);
+        }
 
     }
 }

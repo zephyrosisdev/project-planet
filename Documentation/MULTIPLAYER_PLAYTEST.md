@@ -2,7 +2,10 @@
 
 Run one dedicated server and one client per person. The server can run on either
 player's PC alongside their client. Update both clients and the server together.
-Each archive lists its protocol and content versions in `build-manifest.json`.
+Each playtest lists its protocol and content versions in `build-manifest.json`.
+After both Windows builds succeed, `BuildClientAndServer.bat` publishes a
+`Builds/Playtest-YYYYMMDD-HHMMSS` folder with the completion time in UTC.
+Its `Client` and `Server` folders are ready to run.
 
 Back up your server save before updating. The earlier EVA and camps update
 introduced save version 4 to preserve EVA movement and in-flight recall jobs.
@@ -40,11 +43,9 @@ Default recall cruise speed is 1000 m/s, configurable with `shipRecallSpeed`
 (10â€“10000 m/s); this uses simulation time, including enabled test acceleration.
 Site searches are throttled to one per ship per ten wall-clock seconds.
 
-The default `RunServer.bat` now starts the large-planet test world with time controls; `RunServer-LargeWorld.bat` remains an alias.
-This single launcher starts the separate 100x test world and enables time controls
-at 1x. It reuses `server.large-100.json` and the same large-world IDs/save as
-before; no separate TestClock BAT is needed. The original `server.json` is unchanged. Alternatively, set `allowTestTimeControls` to
-`true` in the server's JSON configuration. Numpad **+ / -** changes the shared server speed
+The Windows build and playtest package include `RunServer.bat`, which uses
+`server.json` and enables the test clock for the session. Numpad **+ / -**
+changes the shared server speed
 through **1x, 2x, 4x, 8x**. The pilot HUD and online status show
 the current test speed. Chat/menu input suppresses these shortcuts. Any connected
 player can request a change on an opted-in test server; leave the flag `false`
@@ -67,14 +68,15 @@ recording disabled.
 
 ## Host
 
-1. Extract `Server.zip`. For an update, stop the server and extract the archive
-   over the existing installation so its contents land in the same `Server` folder.
+1. Open the `Server` folder of the dated playtest. If you received `Server.zip`,
+   extract it first. To update an existing installation, stop the server and
+   copy the new files into its existing `Server` folder.
 2. Run `RunServer.bat`. A fresh installation creates `server.json` from the
    bundled defaults. Existing configurations and save paths are kept.
 3. Wait for `Server ready` and the Relay join code. Leave the server running
    while either player is playing.
 
-If startup fails, the launcher keeps the console open and writes the error
+If startup fails, the launcher keeps the console open. Unity's output is saved
 to `server-startup.log` beside the configuration.
 
 With an empty `savePath`, server saves are separate from offline saves under
@@ -95,25 +97,17 @@ same-tick errors can still snap immediately.
 | Ground vehicles | 4 m | 10 m | `vehicleFreeError`, `vehicleSnap` |
 | Spaceships | 20 m | 50 m | `shipFreeError`, `shipSnap` |
 
-Tune these values in the server JSON and restart the server. With the default
-100x launcher, edit the generated `server.large-100.json`. An omitted or zero
+Tune these values in `server.json` and restart the server. An omitted or zero
 free-error value selects the automatic default. Clients using the updated
 build apply the server settings when they join.
 
 ## World settings
 
-New worlds share the authored planet/system/galaxy preset with Single Player.
-Use `RunServer-LargeWorld.bat` for a separate 100x test world with time controls enabled; your existing
-friends save retains its recorded scale. `RunSinglePlayer-LargeWorld.bat` uses a
-separate offline slot. See SHARED_WORLD_PRESETS.md for authoring/export details.
-
-The 100x server launcher defaults `terrainReliefMultiplier` to `6.6` in
-`server.large-100.json`. This gives the most rugged planet in the friends world
-about 20 km of peak-to-trough relief. On first startup with the new target, the
-server replays its journal, writes an `industry.xml.before-terrain-relief-*.xml`
-backup beside the save, and relocates landed ships and surface objects before
-opening the lobby. Keep the existing server config and use the matching client
-build. Set the value to `0` to keep the relief already recorded in a save.
+New worlds share the authored planet, system and galaxy preset with Single Player.
+Run `RunSinglePlayer.bat` to open the client, then choose **Single Player** for
+offline play. Existing saves retain their recorded planet scale. To load a
+specific server config, run `RunServer.bat "path\to\server.json"`. See
+SHARED_WORLD_PRESETS.md for authoring and export details.
 
 ## Join
 
@@ -178,8 +172,9 @@ full terrain detail; the server runs detailed ship movement near connected playe
 (100 km by default), while persistent industrial work and analytic celestial/station
 orbits continue independently. Players can occupy different planets in one instance.
 
-New worlds default to `systemSizeMultiplier: 0`, inheriting the shared preset's
-current 100x scale. Existing server saves retain their original scale, positions and identities.
+The shared preset and bundled server config both use 100x scale for new worlds.
+Set `systemSizeMultiplier: 0` to inherit the selected preset's multiplier.
+Existing server saves retain their original scale, positions and identities.
 To try the new default scale, use new world/instance IDs and an unused save path;
 keep your existing checkpoint and journal together. This does not import an offline
 save into the server.
@@ -280,7 +275,7 @@ server configuration and save format are unchanged by this hotfix.
 
 ## Harvesting and wildlife (survival-7)
 
-Update both clients and server together. Server save content 5 reads previous content 1-4 worlds and preserves existing world and character IDs; older servers must not reopen the updated checkpoint. Keep the existing generated `server.large-100.json` beside the new server package to continue that same test world.
+Update both clients and server together. Server save content 5 reads previous content 1-4 worlds and preserves existing world and character IDs. Older servers must not reopen the updated checkpoint. To resume an old large-world test save, keep its existing config and pass it explicitly to `RunServer.bat "server.large-100.json"`.
 
 Dry, breathable biomes generate different trees, stumps, food plants and wildlife. Airless locations have mineral nodes instead. Explore outside camp exclusion areas and ship landing footprints. Regions are generated progressively near on-foot players and retained in the existing world store; visibility does not own resources or wildlife.
 
@@ -298,11 +293,9 @@ The 26 Blender models are flat-shaded low-poly assets. Resource rendering is ins
 Use **Settings / Windowed mode** on the main menu or **Display** on the
 multiplayer Escape menu. The client remembers the choice.
 
-The large-world launchers default to `"hungerEnabled": false` and
-`"thirstEnabled": false`, which keep both meters full. Edit either setting in
-`server.large-100.json` and restart to change it. Oxygen and other damage continue.
-`-EnableHunger` overrides the hunger setting for one launch. For a server started
-directly, set the same keys in `server.json`. Omitted settings default to `true`.
+`RunServer.bat` turns off hunger and thirst for the playtest session. Oxygen
+and other damage continue. `RunServer.bat -EnableHunger` enables hunger for one
+launch. Launching the executable directly uses the values in `server.json`.
 
 Press the backtick key to open the in-game console, Enter to run a command, and
 backtick or Escape to close it. Commands are case-insensitive.
@@ -322,9 +315,8 @@ of ID strings.
 "adminPlayerIds": ["your-player-id", "second-player-id"]
 ```
 
-Both bundled launchers read the list from `server.json` on every launch and copy
-it into the generated large-world configuration. The
-`SURVIVAL_CONSOLE_ADMINS` environment variable also grants access to its listed
+The server reads the list from its configuration on every launch.
+The `SURVIVAL_CONSOLE_ADMINS` environment variable also grants access to its listed
 IDs. To revoke access, remove the ID from every source where it appears and
 restart the server.
 

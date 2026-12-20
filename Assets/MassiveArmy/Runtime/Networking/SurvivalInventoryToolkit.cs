@@ -8,7 +8,7 @@ namespace MassiveArmy.Networking {
         RtsUiController inventoryToolkit;InventorySlotUi onlineSlots;VisualElement inventoryRoot,inventoryPanel,lootSlots;Label inventoryNotice,onlineCrosshair;readonly Button[] actionSlots=new Button[10];double nextInventoryRefresh;string lootSignature="";ProgressBar onlineHealth,onlineHunger,onlineThirst,onlineOxygen;Label evaHelp;PlanetNavigationCompass onlineCompass;
         void BuildOnlineInventory(VisualElement root){
             root.Clear();root.pickingMode=PickingMode.Ignore;inventoryRoot=root;
-            onlineCompass=new PlanetNavigationCompass(clientWorld);root.Add(onlineCompass);
+            BindOnlineCompass();
             onlineCrosshair=new Label("+"){name="online-crosshair",pickingMode=PickingMode.Ignore};onlineCrosshair.style.position=Position.Absolute;onlineCrosshair.style.left=Length.Percent(50);onlineCrosshair.style.top=Length.Percent(50);onlineCrosshair.style.width=20;onlineCrosshair.style.height=20;onlineCrosshair.style.marginLeft=-10;onlineCrosshair.style.marginTop=-10;onlineCrosshair.style.fontSize=20;onlineCrosshair.style.color=Color.white;onlineCrosshair.style.unityTextAlign=TextAnchor.MiddleCenter;root.Add(onlineCrosshair);
             var meters=new VisualElement{pickingMode=PickingMode.Ignore};meters.style.position=Position.Absolute;meters.style.left=18;meters.style.bottom=100;meters.style.width=380;root.Add(meters);
             onlineHealth=new ProgressBar{title="Health",lowValue=0,highValue=100};onlineHunger=new ProgressBar{title="Hunger",lowValue=0,highValue=100};onlineThirst=new ProgressBar{title="Thirst",lowValue=0,highValue=100};onlineOxygen=new ProgressBar{title="Suit oxygen",lowValue=0,highValue=100};foreach(var meter in new[]{onlineHealth,onlineHunger,onlineThirst,onlineOxygen}){meter.style.height=18;meters.Add(meter);}
@@ -28,6 +28,12 @@ namespace MassiveArmy.Networking {
             for(int i=0;i<10;i++){int slot=i;var button=new Button(()=>Submit(new SurvivalAction{kind="slot",slot=slot})){name="online-action-slot-"+i,focusable=false};button.style.width=95;button.style.height=60;button.style.whiteSpace=WhiteSpace.Normal;button.style.color=Color.white;button.style.backgroundColor=new Color(.15f,.2f,.23f);button.style.borderBottomWidth=3;bar.Add(button);actionSlots[i]=button;onlineSlots.Bind(button,new InventoryAddress{slot=i},inventoryPanel);}
             nextInventoryRefresh=0;lootSignature="";
             BuildOnlineCrafting(root);BuildOnlineCampMenu(root);
+        }
+        void BindOnlineCompass(){
+            if(inventoryRoot==null)return;
+            onlineCompass?.RemoveFromHierarchy();
+            onlineCompass=new PlanetNavigationCompass(clientWorld);
+            inventoryRoot.Insert(0,onlineCompass);
         }
         readonly System.Collections.Generic.Dictionary<long,(string json,Inventory inventory)> lootInventoryCache=new System.Collections.Generic.Dictionary<long,(string,Inventory)>();
         int lastEquippedSlot=-2;string lastEquippedItem;
@@ -63,7 +69,7 @@ namespace MassiveArmy.Networking {
             }
         }
         void TickOnlineInventory(){if(HeadlessProbeClient)return;if(inventoryToolkit==null){inventoryToolkit=new RtsUiController(transform,BuildOnlineInventory,RefreshOnlineInventory,()=>Online);inventoryToolkit.Attach();}inventoryToolkit.Tick();}
-        void DisposeOnlineInventory(){lootInventoryCache.Clear();lastEquippedSlot=-2;lastEquippedItem=null;onlineSlots?.Dispose();onlineSlots=null;inventoryToolkit?.Dispose();inventoryToolkit=null;inventoryRoot=inventoryPanel=lootSlots=null;campMenu=null;campPanel=null;campMenuOpen=false;craftingPanel=craftingGrid=craftingDetails=craftingQueue=null;updateCraftingDetails=null;craftingTiles.Clear();craftingStationIds.Clear();craftingMachine=0;industryTools=false;}
+        void DisposeOnlineInventory(){lootInventoryCache.Clear();lastEquippedSlot=-2;lastEquippedItem=null;onlineSlots?.Dispose();onlineSlots=null;inventoryToolkit?.Dispose();inventoryToolkit=null;inventoryRoot=inventoryPanel=lootSlots=null;onlineCompass=null;campMenu=null;campPanel=null;campMenuOpen=false;craftingPanel=craftingGrid=craftingDetails=craftingQueue=null;updateCraftingDetails=null;craftingTiles.Clear();craftingStationIds.Clear();craftingMachine=0;industryTools=false;}
         string DropNetworkInventory(Peer peer,SurvivalAction action){
             if(action.from==null||action.from.section!="player"||action.from.entity!=0)return "Only carried items can be dropped";
             var actor=authority.World.Actor(peer.record.actor);var canonical=peer.motion.interior?peer.motion.pose:actor.pose;

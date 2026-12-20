@@ -67,12 +67,17 @@ namespace MassiveArmy.Planetary
         public void Integrate(float dt,Vector3 thrust,Vector3 turn,bool brake=false,bool boost=false,bool cruise=false,bool matchOrbit=false,double simulationEndTime=double.NaN,float? automaticFlightDt=null){if(dt<=0)return;OrbitalVelocityAssistActive=false;OrbitalVelocityAssistStatus="";
             Quaternion? navigationThrustFrame=null;
             if(navigation.Active){thrust=turn=Vector3.zero;boost=cruise=matchOrbit=false;if(brake)ReleaseNavigationControl();}
-            if(!cruise)cruiseInhibited=false;else if(cruiseInhibited)cruise=false;if(world?.SystemRuntime?.HoldArrival(this)==true)return;if(!cruise||brake||Landed||Docked||Docking||AutoFlightActive)EndCruise();if(OrbitalVelocityHoldEnabled&&(brake||cruise||thrust.sqrMagnitude>.001f||Landed||Docked||Docking||AutoFlightActive))StopOrbitalVelocityHold();if(matchOrbit||OrbitalVelocityHoldEnabled){if(brake||cruise)OrbitalVelocityAssistStatus="Release brake / warp to match orbit";else ApplyOrbitalVelocityAssist(dt,boost,ref thrust);}if(navigation.Active){
+            if(!cruise)cruiseInhibited=false;else if(cruiseInhibited)cruise=false;if(world?.SystemRuntime?.HoldArrival(this)==true)return;if(!cruise||brake||Landed||Docked||Docking||AutoFlightActive)EndCruise();if(OrbitalVelocityHoldEnabled&&(brake||cruise||thrust.sqrMagnitude>.001f||Landed||Docked||Docking||AutoFlightActive))StopOrbitalVelocityHold();if(matchOrbit||OrbitalVelocityHoldEnabled){if(brake||cruise)OrbitalVelocityAssistStatus="Release brake / warp to match orbit";else ApplyOrbitalVelocityAssist(dt,boost,ref thrust);}if(navigation.Active&&!AutoFlightActive){
                 navigationThrustFrame=pose.rotation;
                 if(GuideNavigation(dt,simulationEndTime,ref thrust,ref turn))return;
                 boost|=navigation.Active;
             }
-            if(IntegrateDocked(dt))return;if(AutoFlightActive){if(brake&&!autoTakeoff&&!recallActive)CancelRecall("LANDING CANCELLED");else IntegrateAutoFlight(automaticFlightDt??dt);return;}if(Landed){pose.linearVelocity=new Double3();pose.angularVelocity=Vector3.zero;angularVelocity=Vector3.zero;shipFrame.Pose=pose;return;}if(cruise&&!brake&&IntegrateCruise(dt,turn))return;EndCruise();if(FlightAssistEnabled){IntegrateAssisted(dt,thrust,turn,brake,boost);return;}var p=pose.position;double radius=p.Magnitude;var up=p.Float.normalized;var velocity=pose.linearVelocity;
+            if(IntegrateDocked(dt))return;if(AutoFlightActive){
+                if(navigation.Active&&(autoTakeoff||navigation.SurfaceLanding)&&!RecallPowered){CancelRecall("AUTO FLIGHT STOPPED · NO POWER");CancelNavigation(LandingStatus,true);}
+                else if(brake&&!autoTakeoff&&!recallActive)CancelRecall("LANDING CANCELLED");
+                else IntegrateAutoFlight(automaticFlightDt??dt);
+                return;
+            }if(Landed){pose.linearVelocity=new Double3();pose.angularVelocity=Vector3.zero;angularVelocity=Vector3.zero;shipFrame.Pose=pose;return;}if(cruise&&!brake&&IntegrateCruise(dt,turn))return;EndCruise();if(FlightAssistEnabled){IntegrateAssisted(dt,thrust,turn,brake,boost);return;}var p=pose.position;double radius=p.Magnitude;var up=p.Float.normalized;var velocity=pose.linearVelocity;
             if(RotationLocked){angularVelocity=Vector3.zero;if(!observationRotationLock)pose.rotation=LockedAttitude(p);}else{angularVelocity=Vector3.MoveTowards(angularVelocity,turn*35,70*dt);pose.rotation=(pose.rotation*Quaternion.Euler(angularVelocity*dt)).normalized;}
             // Navigation expresses its world-space guidance in the attitude it
             // sampled before steering this step. Keep the planned burn on course.
@@ -84,6 +89,9 @@ namespace MassiveArmy.Planetary
                 galaxy.Integrate(ref proposed,ref velocity,reference,Math.Max(0,endTime-dt),dt,new Double3(acceleration),
                     navigation.Active?navigationEphemeris:null,navigation.Active?navigationEndEphemeris:null);
                 if(navigation.Active)GuardNavigationContact(p,ref proposed,ref velocity,reference);
+                if(navigation.phase==NavigationPhase.SurfaceApproach&&reference==navigationNode&&!CheckSiteFlightStep(p,proposed)){
+                    proposed=p;velocity=default;CancelNavigation("Auto land stopped · approach blocked",true);SetFlightAssistance(true);
+                }
             }
             else {double mu=SimulationDefinition.gravitationalParameter;var a=new Double3(acceleration)-p*(mu/(radius*radius*radius));proposed=p+velocity*dt+a*(dt*dt*.5);double nextRadius=proposed.Magnitude;var b=new Double3(acceleration)-proposed*(mu/(nextRadius*nextRadius*nextRadius));velocity+=(a+b)*(dt*.5);}
             if(brake)velocity=velocity*Math.Max(0,1-dt*2);var d=proposed.Float.normalized;double floor=SimulationDefinition.radius+Mathf.Max(surface.SampleHeight(d),SimulationDefinition.oceanHeight)+(GearDeployed?8:5);
