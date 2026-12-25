@@ -16,9 +16,10 @@ changes. Report median/p95 frame time, server simulation rate, measured memory
 and networking costs. Reduce cosmetic cost before gameplay correctness and never
 claim an unmeasured performance pass.
 
-The current delivery is a two-player playtest. The intended future 100-player
-single-instance goal remains unvalidated and its capacity matrix is deferred by
-the user. Cross-shard transfers and automatic provisioning remain future work.
+Design multiplayer for 100 players in a single instance. The current delivery is
+a two-player playtest. 100-player capacity remains unvalidated and its capacity
+matrix is deferred by the user, so never present it as proven. Cross-shard
+transfers and automatic provisioning remain future work.
 
 For routine requests to build both Windows players, start
 `BuildClientAndServer.bat` in the background and report that it was started.
