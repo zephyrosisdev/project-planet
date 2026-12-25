@@ -8,6 +8,175 @@ namespace MassiveArmy.Planetary
 {
     [DefaultExecutionOrder(-225)]public sealed class PlanetSystemValidation:MonoBehaviour
     {
+        public static void RunFullDiskTextureBatch()
+        {
+            const int width=1334,height=1050;
+            const float diameter=920;
+            var host=new GameObject("Full-disk orbital texture fixture");
+            var view=host.AddComponent<Camera>();
+            view.enabled=false;
+            view.fieldOfView=60;
+            var target=new RenderTexture(width,height,0);
+            target.Create();
+            view.targetTexture=target;
+            var body=Instantiate(Resources.Load<PlanetDefinition>("MassiveArmy/Planets/DefaultPlanet"));
+            body.radius=12000000;
+            var small=Instantiate(body);
+            var origin=new FloatingOrigin(default);
+            double distance=body.radius*Math.Sqrt(1+Math.Pow(height/(diameter*Math.Tan(view.fieldOfView*Math.PI/360)),2));
+            body.position=origin.Origin.Add(new Double3(0,0,distance));
+            small.position=origin.Origin.Add(new Double3(body.radius*2,0,body.radius*24));
+            small.bodyId=body.bodyId+1;
+            using var colours=new GraphicsBuffer(GraphicsBuffer.Target.Structured,Biomes.Colours.Length,16);
+            using var renderer=new ScaledSpaceRenderer(colours);
+            var terrain=new Material(Resources.Load<Shader>("MassiveArmy/PlanetTerrain"));
+            try
+            {
+                var bodies=new[]{body,small};
+                renderer.RenderFrame(view,origin,bodies,null,null,default,0);
+                if(renderer.VisibleCount!=2||renderer.ColourResolution(0)!=2048||renderer.ColourResolution(1)!=512)
+                    throw new InvalidOperationException("Orbital disks must choose the globe texture resolution from screen coverage");
+                var distantGlobe=renderer.OrbitalGlobeForValidation(0);
+                var eye=new Double3(0,0,-distance);
+                renderer.BindForeground(terrain,body,eye,view,0);
+                var surfaceGlobe=terrain.GetTexture("_OrbitalGlobeColour");
+                renderer.RenderFrame(view,origin,new[]{small},body,null,default,1,true);
+                if(surfaceGlobe==null||surfaceGlobe.width!=2048||!ReferenceEquals(surfaceGlobe,renderer.OrbitalGlobeForValidation(0)))
+                    throw new InvalidOperationException("Ground and active orbital terrain must share the same continuous colour map");
+                var globeRead=AsyncGPUReadback.Request(distantGlobe,0,TextureFormat.RGBA32);
+                var surfaceRead=AsyncGPUReadback.Request(surfaceGlobe,0,TextureFormat.RGBA32);
+                globeRead.WaitForCompletion();
+                surfaceRead.WaitForCompletion();
+                if(globeRead.hasError||surfaceRead.hasError)throw new InvalidOperationException("Could not read the orbital and surface globe maps");
+                var globePixels=globeRead.GetData<Color32>();
+                var surfacePixels=surfaceRead.GetData<Color32>();
+                int land=0,water=0;
+                for(int i=0;i<globePixels.Length;i++)
+                {
+                    var pixel=globePixels[i];
+                    if(!pixel.Equals(surfacePixels[i]))
+                        throw new InvalidOperationException("The remote orbital and close-up globe maps disagree");
+                    if(pixel.a==255&&pixel.g>0)land++;
+                    if(pixel.a==0&&pixel.b>0)water++;
+                }
+                if(land<globePixels.Length*.02f||water<globePixels.Length*.02f)
+                    throw new InvalidOperationException($"Orbital globe must contain both continents and oceans, got {land}/{water} texels");
+                Debug.Log($"Shared orbital and ground globe PASS. {land} land and {water} ocean texels.");
+                double orbitalDistance=body.radius+6159000d;
+                var orbitalEye=new Double3(0,0,-orbitalDistance);
+                if(ScaledSpaceRenderer.SatelliteGrid((float)(6159000d/body.radius*Math.Tan(Math.PI/6)/height))!=PlanetSatelliteTiles.OrbitGrid)
+                    throw new InvalidOperationException("Screenshot altitude must choose the intermediate satellite tier");
+                renderer.BindForeground(terrain,body,orbitalEye,view,66);
+                if(terrain.GetFloat("_OrbitalTileEnabled")!=1||terrain.GetTexture("_OrbitalTiles")?.width!=PlanetSatelliteTiles.Extent)
+                    throw new InvalidOperationException("The intermediate satellite texture was not bound at 6159 km");
+                Debug.Log("Full-disk satellite binding PASS. Large orbital disk uses a 2048-wide continuous globe map. Small disk uses 512. Close foreground still streams 4096 tiles.");
+                if(Array.IndexOf(Environment.GetCommandLineArgs(),"-planet-preview-debug")>=0)
+                {
+                    view.farClipPlane=30000;
+                    renderer.RenderFrame(view,origin,bodies,null,null,default,67);
+                    var distanceTarget=new RenderTexture(width,height,0,RenderTextureFormat.RFloat);
+                    var depthTarget=new RenderTexture(width,height,24,RenderTextureFormat.Depth);
+                    using var draw=new CommandBuffer();
+                    try
+                    {
+                        distanceTarget.Create();
+                        depthTarget.Create();
+                        float metres=ReadDiscDistance(.5f,.5f);
+                        if(!float.IsFinite(metres)||Math.Abs(metres-(distance-body.radius))>body.radius*.04)
+                            throw new InvalidOperationException($"Scaled planet distance was {metres:F0} m, expected approximately {distance-body.radius:F0} m");
+                        Debug.Log("Scaled planet physical distance attachment PASS.");
+                        if(!ScaledSpaceRenderer.UseOrbitalSurface(body,distance,false)||
+                            ScaledSpaceRenderer.UseOrbitalSurface(body,body.radius*1.18,false)||
+                            !ScaledSpaceRenderer.UseOrbitalSurface(body,body.radius*1.18,true))
+                            throw new InvalidOperationException("Orbital terrain handoff is missing its altitude hysteresis");
+                        view.farClipPlane=(float)(distance*3);
+                        var position=new Vector3(0,0,(float)distance);
+                        float initial=DrawForeground(0,68);
+                        float angled=DrawForeground(9,69);
+                        if(!float.IsFinite(initial)||!float.IsFinite(angled)||initial<=0||angled<=0||Math.Abs(angled-initial)>body.radius*.002)
+                            throw new InvalidOperationException($"Active orbital surface changed depth when the camera rotated ({initial:F0} m to {angled:F0} m)");
+                        Debug.Log("Active orbital terrain camera-angle check PASS.");
+
+                        // Aim at the former cube corners, longitude wrap and poles.
+                        // Keep terrain flat so real shorelines cannot mask a seam.
+                        renderer.ShowSatelliteColourForValidation();
+                        body.terrainHeight=0;
+                        body.oceanHeight=-10;
+                        body.radius=44000000;
+                        const double longOrbitDistance=44000000d+57223540d;
+                        view.farClipPlane=(float)(longOrbitDistance*3);
+                        const int patch=9;
+                        for(int probe=0;probe<11;probe++)
+                        {
+                            var axis=probe switch{
+                                8=>Vector3.right,9=>Vector3.up,10=>Vector3.down,
+                                _=>new Vector3((probe&1)==0?-1:1,(probe&2)==0?-1:1,(probe&4)==0?-1:1).normalized
+                            };
+                            body.position=origin.Origin.Add(new Double3(axis)*longOrbitDistance);
+                            var up=Mathf.Abs(axis.y)>.95f?Vector3.forward:Vector3.up;
+                            view.transform.rotation=Quaternion.LookRotation(axis,up)*Quaternion.Euler(0,0,37);
+                            renderer.RenderFrame(view,origin,Array.Empty<PlanetDefinition>(),body,null,default,70+probe,true);
+                            DrawDisc();
+                            var read=AsyncGPUReadback.Request(target,0,width/2-patch/2,patch,height/2-patch/2,patch,0,1,TextureFormat.RGBA32);
+                            read.WaitForCompletion();
+                            if(read.hasError)throw new InvalidOperationException("Could not read orbital face colours");
+                            var pixels=read.GetData<Color32>();
+                            for(int y=0;y<patch;y++)
+                            for(int x=0;x<patch;x++)
+                            {
+                                int index=y*patch+x;
+                                int horizontal=x>0?ColourJump(pixels[index],pixels[index-1]):0;
+                                int vertical=y>0?ColourJump(pixels[index],pixels[index-patch]):0;
+                                if(pixels[index].a<250||horizontal>28||vertical>28)
+                                    throw new InvalidOperationException($"Orbital colour or coverage broke at globe probe {probe}, pixel {x},{y}. Pixel {pixels[index]}, horizontal change {horizontal}, vertical change {vertical}.");
+                            }
+                        }
+                        Debug.Log("Orbital colour continuity PASS. Former cube corners, longitude wrap and both poles remained covered and continuous at 57,224 km.");
+
+                        static int ColourJump(Color32 a,Color32 b)=>
+                            Math.Max(Math.Abs(a.r-b.r),Math.Max(Math.Abs(a.g-b.g),Math.Abs(a.b-b.b)));
+
+
+                        float DrawForeground(float heading,int frame)
+                        {
+                            view.transform.rotation=Quaternion.Euler(0,heading,heading*.5f);
+                            renderer.RenderFrame(view,origin,new[]{small},body,null,default,frame,true);
+                            if(renderer.VisibleCount!=1||!renderer.HasVisibleDisc)
+                                throw new InvalidOperationException("Active orbital terrain must use the scaled draw without duplicating its weather");
+                            var uv=view.WorldToViewportPoint(position);
+                            return ReadDiscDistance(uv.x,uv.y);
+                        }
+                        float ReadDiscDistance(float x,float y)
+                        {
+                            DrawDisc();
+                            var sample=AsyncGPUReadback.Request(distanceTarget,0,(int)(x*width),1,(int)((1-y)*height),1,0,1,TextureFormat.RFloat);
+                            sample.WaitForCompletion();
+                            return sample.hasError?float.NaN:sample.GetData<float>()[0];
+                        }
+                        void DrawDisc()
+                        {
+                            draw.Clear();
+                            draw.SetRenderTarget(new RenderTargetIdentifier[]{target,distanceTarget},depthTarget);
+                            draw.ClearRenderTarget(true,true,Color.clear);
+                            draw.SetViewport(new Rect(0,0,width,height));
+                            renderer.Draw(draw);
+                            Graphics.ExecuteCommandBuffer(draw);
+                        }
+                    }
+                    finally{distanceTarget.Release();DestroyImmediate(distanceTarget);depthTarget.Release();DestroyImmediate(depthTarget);}
+                }
+            }
+            finally
+            {
+                DestroyImmediate(terrain);
+                DestroyImmediate(host);
+                target.Release();
+                DestroyImmediate(target);
+                DestroyImmediate(small);
+                DestroyImmediate(body);
+            }
+        }
+
         [Serializable]sealed class Report{public string status="PASS",error="";public double firstVisitMs,returnVisitMs,longestPreparationStepMs;public long initialAllocatedBytes,visitedAllocatedBytes,visitedReservedBytes;public double[] preparationSteps;public List<string> checks=new List<string>();}
         readonly Report report=new Report();int runtimeErrors;PlanetDevelopment home;string output;
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]static void Install(){if(!Application.isEditor&&Array.IndexOf(Environment.GetCommandLineArgs(),"-planet-system-validation")>=0)new GameObject("Planet system validation").AddComponent<PlanetSystemValidation>();}

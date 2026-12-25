@@ -114,11 +114,14 @@ namespace MassiveArmy.Planetary
             var craft=ActiveWorld.ShipForValidation;
             bool aboard=craft!=null&&(networkPresentation||ActiveWorld.IsPiloting||ActiveWorld.PlayerForValidation?.AttachedToShip==true);
             if(aboard&&!ActiveWorld.RemoteView&&!ActiveWorld.LocalPlayerDead)
-                (speedParticles??=new ShipSpeedParticles()).Present(craft,ActiveWorld.Paused,Math.Min(.1f,Time.unscaledDeltaTime));
-            else speedParticles?.Present(null,false,0);
+                (speedParticles??=new ShipSpeedParticles()).Present(craft,ShipSpeedParticles.AtmosphereClearance(ActiveWorld.definition,observer),ActiveWorld.Paused,Math.Min(.1f,Time.unscaledDeltaTime));
+            else speedParticles?.Present(null,0,false,0);
             CelestialWarp=speedParticles?.CelestialWarp??Vector4.zero;
 #endif
-            sky.Update(ActiveWorld.View,observer,ActiveWorld.definition,CelestialWarp);
+            var sun=ActiveWorld.LightingForValidation?.Sun;
+            float lightPower=ActiveWorld.WeatherForValidation?.Enabled==true&&sun!=null&&sun.isActiveAndEnabled
+                ?Mathf.Clamp01(sun.intensity/10000):0;
+            sky.Update(ActiveWorld.View,observer,ActiveWorld.definition,sun!=null?-sun.transform.forward:Vector3.up,lightPower,CelestialWarp);
         }
         internal void DrawSky(UnityEngine.Rendering.CommandBuffer cmd){sky?.Draw(cmd);}
         internal void UpdateStarlight(){

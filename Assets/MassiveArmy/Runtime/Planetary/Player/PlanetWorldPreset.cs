@@ -27,10 +27,14 @@ namespace MassiveArmy.Planetary {
                 float scale=systemSizeMultiplier;string multiplier=Argument("-planet-size-multiplier");if(multiplier!=null&&!float.TryParse(multiplier,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out scale))throw new ArgumentException("Invalid planet size multiplier");
                 var preset=Argument("-world-preset") is string path?SurvivalWorldPreset.Load(Path.GetFullPath(path)):worldPreset.Capture();
                 if(saved.actors.Count>0)preset=preset.ForLegacyOccupiedWorld();
-                pendingPresetUniverse=SurvivalUniverse.CreateFromPreset(worldId,"offline",terrainSeed,preset,scale);
+                pendingPresetUniverse=SurvivalUniverse.CreateFromPreset(worldId,"offline",terrainSeed,preset,scale,File.Exists(OfflineIndustryPath)?0:PlanetDefinition.PlateTerrainVersion);
                 if(saved.actors.Count>0)Debug.LogWarning("This legacy offline save has no recorded universe definition. Capturing the current generation settings on first use; saved object coordinates are not rescaled.");
             }
             if(Array.IndexOf(args,"-planet-radius")>=0)throw new InvalidOperationException("Use a world preset and a separate offline save slot to change planet radius");
+            if(pendingPresetUniverse.TerrainGeneration<PlanetDefinition.PlateTerrainVersion){
+                using var authority=new IndustrialAuthority(saved,OfflineIndustryPath);
+                SurvivalTerrainRelief.UpgradeToPlates(authority,pendingPresetUniverse);
+            }
             if(ownsDefinition)ArmyLifetime.Destroy(definition);ConfigureDefinition(pendingPresetUniverse.Definition(1));configuredRadius=definition.radius;systemSizeMultiplier=pendingPresetUniverse.Settings.RuntimeSizeMultiplier;systemDefinition=pendingPresetUniverse.Settings;sharedPresetPrepared=true;
         }
         void InitializeSharedSystem(){SystemRuntime=gameObject.AddComponent<PlanetSystemRuntime>();SystemRuntime.InitializeShared(this,pendingPresetUniverse);pendingPresetUniverse=null;}

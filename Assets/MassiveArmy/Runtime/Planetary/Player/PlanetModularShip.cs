@@ -18,7 +18,10 @@ namespace MassiveArmy.Planetary {
         internal Vector3 ShipModulePoint(ShipModuleRecord m,FramePose p)=>Local(ShipModules.Transform(m.pose,p));
         bool TryBuildModularInterior(){
             if(ShipPrototypeLibrary.Find("hangar")==null)return false;
-            assembly=ShipModules.Starter(1);modularMaterial=ColonyPrototypeLibrary.Material("Socketed ship armor");RebuildModularSections();
+            assembly=ShipModules.Starter(1);modularMaterial=ColonyPrototypeLibrary.Material("Socketed ship armor");modularMaterial.SetFloat("_OpaqueVertexAlpha",1);
+            // One shell covers hull and cabin, so keep outdoor skylight from flooding the rooms.
+            modularMaterial.SetFloat("_SkyAmbientScale",.35f);
+            modularMaterial.EnableKeyword("COLONY_CLUSTERED_LIGHTS");RebuildModularSections();
             // These moving contacts keep the established carrier/door frame contract.
             HatchAt("REAR HATCH",-38.25f,25.5f,aftControlStandOff:1.2f);HatchAt("INNER AIRLOCK",-31,8);
             Part("Bridge upper pressure bulkhead",new Vector3(0,4.25f,10),new Vector3(18.5f,3.5f,.5f),steel);
@@ -46,7 +49,12 @@ namespace MassiveArmy.Planetary {
                     var capSize=new Vector3(w,7,.35f);visualGeometry.Box(capPoint,capSize,new Color(.25f,.33f,.4f),capRotation);contacts.Box(capPoint,capSize,Color.white,capRotation);
                 }
             }
-            vehicleBays=bays.ToArray();moduleVisualMesh=visualGeometry.Build("Batched socketed ship sections");moduleContactMesh=contacts.Build("Connected ship walkable contacts");root.AddComponent<MeshFilter>().sharedMesh=moduleVisualMesh;root.AddComponent<MeshRenderer>().sharedMaterial=modularMaterial;root.AddComponent<MeshCollider>().sharedMesh=moduleContactMesh;
+            vehicleBays=bays.ToArray();moduleVisualMesh=visualGeometry.Build("Batched socketed ship sections");moduleContactMesh=contacts.Build("Connected ship walkable contacts");root.AddComponent<MeshFilter>().sharedMesh=moduleVisualMesh;
+            var hullRenderer=root.AddComponent<MeshRenderer>();
+            hullRenderer.sharedMaterial=modularMaterial;
+            hullRenderer.shadowCastingMode=ShadowCastingMode.On;
+            hullRenderer.receiveShadows=true;
+            root.AddComponent<MeshCollider>().sharedMesh=moduleContactMesh;
             moduleGlassMesh=glazing.Build("Modular cockpit glazing");var glassObject=new GameObject("Cockpit windows");glassObject.transform.SetParent(modularRoot,false);glassObject.AddComponent<MeshFilter>().sharedMesh=moduleGlassMesh;var glassRenderer=glassObject.AddComponent<MeshRenderer>();glassRenderer.sharedMaterial=window;glassRenderer.shadowCastingMode=ShadowCastingMode.Off;
             assemblyRevision=assembly.revision;BuildShipPowerMesh();navigationStation?.Reposition();
         }

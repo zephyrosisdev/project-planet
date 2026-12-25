@@ -4,6 +4,7 @@
             #endif
             uint _PlanetMeshRes,_OceanOnly;float _PlanetCameraAboveOcean;
             StructuredBuffer<float4> _PlanetPatches;
+            StructuredBuffer<float> _PlanetPatchMorph;
             uint _PlanetPatchGrid;
             float3 _PlanetCenter;
             float _PlanetPrecisionEnabled;
@@ -15,6 +16,23 @@
             float4 _CelestialWarp;
             float3 _CelestialWarpEye,_CelestialBodyDepthShift;
             StructuredBuffer<float4> _BiomeColours;
+            #if defined(PLANET_STREAMED)
+            float3 StreamedParentPoint(uint face,float4 patch,float2 vertex){
+                float2 uv=patch.xy+vertex*(patch.z/_PlanetPatchGrid);
+                #ifdef PLANET_GPU_DOUBLE
+                double2 exactUv=(double2)patch.xy+(double2)vertex*((double)patch.z*(double)(1.0/_PlanetPatchGrid));
+                double3 direction=PlanetEditUnit((double3)PlanetN[face]+(double3)PlanetU[face]*exactUv.x+(double3)PlanetV[face]*exactUv.y);
+                float height=PlanetHeight(direction);
+                return (float3)(direction*((double)_PlanetRadius+height)-(double3)_PlanetObserverHigh-(double3)_PlanetObserverLow);
+                #else
+                float3 direction=PlanetDirection(face,uv);
+                float height=PlanetHeight(direction);
+                if(_PlanetPrecisionEnabled>.5)return StableCubeBase(face,uv,0)+direction*height;
+                precise float3 relative=_PlanetCenter+direction*_PlanetRadius;
+                return relative+direction*height;
+                #endif
+            }
+            #endif
             struct Varying {float4 position:SV_POSITION;float3 direction:TEXCOORD0;float height:TEXCOORD1;float3 normal:TEXCOORD4;float3 world:TEXCOORD5;float oceanCrest:TEXCOORD6;
                 #ifdef PLANET_CBT_DEBUG
                 float3 barycentric:TEXCOORD2;float depth:TEXCOORD3;
@@ -88,6 +106,20 @@
                 precise float3 displaced=(float3)(exactDirection*((double)_PlanetRadius+(double)h-(double)skirt)-(double3)_PlanetObserverHigh-(double3)_PlanetObserverLow);
                 #else
                 precise float3 displaced=relativeBase+d*(h-skirt);
+                #endif
+                #if defined(PLANET_STREAMED)
+                // Parent cells use the lower-left to upper-right diagonal.
+                // Every new edge or diagonal vertex begins at its parent midpoint.
+                float2 parentVertex=floor(patchVertex*.5)*2;
+                float2 odd=patchVertex-parentVertex;
+                float morph=_PlanetPatchMorph[instance];
+                [branch]if(_OceanOnly==0&&morph<1&&any(odd>0)){
+                    float3 a=StreamedParentPoint(geometryFace,patch,parentVertex);
+                    float3 b=StreamedParentPoint(geometryFace,patch,parentVertex+odd*2);
+                    displaced=lerp((a+b)*.5-d*skirt,displaced,morph);
+                }
+                // Land and ocean must share the shoreline height even while
+                // the land geometry is morphing, or the depth pass can open gaps.
                 #endif
                 displaced+=oceanOffset;
                 Varying o;o.oceanCrest=oceanCrest;o.world=displaced;

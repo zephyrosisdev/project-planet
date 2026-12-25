@@ -28,10 +28,11 @@ namespace MassiveArmy.Planetary
         readonly PlanetDefinition[] bodies=new PlanetDefinition[17];readonly double[] distances=new double[17];
         readonly MaterialPropertyBlock[] blocks=new MaterialPropertyBlock[17];
         readonly CustomSampler sample=GpuSamples.Get("Planet.Weather"),lightSample=GpuSamples.Get("Planet.Weather.CloudLightCache");readonly Recorder recorder;
-        static readonly string[] LightParameters={"_WeatherAtmosphere","_WeatherCloud","_WeatherWind","_WeatherDetailMotion","_WeatherNoiseTuning","_WeatherOctaves"};
+        static readonly string[] LightParameters={"_WeatherAtmosphere","_WeatherCloud","_WeatherWind","_WeatherDetailMotion","_WeatherNoiseTuning","_WeatherOctaves","_WeatherStormNorth","_WeatherStormSouth"};
         readonly CloudLightRefresh lightRefresh=new CloudLightRefresh();
-        readonly Vector4[] cachedLightParameters=new Vector4[6];Vector3 cachedSun;float cachedRadius,cachedNoiseSize,cachedNoiseFrequency,cachedNativeDouble;
-        RenderTexture localDepth,weather,lightCache,lightWrite,groundShadow,groundShadowWrite;int width,height;
+        readonly Vector4[] cachedLightParameters=new Vector4[LightParameters.Length];Vector3 cachedSun;float cachedRadius,cachedNoiseSize,cachedNoiseFrequency,cachedNativeDouble;
+        RenderTexture localDepth,scaledDistance,weather,lightCache,lightWrite,groundShadow,groundShadowWrite;int width,height;
+        readonly RenderTargetIdentifier[] scaledTargets=new RenderTargetIdentifier[2];
 #if SURVIVAL_GRAPHICS_PROBE
         internal int DiagnosticStage;internal bool DiagnosticPointNoise;
 #endif
@@ -54,17 +55,62 @@ namespace MassiveArmy.Planetary
             lightCompute=Resources.Load<ComputeShader>("MassiveArmy/PlanetWeatherLight");
             lightKernel=lightCompute.FindKernel("BuildLight");
             groundShadowKernel=lightCompute.FindKernel("BuildGroundShadow");
-            var data=new byte[64*64*64];for(int i=0;i<data.Length;i++)data[i]=(byte)PlanetWeather.Hash((uint)i+8317);
-            noise=new Texture3D(64,64,64,TextureFormat.R8,true){name="Shared seamless weather density",wrapMode=TextureWrapMode.Repeat,filterMode=FilterMode.Trilinear};noise.SetPixelData(data,0);noise.Apply(true,true);material.SetTexture("_WeatherNoise",noise);
+            noise=CreateDensityNoise();material.SetTexture("_WeatherNoise",noise);
             for(int i=0;i<blocks.Length;i++)blocks[i]=new MaterialPropertyBlock();
             if(Array.IndexOf(Environment.GetCommandLineArgs(),"-planet-weather-validation")>=0){recorder=sample.GetRecorder();recorder.enabled=true;}
         }
-        void Allocate(int w,int h){
-            var settings=world.definition.weather;int rw=Mathf.CeilToInt(w*settings.EffectiveRenderScale),rh=Mathf.CeilToInt(h*settings.EffectiveRenderScale);
+        internal static Texture3D CreateDensityNoise()
+        {
+            var data=new byte[64*64*64];
+            for(int i=0;i<data.Length;i++)data[i]=(byte)PlanetWeather.Hash((uint)i+8317);
+            var texture=new Texture3D(64,64,64,TextureFormat.R8,true){
+                name="Shared seamless weather density",wrapMode=TextureWrapMode.Repeat,filterMode=FilterMode.Trilinear};
+            texture.SetPixelData(data,0);
+            texture.Apply(true,true);
+            return texture;
+        }
+        internal static float ScreenRenderScale(float configured,float screenFraction,int w,int h)
+        {
+            // Reserve native sampling for large cloud disks, even on Ultra.
+            // The pixel budget applies to presets; explicit overrides bypass it.
+            float promoted=screenFraction>=.60f?1:screenFraction>=.30f?.75f:Mathf.Min(.75f,configured);
+            float budget=Mathf.Min(1,Mathf.Sqrt(3000000f/Mathf.Max(1,(float)w*h)));
+            return Mathf.Min(promoted,budget);
+        }
+        float CloudScreenFraction(Camera camera,UniversePosition observer)
+        {
+            float fraction=0,tan=Mathf.Tan(camera.fieldOfView*Mathf.Deg2Rad*.5f);
+            for(int i=0;i<VisibleBodies;i++)
+            {
+                var body=bodies[i];
+                if(body.weather?.HasClouds!=true)continue;
+                body.weather.Layer(body,out float bottom,out float thickness);
+                var offset=body.position.RelativeTo(observer).Float;
+                float radius=body.radius+bottom+thickness;
+                if(offset.magnitude<=radius)
+                {
+                    if(Vector3.Dot(camera.transform.forward,-offset.normalized)>-.2f)fraction=Mathf.Max(fraction,.4f);
+                    continue;
+                }
+                var view=camera.transform.InverseTransformDirection(offset);
+                float tanX=tan*camera.aspect;
+                if(Mathf.Abs(view.x)-view.z*tanX>radius*Mathf.Sqrt(1+tanX*tanX)||
+                    Mathf.Abs(view.y)-view.z*tan>radius*Mathf.Sqrt(1+tan*tan))continue;
+                if(PlanetWeatherProjection.Bounds(view,radius,tan,camera.aspect,out var bounds))
+                    fraction=Mathf.Max(fraction,(bounds.w-bounds.y)*.5f);
+            }
+            return fraction;
+        }
+        void Allocate(int w,int h,float scale){
+            var settings=world.definition.weather;int rw=Mathf.CeilToInt(w*scale),rh=Mathf.CeilToInt(h*scale);
             // Camera/dynamic-resolution changes must not discard the planet-space cache.
-            if(localDepth==null||width!=w||height!=h||weather.width!=rw||weather.height!=rh){
-                if(localDepth!=null){localDepth.Release();ArmyLifetime.Destroy(localDepth);}if(weather!=null){weather.Release();ArmyLifetime.Destroy(weather);}width=w;height=h;
+            if(localDepth==null||width!=w||height!=h){
+                if(localDepth!=null){localDepth.Release();ArmyLifetime.Destroy(localDepth);}
+                width=w;height=h;
                 localDepth=new RenderTexture(w,h,0,RenderTextureFormat.RFloat,RenderTextureReadWrite.Linear){name="Local planet weather occlusion",filterMode=FilterMode.Point};localDepth.Create();
+            }
+            if(weather==null||weather.width!=rw||weather.height!=rh){
+                if(weather!=null){weather.Release();ArmyLifetime.Destroy(weather);}
                 weather=new RenderTexture(rw,rh,0,RenderTextureFormat.ARGBHalf,RenderTextureReadWrite.Linear){name="Scalable resolution planetary weather",filterMode=FilterMode.Bilinear};weather.Create();
             }
             if(!settings.HasClouds){
@@ -96,16 +142,16 @@ namespace MassiveArmy.Planetary
                 texture.Release();ArmyLifetime.Destroy(texture);texture=null;
             }
         }
-        static bool Visible(PlanetDefinition d)=>d!=null&&d.hasAtmosphere&&d.surfacePressure>.001f&&d.atmosphereHeight>0;
+        static bool Visible(PlanetDefinition d)=>d!=null&&d.hasAtmosphere&&d.surfacePressure>.001f&&d.AtmosphereCeiling>0;
         void Insert(PlanetDefinition body,UniversePosition observer,Camera view){if(!Visible(body))return;double distance=body.position.RelativeTo(observer).Magnitude;
             float cloudTop=0;
             if(body.weather?.HasClouds==true){body.weather.Layer(body,out float bottom,out float thickness);cloudTop=bottom+thickness;}
-            if((body.radius+Mathf.Max(body.atmosphereHeight,cloudTop))/Math.Max(1,distance)*view.pixelHeight/Math.Tan(view.fieldOfView*Math.PI/360)<1)return;
+            if((body.radius+Mathf.Max(body.AtmosphereCeiling,cloudTop))/Math.Max(1,distance)*view.pixelHeight/Math.Tan(view.fieldOfView*Math.PI/360)<.5)return;
             int at=0;while(at<VisibleBodies&&distances[at]<distance)at++;if(at==bodies.Length)return;VisibleBodies=Math.Min(bodies.Length,VisibleBodies+1);
             for(int i=VisibleBodies-1;i>at;i--){bodies[i]=bodies[i-1];distances[i]=distances[i-1];}bodies[at]=body;distances[at]=distance;}
         bool Properties(MaterialPropertyBlock block,PlanetDefinition body,UniversePosition observer,Camera view){
             var settings=body.weather??(body.weather=new PlanetWeather());settings.Layer(body,out float bottom,out float thickness);
-            var eye=observer.RelativeTo(body.position);var centre=body.position.RelativeTo(observer).Float;float outer=body.radius+Mathf.Max(body.atmosphereHeight,settings.HasClouds?bottom+thickness:0),tan=Mathf.Tan(view.fieldOfView*Mathf.Deg2Rad*.5f),aspect=(float)width/height;
+            var eye=observer.RelativeTo(body.position);var centre=body.position.RelativeTo(observer).Float;float outer=body.radius+Mathf.Max(body.AtmosphereCeiling,settings.HasClouds?bottom+thickness:0),tan=Mathf.Tan(view.fieldOfView*Mathf.Deg2Rad*.5f),aspect=(float)width/height;
             var celestialWarp=world.SystemRuntime?.CelestialWarp??Vector4.zero;
             var depthShift=CelestialWarpProjection.DepthShift(centre,body.radius,celestialWarp);
             centre-=depthShift;
@@ -124,22 +170,24 @@ namespace MassiveArmy.Planetary
             float diameter=body.radius/Mathf.Max(1,centre.magnitude)*height/Mathf.Tan(view.fieldOfView*Mathf.Deg2Rad*.5f);
             double altitude=eye.Magnitude-body.radius;
             float cloudDistance=(float)Math.Max(0,Math.Max(bottom-altitude,altitude-bottom-thickness));
-            float near=settings.HasClouds?settings.Detail(cloudDistance,body.atmosphereHeight,diameter,height):0;
+            float near=settings.HasClouds?settings.Detail(cloudDistance,body.AtmosphereCeiling,diameter,height):0;
             // Large on-screen planets retain the low march tier regardless of
             // distance; non-resident worlds still cap their cost at four samples.
             if(near>0)VolumetricBodies++;if(body==world.definition)LocalAtmosphereDrawn=true;
             double clock=world.SystemRuntime?.Civilisation?.RenderTime??world.SystemRuntime?.WeatherTime??world.SimulationTicks*BattleSettings.Tick;double phase=clock*settings.windSpeed/body.radius%(Math.PI*2);uint seed=PlanetWeather.Hash(unchecked((uint)body.terrainSeed));
             block.Clear();block.SetFloat("_WeatherNativeDouble",world.NativePlanetDoublesFor(body)?1:0);block.SetFloat("_WeatherPrecisionEnabled",1);block.SetFloat("_WeatherEyeAltitude",(float)(altitude/body.radius));block.SetVector("_WeatherBounds",bounds);block.SetVector("_WeatherCentre",centre/body.radius);block.SetFloat("_WeatherRadius",body.radius);block.SetFloat("_WeatherLocal",body==world.definition?1:0);
             block.SetVector("_CelestialWarp",celestialWarp);
-            block.SetVector("_WeatherAtmosphere",new Vector4(body.atmosphereHeight/body.radius,settings.haze*Mathf.Sqrt(Mathf.Clamp(body.surfacePressure,0,4)),bottom/body.radius,thickness/body.radius));
+            block.SetVector("_WeatherAtmosphere",new Vector4(body.AtmosphereCeiling/body.radius,settings.haze*Mathf.Sqrt(Mathf.Clamp(body.surfacePressure,0,4)),bottom/body.radius,thickness/body.radius));
             SetAirProperties(block,body);
             // Preserve broad cloud coverage across detail changes. Only erosion
             // loses high-frequency noise as the ray-march budget decreases.
             block.SetFloat("_WeatherNoiseLod",Mathf.Clamp(Mathf.Log(80/Mathf.Max(1,diameter),2),0,4));
-            block.SetFloat("_WeatherDetailNoiseLod",body==world.definition?(1-near)*2:Mathf.Max(1,(1-near)*2));
+            block.SetFloat("_WeatherDetailNoiseLod",(1-near)*2);
             block.SetFloat("_WeatherNoiseSizeScale",(world.SystemRuntime?.Settings.CloudNoiseSizeScale??PlanetSystemDefinition.AutomaticCloudNoiseScale(world.systemSizeMultiplier))*Mathf.Max(.05f,settings.noiseFeatureSize));
-            block.SetVector("_WeatherCloudLod",new Vector4(body==world.definition?world.definition.weather.EffectiveMarchSteps:diameter>height*.2f?8:4,Mathf.Max(.5f,settings.internalShadowContrast),0,0));
-            block.SetVector("_WeatherCloud",new Vector4(settings.HasClouds?settings.coverage:0,settings.cloudDensity*body.radius*.0018f,near,settings.HasClouds?1:0));
+            block.SetVector("_WeatherCloudLod",new Vector4(body==world.definition?world.definition.weather.EffectiveMarchSteps:diameter>height*.2f?8:4,Mathf.Max(.5f,settings.internalShadowContrast),altitude>Math.Max(body.AtmosphereCeiling,(bottom+thickness)*2)?1:0,0));
+            float extinction=settings.cloudDensity*body.radius*.0018f;
+            extinction*=Mathf.Sqrt(Mathf.Clamp01(Mathf.Max(1,settings.cloudThickness*2.2f)/thickness));
+            block.SetVector("_WeatherCloud",new Vector4(settings.HasClouds?settings.coverage:0,extinction,near,settings.HasClouds?1:0));
             var sun=world.LightingForValidation?.Sun;float star=sun!=null&&sun.enabled&&sun.gameObject.activeInHierarchy?Mathf.Clamp01(sun.intensity/10000):0;
             block.SetVector("_WeatherLighting",new Vector4(ScatteringEnabled?settings.lightScattering:0,ShadowsEnabled?Mathf.Min(.6f,settings.cloudShadowStrength*1.5f)*star:0,0,star));
             block.SetVector("_WeatherLightEffects",new Vector4(settings.forwardScattering,settings.multipleScattering,settings.interiorAmbient,settings.cloudBrightness));
@@ -155,6 +203,9 @@ namespace MassiveArmy.Planetary
             block.SetVector("_WeatherNoiseTuning",new Vector4(settings.detailErosion,settings.fineNoiseStrength,settings.fineNoiseFrequency,settings.noiseContrast));
             block.SetFloat("_WeatherNoiseFrequency",settings.detailNoiseFrequency);
             block.SetVector("_WeatherDetailMotion",new Vector4((float)Math.Sin(detailPhase),(float)Math.Cos(detailPhase),settings.interiorSoftness,settings.interiorExtinction));
+            PlanetWeather.SynopticSystems(body.terrainSeed,settings.clouds,out var north,out var south);
+            block.SetVector("_WeatherStormNorth",north);
+            block.SetVector("_WeatherStormSouth",south);
             block.SetVector("_WeatherWind",new Vector4((float)Math.Sin(phase),(float)Math.Cos(phase),seed%997*.037f,(seed>>16)%991*.041f));return true;
         }
         int LightSignature(MaterialPropertyBlock block){unchecked{int hash=17;foreach(string name in LightParameters){var value=block.GetVector(name);if(name=="_WeatherWind"||name=="_WeatherDetailMotion")value.x=value.y=0;if(name=="_WeatherCloud")value.z=0;hash=hash*31+value.GetHashCode();}hash=hash*31+world.definition.radius.GetHashCode();hash=hash*31+block.GetFloat("_WeatherNativeDouble").GetHashCode();hash=hash*31+block.GetFloat("_WeatherNoiseSizeScale").GetHashCode();return hash*31+block.GetFloat("_WeatherNoiseFrequency").GetHashCode();}}
@@ -217,7 +268,11 @@ namespace MassiveArmy.Planetary
             if(!Enabled){distant?.Draw(ctx.cmd);return;}
             var camera=world.View;var observer=world.ObserverPosition;Insert(world.definition,observer,camera);if(distant!=null)for(int i=0;i<distant.VisibleCount;i++)Insert(distant.VisibleBody(i),observer,camera);
             if(VisibleBodies==0){distant?.Draw(ctx.cmd);return;}
-            Allocate(ctx.hdCamera.actualWidth,ctx.hdCamera.actualHeight);var cmd=ctx.cmd;
+            int w=ctx.hdCamera.actualWidth,h=ctx.hdCamera.actualHeight;
+            var settings=world.definition.weather;
+            float scale=settings.renderScaleOverride>0?settings.EffectiveRenderScale:
+                ScreenRenderScale(settings.EffectiveRenderScale,CloudScreenFraction(camera,observer),w,h);
+            Allocate(w,h,scale);var cmd=ctx.cmd;
             // Full-screen weather owns its viewport. Do not inherit a clipped
             // rectangle from a preceding pass or an Editor repaint.
             cmd.DisableScissorRect();
@@ -227,7 +282,9 @@ namespace MassiveArmy.Planetary
             cmd.BeginSample(sample);cmd.SetGlobalVector("_WeatherHalfSize",new Vector4(weather.width,weather.height,1f/weather.width,1f/weather.height));cmd.SetGlobalVector("_WeatherFullSize",new Vector4(width,height,1f/width,1f/height));
             // Capture terrain/units before distant bodies write their compressed visual depths.
             cmd.SetRenderTarget(localDepth);cmd.SetViewport(new Rect(0,0,width,height));cmd.SetGlobalTexture("_WeatherSceneDepth",ctx.cameraDepthBuffer,RenderTextureSubElement.Depth);cmd.DrawProcedural(Matrix4x4.identity,material,0,MeshTopology.Triangles,3);
-            cmd.EndSample(sample);CoreUtils.SetRenderTarget(cmd,ctx.cameraColorBuffer,ctx.cameraDepthBuffer,ClearFlag.None);cmd.SetViewport(new Rect(0,0,width,height));distant?.Draw(cmd);cmd.BeginSample(sample);
+            cmd.EndSample(sample);
+            DrawScaledBodies(ctx,distant);
+            cmd.BeginSample(sample);
             cmd.SetGlobalTexture("_WeatherLocalDepth",localDepth);
             cmd.SetGlobalVector("_WeatherRight",camera.transform.right);cmd.SetGlobalVector("_WeatherUp",camera.transform.up);cmd.SetGlobalVector("_WeatherForward",camera.transform.forward);
             // Decode the depth actually written by HDRP, including render-request
@@ -261,7 +318,41 @@ namespace MassiveArmy.Planetary
             TraceWeather(ctx,vp,cabin,cabinEye);
 #endif
         }
-        void ReleaseTargets(){ReleaseCloudCaches();if(localDepth!=null){localDepth.Release();ArmyLifetime.Destroy(localDepth);}if(weather!=null){weather.Release();ArmyLifetime.Destroy(weather);}localDepth=weather=null;}
+        void DrawScaledBodies(CustomPassContext ctx,ScaledSpaceRenderer distant)
+        {
+            var cmd=ctx.cmd;
+            var colour=ctx.cameraColorBuffer.rt;
+            bool useDistance=distant!=null&&distant.HasVisibleDisc&&colour!=null&&colour.antiAliasing==1&&
+                (colour.dimension==TextureDimension.Tex2D||colour.dimension==TextureDimension.Tex2DArray)&&SystemInfo.supportedRenderTargetCount>=2;
+            cmd.SetGlobalFloat("_WeatherHasScaledDistance",useDistance?1:0);
+            if(useDistance)
+            {
+                if(scaledDistance==null||scaledDistance.width!=colour.width||scaledDistance.height!=colour.height||
+                    scaledDistance.dimension!=colour.dimension||scaledDistance.volumeDepth!=colour.volumeDepth)
+                {
+                    ReleaseScaledDistance();
+                    var descriptor=new RenderTextureDescriptor(colour.width,colour.height,RenderTextureFormat.RFloat,0){
+                        dimension=colour.dimension,volumeDepth=colour.volumeDepth,msaaSamples=1
+                    };
+                    scaledDistance=new RenderTexture(descriptor){name="Scaled planet distance in metres",filterMode=FilterMode.Point};
+                    scaledDistance.Create();
+                }
+                // Write exact ray distance alongside the compressed camera depth.
+                // Only fragments which pass the camera depth test update it.
+                cmd.SetRenderTarget(scaledDistance,0,CubemapFace.Unknown,-1);
+                cmd.ClearRenderTarget(false,true,Color.clear);
+                scaledTargets[0]=ctx.cameraColorBuffer.nameID;
+                scaledTargets[1]=scaledDistance;
+                CoreUtils.SetRenderTarget(cmd,scaledTargets,ctx.cameraDepthBuffer);
+                cmd.SetGlobalTexture("_WeatherScaledDistance",scaledDistance);
+            }
+            else CoreUtils.SetRenderTarget(cmd,ctx.cameraColorBuffer,ctx.cameraDepthBuffer,ClearFlag.None);
+            CoreUtils.SetKeyword(material,"WEATHER_SCALED_DISTANCE_ARRAY",useDistance&&colour.dimension==TextureDimension.Tex2DArray);
+            cmd.SetViewport(new Rect(0,0,width,height));
+            distant?.Draw(cmd);
+        }
+        void ReleaseScaledDistance(){if(scaledDistance!=null){scaledDistance.Release();ArmyLifetime.Destroy(scaledDistance);scaledDistance=null;}}
+        void ReleaseTargets(){ReleaseCloudCaches();ReleaseScaledDistance();if(localDepth!=null){localDepth.Release();ArmyLifetime.Destroy(localDepth);}if(weather!=null){weather.Release();ArmyLifetime.Destroy(weather);}localDepth=weather=null;}
         public void ReleaseView(){ReleaseTargets();ReleaseAir();}
         public void Dispose(){
 #if UNITY_EDITOR || SURVIVAL_GRAPHICS_PROBE || SURVIVAL_WEATHER_TRACE

@@ -19,17 +19,305 @@ namespace MassiveArmy.Planetary {
         Report report;string output;bool legacy;Material material;Texture2D depth;RenderTexture light,transmission,target,columns;CommandBuffer commands;Recorder recorder;
         readonly CustomSampler sampler=CustomSampler.Create("Atmosphere.Validation",true);
         readonly RenderTargetIdentifier[] drawTargets=new RenderTargetIdentifier[2];
+        public static void RunSatelliteCloudBatch()
+        {
+            var host=new GameObject("Satellite cloud art fixture");
+            host.SetActive(false);
+            var test=host.AddComponent<PlanetAirValidation>();
+            test.output="TestResults/Planetary/SatelliteClouds/Current";
+            Directory.CreateDirectory(test.output);
+            test.report=new Report();
+            var noise=PlanetWeatherRenderer.CreateDensityNoise();
+            try
+            {
+                test.commands=new CommandBuffer{name="Satellite cloud validation"};
+                test.material=new Material(Resources.Load<Shader>("MassiveArmy/PlanetWeather"));
+                test.Configure();
+                const int width=2560,height=1440;
+                const float radius=12000000;
+                test.Setup(width,height);
+                test.material.SetTexture("_WeatherNoise",noise);
+                test.material.SetFloat("_WeatherRadius",radius);
+                test.material.SetFloat("_WeatherNoiseFrequency",1);
+                test.material.SetFloat("_WeatherNoiseSizeScale",PlanetSystemDefinition.AutomaticCloudNoiseScale(100));
+                test.material.SetVector("_WeatherView",new Vector4((float)width/height,Mathf.Tan(30*Mathf.Deg2Rad),1,0));
+                test.material.SetVector("_WeatherAtmosphere",new Vector4(.013f,0,2200/radius,3520/radius));
+                test.material.SetVector("_AirScattering",Vector4.zero);
+                test.material.SetVector("_WeatherLighting",new Vector4(.85f,0,0,1));
+                test.material.SetVector("_WeatherSunColour",Vector3.one);
+                test.material.SetVector("_WeatherWind",new Vector4(0,1,4.27f,5.33f));
+                test.material.SetVector("_WeatherCloud",new Vector4(.62f,radius*.0018f,1,1));
+                test.material.SetVector("_WeatherNoiseTuning",new Vector4(.52f,.22f,8.4f,.65f));
+                PlanetWeather.SynopticSystems(73129,PlanetCloudSystem.Broken,out var north,out var south);
+                var sun=(new Vector3(north.x,north.y+.8f,north.z)+Vector3.right*.45f).normalized;
+                var outward=new Vector3(north.x,north.y,north.z);
+                test.Pose(outward*(1+6159000/radius),-outward,sun);
+                float[] reference=CaptureMode(Vector4.zero,Vector4.zero,"before",out var baseline);
+                const float ultra=1;
+                float orbitScale=PlanetWeatherRenderer.ScreenRenderScale(ultra,1,width,height);
+                test.Check(PlanetWeatherRenderer.ScreenRenderScale(ultra,1,2050,1080)==1&&orbitScale>.85f&&orbitScale<1&&
+                    PlanetWeatherRenderer.ScreenRenderScale(ultra,.1f,width,height)==.75f&&
+                    PlanetWeatherRenderer.ScreenRenderScale(.5f,.1f,width,height)==.5f,"Weather resolution follows projected area within a pixel budget");
+                test.Setup(width,height,orbitScale);
+                const float stormThickness=31200;
+                test.material.SetVector("_WeatherAtmosphere",new Vector4(.013f,0,2200/radius,stormThickness/radius));
+                test.material.SetVector("_WeatherCloud",new Vector4(.62f,radius*.0018f*Mathf.Sqrt(3520/stormThickness),1,1));
+                test.material.SetVector("_WeatherCloudLod",new Vector4(12,1.65f,1,0));
+                float[] fronts=CaptureMode(north,south,"weather-fronts",out var revised);
+                int changed=0,thin=0,dense=0;
+                for(int i=0;i<fronts.Length;i++)
+                {
+                    if(Mathf.Abs(fronts[i]-reference[i])>.13f)changed++;
+                    if(fronts[i]>.12f&&fronts[i]<.65f)thin++;
+                    if(fronts[i]>.82f)dense++;
+                }
+                test.Check(changed>fronts.Length*.08f&&thin>fronts.Length*.02f&&dense>fronts.Length*.02f,
+                    $"Orbital profile must show both thin fronts and dense cloud banks, got {changed}/{thin}/{dense} samples");
+                test.Pose(outward*1.037f,-outward,sun);
+                test.Draw();
+                test.Capture("cloud-tops");
+                test.Pose(outward*14,-outward,sun);
+                test.material.SetVector("_WeatherCloud",new Vector4(.62f,radius*.0018f,0,1));
+                test.Draw();
+                var distant=AsyncGPUReadback.Request(test.light,0,TextureFormat.RGBAFloat);
+                distant.WaitForCompletion();CheckRead(distant);
+                float distantAlpha=0;
+                foreach(var pixel in distant.GetData<Color>())distantAlpha=Mathf.Max(distantAlpha,pixel.a);
+                test.Check(distantAlpha>.4f,"Distant cloud cover stays visible after transitioning out of volume marching");
+                // At the reported orbit, depth in metres should accept the
+                // cloud in front of a planet and reject it behind a foreground body.
+                const int depthWidth=800,depthHeight=600;
+                const float orbitAltitude=18235880;
+                test.Setup(depthWidth,depthHeight,1);
+                test.material.SetVector("_WeatherView",new Vector4((float)depthWidth/depthHeight,Mathf.Tan(30*Mathf.Deg2Rad),1,0));
+                test.material.SetVector("_WeatherCloud",new Vector4(1,radius*.0018f,1,1));
+                test.Pose(outward*(1+orbitAltitude/radius),-outward,sun);
+                var scaledDepth=new Texture2D(depthWidth,depthHeight,TextureFormat.RFloat,false,true);
+                try
+                {
+                    test.material.SetFloat("_WeatherHasScaledDistance",1);
+                    test.material.SetTexture("_WeatherScaledDistance",scaledDepth);
+                    var distances=new float[depthWidth*depthHeight];
+                    double centreDistance=radius+orbitAltitude,halfTan=Math.Tan(Math.PI/6);
+                    for(int y=0;y<depthHeight;y++)
+                    for(int x=0;x<depthWidth;x++)
+                    {
+                        double px=(2.0*(x+.5)-depthWidth)/depthHeight*halfTan;
+                        double py=(2.0*(y+.5)/depthHeight-1)*halfTan;
+                        double squaredSlope=px*px+py*py;
+                        double along=centreDistance/Math.Sqrt(1+squaredSlope);
+                        double discriminant=(double)radius*radius-along*along*squaredSlope;
+                        if(discriminant>=0)distances[y*depthWidth+x]=(float)(along-Math.Sqrt(discriminant));
+                    }
+                    ReadScaledDepth(distances);
+                    float visible=test.Centre(test.light).a;
+                    float groundTransmission=test.Centre(test.transmission).r;
+                    test.Capture("clouds-at-18235km");
+                    Array.Fill(distances,orbitAltitude-stormThickness*2);
+                    ReadScaledDepth(distances);
+                    test.Check(visible>.35f&&test.Centre(test.light).a<.001f,"Physical scaled depth preserves clouds over their planet and occludes them behind a foreground body");
+                    test.Check(groundTransmission>=.39f,$"Distant cloud cover must preserve underlying terrain contrast, transmission {groundTransmission:F3}");
+                    UnityEngine.Debug.Log($"Orbital cloud and terrain contrast PASS. Terrain transmission under the dense cloud column was {groundTransmission:P0}.");
+                }
+                finally{ArmyLifetime.Destroy(scaledDepth);}
+                UnityEngine.Debug.Log($"Satellite clouds PASS. Changed/thin/dense sample counts {changed}/{thin}/{dense}. " +
+                    $"Isolated 1440p median/p95 {baseline.x:F2}/{baseline.y:F2} ms before and {revised.x:F2}/{revised.y:F2} ms after. " +
+                    $"Adaptive scale {orbitScale:F2}; distant cloud alpha {distantAlpha:F2}.");
+
+                void ReadScaledDepth(float[] distances)
+                {
+                    scaledDepth.SetPixelData(distances,0);
+                    scaledDepth.Apply(false);
+                    test.Draw();
+                }
+
+                float[] CaptureMode(Vector4 a,Vector4 b,string file,out Vector2 timing)
+                {
+                    test.material.SetVector("_WeatherStormNorth",a);
+                    test.material.SetVector("_WeatherStormSouth",b);
+                    for(int i=0;i<5;i++)test.Draw();
+                    var samples=new double[20];
+                    for(int i=0;i<samples.Length;i++)
+                    {
+                        long start=Stopwatch.GetTimestamp();
+                        test.Draw();
+                        samples[i]=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                    }
+                    Array.Sort(samples);
+                    timing=new Vector2((float)samples[10],(float)samples[18]);
+                    test.Capture(file);
+                    var read=AsyncGPUReadback.Request(test.light,0,TextureFormat.RGBAFloat);
+                    read.WaitForCompletion();
+                    CheckRead(read);
+                    var pixels=read.GetData<Color>();
+                    const int side=144;
+                    var alpha=new float[side*side];
+                    for(int y=0;y<side;y++)
+                    for(int x=0;x<side;x++)
+                    {
+                        int px=(int)(test.light.width*(.5+(x+.5-side*.5)/side*.225));
+                        int py=(int)(test.light.height*(.5+(y+.5-side*.5)/side*.4));
+                        alpha[y*side+x]=pixels[py*test.light.width+px].a;
+                    }
+                    return alpha;
+                }
+            }
+            finally
+            {
+                test.ReleaseBatchResources();
+                DestroyImmediate(noise);
+                DestroyImmediate(host);
+            }
+        }
+        public static void ValidateAscentStreakVisibility()
+        {
+#if !UNITY_SERVER
+            var body=Resources.Load<PlanetDefinition>("MassiveArmy/Planets/DefaultPlanet");
+            UniversePosition EyeAt(float altitude)=>body.position.Add(new Double3(0,(double)body.radius+altitude,0));
+            if(ShipSpeedParticles.AtmosphereClearance(body,EyeAt(body.AtmosphereCeiling*.3f))!=0||
+                ShipSpeedParticles.AtmosphereClearance(body,EyeAt(body.AtmosphereCeiling*.75f)) is <.49f or >.51f||
+                ShipSpeedParticles.AtmosphereClearance(body,EyeAt(body.AtmosphereCeiling+1))!=1)
+                throw new InvalidOperationException("Flight streaks must fade in across the upper atmosphere");
+#endif
+        }
+
+        public static void RunSunwardAirBatch()
+        {
+            var host=new GameObject("Sunward daylight fixture");
+            host.SetActive(false);
+            var test=host.AddComponent<PlanetAirValidation>();
+            var body=Instantiate(Resources.Load<PlanetDefinition>("MassiveArmy/Planets/DefaultPlanet"));
+            body.radius=PlanetDefinition.TargetRadius*100;
+            body.terrainGeneration=PlanetDefinition.PlateTerrainVersion;
+            test.report=new Report();
+            try
+            {
+                var summit=new Double3(0,body.radius+body.ReliefBound,0);
+                test.Check(GalaxySkyRenderer.BackgroundVisibility(body,summit,Vector3.up,1)<.03f&&
+                    GalaxySkyRenderer.BackgroundVisibility(body,summit,Vector3.down,1)>.99f&&
+                    GalaxySkyRenderer.BackgroundVisibility(body,new Double3(0,body.radius+body.AtmosphereCeiling,0),Vector3.up,1)>.99f,
+                    "The galaxy is suppressed in summit daylight and visible at night or above the atmosphere");
+                test.commands=new CommandBuffer{name="Sunward daylight validation"};
+                test.material=new Material(Resources.Load<Shader>("MassiveArmy/PlanetWeather"));
+                test.Configure();
+                test.Setup(320,180);
+                float atmosphere=body.AtmosphereCeiling/body.radius;
+                test.material.SetVector("_WeatherAtmosphere",new Vector4(atmosphere,.45f,0,0));
+                test.BuildColumns(atmosphere);
+                test.Pose(summit.Float/body.radius,Vector3.up,Vector3.up);
+                test.Draw();
+                var day=test.Centre(test.light);
+                test.Check(day.b>day.g*1.2f&&day.b>day.r*1.45f&&day.b>.015f,
+                    $"Looking straight into the high daytime sun should still scatter blue air, got {day}");
+                UnityEngine.Debug.Log($"Sunward daylight validation PASS. Summit atmosphere RGB {day.r:F3}, {day.g:F3}, {day.b:F3}.");
+
+                const int size=32;
+                test.Setup(size,size,1);
+                test.material.SetFloat("_WeatherRadius",body.radius);
+                test.material.SetVector("_WeatherAtmosphere",new Vector4(10000/body.radius,.9f,0,0));
+                test.material.SetVector("_WeatherView",new Vector4(1,Mathf.Tan(30*Mathf.Deg2Rad),1,0));
+                test.material.SetVector("_AirScattering",new Vector4(1,0,0,4));
+                test.Pose(Vector3.up*(1+10/body.radius),Vector3.forward,Vector3.up);
+                var occluder=new Texture2D(size,size,TextureFormat.RFloat,false,true);
+                try
+                {
+                    test.material.SetFloat("_WeatherHasScaledDistance",1);
+                    test.material.SetTexture("_WeatherScaledDistance",occluder);
+                    var distances=new float[size*size];
+                    float ratio=OpticalDepth(200)/OpticalDepth(100);
+                    test.Check(ratio>3.7f&&ratio<4.3f,$"Doubling near-camera distance should quadruple optical depth, measured {ratio:F2}×");
+                    UnityEngine.Debug.Log($"Near-camera quadratic haze PASS. Doubling distance raised optical depth {ratio:F2}×.");
+                    var columns=new Texture2D(8,4,TextureFormat.RFloat,false,true);
+                    try
+                    {
+                        test.material.SetVector("_WeatherAtmosphere",new Vector4(10000/body.radius,.9f,600/body.radius,1200/body.radius));
+                        test.material.SetVector("_WeatherCloud",new Vector4(.6f,0,0,1));
+                        test.material.SetVector("_WeatherLighting",new Vector4(.85f,0,1,1));
+                        test.material.SetTexture("_WeatherGroundShadow",columns);
+                        test.Pose(Vector3.up*(1+10/body.radius),new Vector3(0,.14f,1),new Vector3(0,.31f,1));
+                        OpticalDepth(2200);
+                        float clear=HazeThroughCloud(0);
+                        float blocked=HazeThroughCloud(5);
+                        test.Check(clear>.00005f&&clear>blocked*1.5f,$"Sunlit haze should be brighter through a cloud gap, measured {clear:F5} and {blocked:F5}");
+                        UnityEngine.Debug.Log($"Cloud-gap light shafts PASS. Clear column {clear:F5}, blocked column {blocked:F5}.");
+                        float HazeThroughCloud(float opticalDepth)
+                        {
+                            columns.SetPixelData(Enumerable.Repeat(opticalDepth,32).ToArray(),0);
+                            columns.Apply(false);
+                            test.Draw();
+                            return test.Centre(test.light).r;
+                        }
+                    }
+                    finally{DestroyImmediate(columns);}
+                    float OpticalDepth(float metres)
+                    {
+                        Array.Fill(distances,metres);
+                        occluder.SetPixelData(distances,0);
+                        occluder.Apply(false);
+                        test.Draw();
+                        return -Mathf.Log(test.Centre(test.transmission).r);
+                    }
+                }
+                finally{DestroyImmediate(occluder);}
+
+                // Full-resolution compositing has no weighted upsample. A bad
+                // radiance or transmission pixel must still preserve the scene.
+                var invalid=new Texture2D(size,size,TextureFormat.RGBAFloat,false,true);
+                var opaque=new Texture2D(size,size,TextureFormat.RGBAFloat,false,true);
+                try
+                {
+                    invalid.SetPixelData(Enumerable.Repeat(new Color(float.NaN,float.PositiveInfinity,0,1),size*size).ToArray(),0);
+                    invalid.Apply(false);
+                    opaque.SetPixelData(new Color[size*size],0);
+                    opaque.Apply(false);
+                    test.material.SetTexture("_WeatherIntegrated",invalid);
+                    test.commands.Clear();
+                    test.commands.SetRenderTarget(test.target);
+                    var background=new Color(.14f,.23f,.37f,1);
+                    test.commands.ClearRenderTarget(false,true,background);
+                    test.commands.DrawProcedural(Matrix4x4.identity,test.material,3,MeshTopology.Triangles,3);
+                    test.commands.DrawProcedural(Matrix4x4.identity,test.material,4,MeshTopology.Triangles,3);
+                    foreach(var transmission in new[]{invalid,opaque})
+                    {
+                        test.material.SetTexture("_WeatherTransmission",transmission);
+                        Graphics.ExecuteCommandBuffer(test.commands);
+                        var visible=test.Centre(test.target);
+                        test.Check(Mathf.Abs(visible.r-background.r)<.002f&&Mathf.Abs(visible.g-background.g)<.002f&&
+                            Mathf.Abs(visible.b-background.b)<.002f,$"Invalid weather colour must leave the scene visible, got {visible}");
+                    }
+                    UnityEngine.Debug.Log("Native weather composite safety PASS. Invalid light and transmission left the scene visible.");
+                }
+                finally{DestroyImmediate(invalid);DestroyImmediate(opaque);}
+            }
+            finally
+            {
+                test.ReleaseBatchResources();
+                DestroyImmediate(body);
+                DestroyImmediate(host);
+            }
+        }
+        void ReleaseBatchResources()
+        {
+            commands?.Dispose();commands=null;
+            foreach(var rt in new[]{light,transmission,target,columns})
+                if(rt!=null){rt.Release();DestroyImmediate(rt);}
+            light=transmission=target=columns=null;
+            if(depth!=null)DestroyImmediate(depth);
+            if(material!=null)DestroyImmediate(material);
+            depth=null;material=null;
+        }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]static void Install(){if(Array.IndexOf(Environment.GetCommandLineArgs(),"-atmosphere-validation")>=0)new GameObject("Atmosphere graphics validation").AddComponent<PlanetAirValidation>();}
         void Awake(){var args=Environment.GetCommandLineArgs();int index=Array.IndexOf(args,"-planet-output");output=index>=0?args[index+1]:"TestResults/Planetary/Atmosphere/Current";legacy=Array.IndexOf(args,"-atmosphere-legacy")>=0;report=new Report{mode=legacy?"legacy":"Rayleigh + Mie",gpu=SystemInfo.graphicsDeviceName};Directory.CreateDirectory(output);Application.targetFrameRate=-1;QualitySettings.vSyncCount=0;Application.logMessageReceived+=Log;}
         void Log(string text,string stack,LogType type){if(type==LogType.Error||type==LogType.Exception||type==LogType.Assert)report.runtimeErrors++;}
         void Check(bool value,string label){if(!value)throw new InvalidOperationException(label);report.checks.Add(label);}
         IEnumerator Start(){var run=Run();while(true){bool more;object next=null;try{more=run.MoveNext();if(more)next=run.Current;}catch(Exception e){report.status="FAIL";report.error=e.ToString();UnityEngine.Debug.LogException(e);break;}if(!more)break;yield return next;}File.WriteAllText(Path.Combine(output,"validation.json"),JsonUtility.ToJson(report,true));Application.Quit(report.status=="PASS"?0:1);}
         RenderTexture RT(int w,int h,string name){var rt=new RenderTexture(w,h,0,RenderTextureFormat.ARGBHalf,RenderTextureReadWrite.Linear){name=name,filterMode=FilterMode.Point};rt.Create();return rt;}
-        void Setup(int w,int h){
-            if(light!=null){light.Release();Destroy(light);if(transmission!=null){transmission.Release();Destroy(transmission);}target.Release();Destroy(target);Destroy(depth);}
-            light=RT(w/2,h/2,"Validation radiance");if(!legacy)transmission=RT(w/2,h/2,"Validation spectral transmission");target=RT(w,h,"Validation background");drawTargets[0]=light;drawTargets[1]=transmission;
+        void Setup(int w,int h,float scale=.5f){
+            if(light!=null){light.Release();ArmyLifetime.Destroy(light);if(transmission!=null){transmission.Release();ArmyLifetime.Destroy(transmission);}target.Release();ArmyLifetime.Destroy(target);ArmyLifetime.Destroy(depth);}
+            int rw=Mathf.CeilToInt(w*scale),rh=Mathf.CeilToInt(h*scale);
+            light=RT(rw,rh,"Validation radiance");if(!legacy)transmission=RT(rw,rh,"Validation spectral transmission");target=RT(w,h,"Validation background");drawTargets[0]=light;drawTargets[1]=transmission;
             depth=new Texture2D(w,h,TextureFormat.RFloat,false,true);depth.SetPixelData(new float[w*h],0);depth.Apply(false,true);
-            material.SetTexture("_WeatherLocalDepth",depth);material.SetTexture("_WeatherSceneDepth",depth);material.SetVector("_WeatherFullSize",new Vector4(w,h,1f/w,1f/h));material.SetVector("_WeatherHalfSize",new Vector4(w/2,h/2,2f/w,2f/h));
+            material.SetTexture("_WeatherLocalDepth",depth);material.SetTexture("_WeatherSceneDepth",depth);material.SetVector("_WeatherFullSize",new Vector4(w,h,1f/w,1f/h));material.SetVector("_WeatherHalfSize",new Vector4(rw,rh,1f/rw,1f/rh));
             material.SetTexture("_WeatherIntegrated",light);material.SetTexture("_WeatherTransmission",transmission);
         }
         void Pose(Vector3 eye,Vector3 forward,Vector3 sun){
@@ -47,13 +335,13 @@ namespace MassiveArmy.Planetary {
         }
         static void CheckRead(AsyncGPUReadbackRequest read){if(read.hasError)throw new InvalidOperationException("Atmosphere GPU readback failed");}
         Color Centre(RenderTexture texture){var read=AsyncGPUReadback.Request(texture,0,texture.width/2,1,texture.height/2,1,0,1,TextureFormat.RGBAFloat);read.WaitForCompletion();CheckRead(read);return read.GetData<Color>()[0];}
-        void Capture(string name){var read=AsyncGPUReadback.Request(target,0,TextureFormat.RGBA32);read.WaitForCompletion();CheckRead(read);var image=new Texture2D(target.width,target.height,TextureFormat.RGBA32,false,true);image.LoadRawTextureData(read.GetData<byte>());image.Apply();File.WriteAllBytes(Path.Combine(output,name+".png"),image.EncodeToPNG());Destroy(image);}
-        void BuildColumns(){
+        void Capture(string name){var read=AsyncGPUReadback.Request(target,0,TextureFormat.RGBA32);read.WaitForCompletion();CheckRead(read);var image=new Texture2D(target.width,target.height,TextureFormat.RGBA32,false,true);image.LoadRawTextureData(read.GetData<byte>());image.Apply();File.WriteAllBytes(Path.Combine(output,name+".png"),image.EncodeToPNG());ArmyLifetime.Destroy(image);}
+        void BuildColumns(float atmosphere=.08333333f){
             columns=new RenderTexture(128,64,0,RenderTextureFormat.RGFloat,RenderTextureReadWrite.Linear){dimension=TextureDimension.Tex2DArray,volumeDepth=17,enableRandomWrite=true,filterMode=FilterMode.Bilinear,wrapMode=TextureWrapMode.Clamp};columns.Create();
-            var compute=Resources.Load<ComputeShader>("MassiveArmy/PlanetAirOpticalDepth");compute.SetFloat("_AirHeight",.08333333f);compute.SetInt("_AirSlice",0);compute.SetTexture(0,"_AirColumnsWrite",columns);compute.Dispatch(0,16,8,1);material.SetTexture("_AirColumns",columns);
+            var compute=Resources.Load<ComputeShader>("MassiveArmy/PlanetAirOpticalDepth");compute.SetFloat("_AirHeight",atmosphere);compute.SetInt("_AirSlice",0);compute.SetTexture(0,"_AirColumnsWrite",columns);compute.Dispatch(0,16,8,1);material.SetTexture("_AirColumns",columns);
             var read=AsyncGPUReadback.Request(columns,0);read.WaitForCompletion();CheckRead(read);var values=read.GetData<Vector2>();
             foreach(int y in new[]{0,4,16,40,63})foreach(int x in new[]{0,4,16,64,127}){
-                double height=.08333333,alt=height*y*y/(63d*63),r=1+alt,horizon=-Math.Sqrt(alt*(2+alt))/r,mu=horizon+(1-horizon)*x*x/(127d*127),b=r*mu,c=(alt-height)*(2+alt+height),distance=Math.Max(0,-b+Math.Sqrt(Math.Max(0,b*b-c)));
+                double height=atmosphere,alt=height*y*y/(63d*63),r=1+alt,horizon=-Math.Sqrt(alt*(2+alt))/r,mu=horizon+(1-horizon)*x*x/(127d*127),b=r*mu,c=(alt-height)*(2+alt+height),distance=Math.Max(0,-b+Math.Sqrt(Math.Max(0,b*b-c)));
                 var actual=values[y*128+x];double[] expected=new double[2];const int count=8192;
                 for(int i=0;i<count;i++){double t=(i+.5)*distance/count,h=Math.Max(0,Math.Sqrt(r*r+2*r*mu*t+t*t)-1);for(int j=0;j<2;j++){double scale=height*(j==0?.125:.01875);expected[j]+=Math.Exp(-h/scale)*distance/count/scale;}}
                 Check(Math.Abs(actual.x-expected[0])<.08*Math.Max(.02,expected[0])&&Math.Abs(actual.y-expected[1])<.08*Math.Max(.02,expected[1]),"GPU sunlight density columns agree with independent 8192-step reference at "+x+","+y);

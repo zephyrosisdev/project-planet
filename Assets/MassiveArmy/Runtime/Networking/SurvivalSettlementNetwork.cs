@@ -70,6 +70,10 @@ namespace MassiveArmy.Networking
         async System.Threading.Tasks.Task PrepareSettlementSpawn(PlanetDefinition home)
         {
             var preferred=new Vector3(1,.12f,1.3f).normalized;
+            Vector3 foothill=default,summit=default;
+            bool visibleStart=home.terrainGeneration>=PlanetDefinition.FoothillStartTerrainVersion&&
+                PlanetStartingRegion.TryVisibleStart(home,preferred,out foothill,out summit);
+            if(visibleStart)preferred=foothill;
             var candidates=new List<PlanetDefinition>{home};
             var galaxy=universe.Galaxy;
             int homeNode=galaxy?.NodeFor(home)??-1;
@@ -92,8 +96,14 @@ namespace MassiveArmy.Networking
                     generation.Poll();
                 }
                 if(!TrySettlementSpawn(surfaces[body.bodyId],generation.Atlas,generation.Reservation,preferred,out var pose))continue;
+                if(visibleStart&&(body!=home||!PlanetStartingRegion.VisibleSummit(home,new Vector3((float)pose.x,(float)pose.y,(float)pose.z).normalized,summit)))continue;
                 settlementSpawn=pose;
                 Debug.Log($"Settlement spawn ready on {body.displayName} (body {body.bodyId})");
+                return;
+            }
+            if(visibleStart){
+                var point=surfaces[home.bodyId].GetSurfacePositionPrecise(foothill,.05);
+                spawnPose=new FramePose{body=home.bodyId,x=point.x,y=point.y,z=point.z};
                 return;
             }
             var fallback=candidates.Find(body=>body.BreathableAt(0))??home;

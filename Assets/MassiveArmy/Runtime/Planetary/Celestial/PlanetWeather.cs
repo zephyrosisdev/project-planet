@@ -93,6 +93,19 @@ namespace MassiveArmy.Planetary
         public bool HasClouds=>clouds!=PlanetCloudSystem.None&&coverage>0&&cloudThickness>0;
         internal static uint Hash(uint x){unchecked{x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;return x^(x>>16);}}
         static float Value(uint x)=>(Hash(x)&0xffffff)/16777216f;
+        internal static void SynopticSystems(int seed,PlanetCloudSystem clouds,out Vector4 north,out Vector4 south)
+        {
+            uint key=unchecked((uint)seed)^0xeab17129u;
+            float longitude=Value(key)*(2*Mathf.PI);
+            float strength=clouds==PlanetCloudSystem.Scattered?.88f:1.27f;
+            north=SystemAt(longitude,Mathf.Lerp(.28f,.60f,Value(key+1)),strength);
+            south=SystemAt(longitude+Mathf.Lerp(2.1f,3.2f,Value(key+2)),-Mathf.Lerp(.28f,.60f,Value(key+3)),-strength);
+        }
+        static Vector4 SystemAt(float longitude,float latitude,float strength)
+        {
+            float radius=Mathf.Sqrt(1-latitude*latitude);
+            return new Vector4(Mathf.Cos(longitude)*radius,latitude,Mathf.Sin(longitude)*radius,strength);
+        }
         public static void Generate(PlanetDefinition body,bool? atmosphere=null,bool? breathable=null,float pressure=1,float oxygen=.21f){
             uint key=unchecked((uint)body.terrainSeed)^0xc3416b3du;
             body.hasAtmosphere=atmosphere??Value(key)>.28f;body.breathable=body.hasAtmosphere&&(breathable??Value(key+1)>.48f);
@@ -117,7 +130,8 @@ namespace MassiveArmy.Planetary
         }
         public void Layer(PlanetDefinition body,out float bottom,out float thickness){
             bottom=Mathf.Max(0,cloudAltitude);
-            thickness=Mathf.Max(1,cloudThickness*2.2f);
+            float convectiveDepth=Mathf.Min(42000,body.radius*.0026f);
+            thickness=Mathf.Max(1,Mathf.Max(cloudThickness*2.2f,convectiveDepth));
         }
 
     }

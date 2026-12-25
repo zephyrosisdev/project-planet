@@ -95,16 +95,17 @@ namespace MassiveArmy.Planetary
         public PlanetStreamedTerrain StreamedTerrain=>streamed;
 
         PlanetStreamedTerrain streamed;PlanetTerrainRenderer terrainRenderer;PlanetFlightHudRenderer flightHudRenderer;int renderResolution;
+        bool orbitalForeground;
 
         public bool currentRtsContent=true;
 
         [Tooltip("GPU pressure and predictive traffic steering; measured costs are in TestResults/Planetary/Crowd/README.md.")]public bool restoredCrowd=true;
 
-        [Range(.25f,8)]public float terrainErrorPixels=2;
+        [Range(.25f,8)]public float terrainErrorPixels=1.45f;
         [Tooltip("Extra grid rows retained around each terrain LOD band. GPU patch budget stays fixed.")]
-        [Range(0,8)]public int terrainLodBufferLayers=2;
+        [Range(0,8)]public int terrainLodBufferLayers=4;
         [Tooltip("Split/merge hysteresis: larger values retain refined patches longer during camera movement.")]
-        [Range(.05f,.5f)]public float terrainLodHysteresis=.3f;
+        [Range(.05f,.5f)]public float terrainLodHysteresis=.38f;
 
         PlanetSurface surface;PlanetRtsCamera rig;Camera view;FloatingOrigin origin;
 
@@ -293,7 +294,8 @@ namespace MassiveArmy.Planetary
             var startingHome=new Vector3(1,.12f,1.3f).normalized;
             if(configuredRadius>=PlanetDefinition.RegionalNavigationRadius&&System.Array.IndexOf(launchArgs,"-planet-interest-validation")<0&&System.Array.IndexOf(launchArgs,"-planet-crowd-validation")<0){if(SystemRuntime==null&&!NetworkPresentation&&!sharedPresetPrepared){definition.terrainHeight=definition.radius>=20000?1800:240;definition.oceanHeight=-35;}if(definition.radius>=20000&&SystemRuntime==null&&!NetworkPresentation&&!sharedPresetPrepared)definition.atmosphereHeight=Mathf.Max(10000,definition.atmosphereHeight);var home=startingHome;
                 if(definition.radius>=20000&&!NetworkPresentation){
-                    if(AlliedStart)home=PlanetStartingRegion.SelectCoastal(definition,startingHome);
+                    if(IsSurvival&&definition.terrainGeneration>=PlanetDefinition.FoothillStartTerrainVersion)home=PlanetStartingRegion.Select(definition,startingHome);
+                    else if(AlliedStart)home=PlanetStartingRegion.SelectCoastal(definition,startingHome);
                     else if(DeferredInitialization){bool found=false;foreach(var candidate in PlanetStartingRegion.Candidates(definition,startingHome)){if(PlanetStartingRegion.ConnectedPlain(definition,candidate)){home=candidate;found=true;break;}yield return null;}if(!found)throw new System.InvalidOperationException("No connected dry starting region found");}
                     else home=PlanetStartingRegion.Select(definition,startingHome);
                 }
@@ -365,7 +367,7 @@ namespace MassiveArmy.Planetary
 
             var args=System.Environment.GetCommandLineArgs();if(System.Array.IndexOf(args,"-planet-streamed")>=0)streamedTerrain=true;if(System.Array.IndexOf(args,"-planet-cbt")>=0){adaptiveTerrain=true;streamedTerrain=false;}if(System.Array.IndexOf(args,"-planet-uniform-terrain")>=0)adaptiveTerrain=false;
 
-            if(streamedTerrain){streamed=new PlanetStreamedTerrain(definition){BufferLayers=terrainLodBufferLayers,MergeThreshold=1-terrainLodHysteresis};streamed.Bind(terrainMaterial);streamed.Update(view,origin.RenderPosition(definition.position),terrainErrorPixels);}
+            if(streamedTerrain){streamed=new PlanetStreamedTerrain(definition){BufferLayers=terrainLodBufferLayers,MergeThreshold=1-terrainLodHysteresis,ViewDetailBias=1.3f};streamed.Bind(terrainMaterial);streamed.Update(view,origin.RenderPosition(definition.position),terrainErrorPixels);}
 
             else if(adaptiveTerrain){cbt=new PlanetCbtTerrain(definition);cbt.Bind(terrainMaterial);for(int i=0;i<14;i++)cbt.Update(view,origin.RenderPosition(definition.position),terrainErrorPixels);}
 
@@ -561,6 +563,10 @@ namespace MassiveArmy.Planetary
             var celestialWarp=SystemRuntime?.CelestialWarp??Vector4.zero;
             var depthShift=CelestialWarpProjection.DepthShift(centre-view.transform.position,definition.radius,celestialWarp);
             BindSurface(terrainMaterial,definition);terrainMaterial.SetMatrix("_PlanetVP",vp);terrainMaterial.SetVector("_PlanetCenter",centre);
+            var terrainEye=RenderToBody(view.transform.position);
+            lighting?.UpdateGroundNight(PlanetPrecisionPolicy.Direction(terrainEye),terrainEye.Magnitude-definition.radius);
+            orbitalForeground=ScaledSpaceRenderer.UseOrbitalSurface(definition,terrainEye.Magnitude,orbitalForeground);
+            if(!orbitalForeground)scaledRenderer.BindForeground(terrainMaterial,definition,terrainEye,view);
 
             int res=rig.Distance<definition.radius?128:rig.Distance<definition.radius*3?64:32;terrainMaterial.SetInteger("_PlanetMeshRes",res);terrainMaterial.SetInteger("_OceanOnly",0);
 
@@ -587,7 +593,7 @@ namespace MassiveArmy.Planetary
 
             groundVehicles?.Render();if(catalogRenderer!=null)catalogRenderer.Render(view,centre,unitCount);else if(unitCount>0){BindSurface(unitMaterial,definition);BindInstancePrecision(unitMaterial);unitMaterial.SetMatrix("_PlanetVP",vp);unitMaterial.SetVector("_PlanetCenter",centre);Graphics.RenderMeshIndirect(new RenderParams(unitMaterial){camera=view,worldBounds=bounds,shadowCastingMode=ShadowCastingMode.Off},tank,arguments);}
 
-            scaledRenderer.Render(view,origin,distantBodies,definition,SystemRuntime?.DistantTerrain,celestialWarp);
+            scaledRenderer.Render(view,origin,distantBodies,definition,SystemRuntime?.DistantTerrain,celestialWarp,orbitalForeground);
             settlementRenderer?.Update();
 
         }
@@ -598,11 +604,15 @@ namespace MassiveArmy.Planetary
 
             if(terrainMaterial==null)return;int pass=terrainMaterial.FindPass("PlanetLighting");
 
-            if(streamed!=null){cmd.DrawProceduralIndirect(Matrix4x4.identity,terrainMaterial,pass,MeshTopology.Triangles,streamed.DrawArguments,0,landProperties);cmd.DrawProceduralIndirect(Matrix4x4.identity,terrainMaterial,pass,MeshTopology.Triangles,streamed.DrawArguments,0,oceanProperties);}
+            if(!orbitalForeground)
+            {
+                bool drawOcean=!definition.AirlessTerrain;
+                if(streamed!=null){cmd.DrawProceduralIndirect(Matrix4x4.identity,terrainMaterial,pass,MeshTopology.Triangles,streamed.DrawArguments,0,landProperties);if(drawOcean)cmd.DrawProceduralIndirect(Matrix4x4.identity,terrainMaterial,pass,MeshTopology.Triangles,streamed.DrawArguments,0,oceanProperties);}
 
-            else if(cbt!=null){cmd.DrawProceduralIndirect(Matrix4x4.identity,terrainMaterial,pass,MeshTopology.Triangles,cbt.DrawArguments,0,landProperties);cmd.DrawProceduralIndirect(Matrix4x4.identity,terrainMaterial,pass,MeshTopology.Triangles,cbt.DrawArguments,0,oceanProperties);}
+                else if(cbt!=null){cmd.DrawProceduralIndirect(Matrix4x4.identity,terrainMaterial,pass,MeshTopology.Triangles,cbt.DrawArguments,0,landProperties);if(drawOcean)cmd.DrawProceduralIndirect(Matrix4x4.identity,terrainMaterial,pass,MeshTopology.Triangles,cbt.DrawArguments,0,oceanProperties);}
 
-            else{cmd.DrawProcedural(Matrix4x4.identity,terrainMaterial,pass,MeshTopology.Triangles,36*renderResolution*renderResolution,1,landProperties);cmd.DrawProcedural(Matrix4x4.identity,terrainMaterial,pass,MeshTopology.Triangles,36*renderResolution*renderResolution,1,oceanProperties);}
+                else{cmd.DrawProcedural(Matrix4x4.identity,terrainMaterial,pass,MeshTopology.Triangles,36*renderResolution*renderResolution,1,landProperties);if(drawOcean)cmd.DrawProcedural(Matrix4x4.identity,terrainMaterial,pass,MeshTopology.Triangles,36*renderResolution*renderResolution,1,oceanProperties);}
+            }
 
             farmFieldView?.Draw(cmd);distantSettlementView?.Draw(cmd);DrawTowerLift(cmd);settlementRenderer?.Draw(cmd);encounter?.DrawGunfire(cmd);
         }

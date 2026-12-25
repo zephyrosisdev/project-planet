@@ -1,4 +1,3 @@
-#if UNITY_EDITOR || UNITY_SERVER
 using System;
 using System.Collections.Generic;
 using MassiveArmy.Industrial;
@@ -9,6 +8,8 @@ namespace MassiveArmy.Networking {
     internal sealed class SurvivalTerrainRelief {
         readonly SurvivalUniverse universe;
         readonly double ratio;
+        readonly int previousTerrainGeneration;
+        readonly Dictionary<int,SurvivalSettlementTerrain> legacyTerrain;
         readonly Dictionary<long,Double3> siteOffsets=new Dictionary<long,Double3>();
         readonly Dictionary<long,Double3> moduleOffsets=new Dictionary<long,Double3>();
         readonly Dictionary<long,Double3> shipOffsets=new Dictionary<long,Double3>();
@@ -17,9 +18,19 @@ namespace MassiveArmy.Networking {
 
         SurvivalTerrainRelief(SurvivalUniverse universe,float target){
             this.universe=universe;
+#if UNITY_EDITOR || UNITY_SERVER
             ratio=target/(double)universe.TerrainRelief;
+#else
+            ratio=1;
+#endif
+        }
+        SurvivalTerrainRelief(SurvivalUniverse universe){
+            this.universe=universe;ratio=1;
+            previousTerrainGeneration=universe.TerrainGeneration;
+            legacyTerrain=new Dictionary<int,SurvivalSettlementTerrain>();
         }
 
+#if UNITY_EDITOR || UNITY_SERVER
         internal static string Migrate(IndustrialAuthority authority,SurvivalUniverse universe,float target){
             if(target==0||target==universe.TerrainRelief)return null;
             if(!SurvivalServerConfig.ValidTerrainRelief(target))throw new ArgumentOutOfRangeException(nameof(target));
@@ -28,6 +39,66 @@ namespace MassiveArmy.Networking {
             migration.Relocate(authority.World);
             universe.SetTerrainRelief(target);
             authority.Save();
+            return backup;
+        }
+#endif
+        internal static string UpgradeToPlates(IndustrialAuthority authority,SurvivalUniverse universe)
+        {
+            if(universe.TerrainGeneration==PlanetDefinition.PlateTerrainVersion)return null;
+            var migration=new SurvivalTerrainRelief(universe);
+            var world=authority.World;
+            string backup=authority.BackUpBeforeTerrainMigration(plateUpgrade:true);
+            universe.SetTerrainGeneration(PlanetDefinition.PlateTerrainVersion);
+            FramePose spawn=default;
+            if(world.multiplayer?.players.Count>0){
+                var home=universe.Surface(universe.State.homeBody);
+                var spawnDirection=PlanetStartingRegion.Select(home.Definition,new Vector3(1,.12f,1.3f));
+                var spawnPosition=home.GetSurfacePositionPrecise(spawnDirection,.05);
+                spawn=new FramePose{body=home.Definition.bodyId,x=spawnPosition.x,y=spawnPosition.y,z=spawnPosition.z};
+            }
+
+            world.buildStates.Clear();
+            world.mounts.Clear();
+            world.haulObstacles.Clear();
+            world.constructionSources.Clear();
+            world.piles.RemoveAll(pile=>pile.pose.frame==0);
+            world.camps.Clear();
+            world.respawnPoints.RemoveAll(point=>point.pose.frame==0);
+            world.natureNodes.Clear();
+            world.natureChunks.Clear();
+            world.deposits.Clear();
+            world.navigationCheckpoint=null;
+            world.machines.RemoveAll(machine=>machine.pose.frame==0&&!machine.Definition.Vehicle);
+            var shipMachines=new HashSet<long>();
+            foreach(var machine in world.machines){
+                if(machine.pose.frame!=0){shipMachines.Add(machine.id);continue;}
+                machine.haul=null;
+                machine.attachmentSite=machine.attachmentModule=0;
+                machine.attachmentSocket=-1;
+                machine.waterIntake=machine.waterTarget=machine.powerSource=0;
+                machine.powerRoute=machine.waterRoute=null;
+            }
+            world.belts.RemoveAll(belt=>!shipMachines.Contains(belt.source)||!shipMachines.Contains(belt.target));
+            if(world.multiplayer!=null)
+                foreach(var ship in world.multiplayer.ships){
+                    ship.landingCamp=0;ship.landingPad=-1;
+                }
+            migration.Relocate(world);
+            if(world.multiplayer!=null)
+                foreach(var player in world.multiplayer.players){
+                    player.spawn=spawn;
+                    var actor=world.Actor(player.actor);
+                    if(actor==null||player.eva||player.attachedShip!=0)continue;
+                    actor.pose=spawn;
+                    player.controlledEntity=player.pendingVehicleExit=0;
+                    player.verticalSpeed=player.walkVelocityX=player.walkVelocityZ=0;
+                }
+            world.universe=universe.State;
+#if UNITY_EDITOR || UNITY_SERVER
+            if(world.multiplayer!=null)world.multiplayer.contentVersion=SurvivalNetworkSession.ServerSaveContent;
+#endif
+            authority.Save();
+            Debug.Log("Regenerated planet terrain and reset surface bases. Previous save: "+backup);
             return backup;
         }
 
@@ -42,9 +113,19 @@ namespace MassiveArmy.Networking {
             if(body<=0||radius<1)return default;
             var surface=universe.Surface(body);
             if(surface==null)throw new InvalidOperationException("Cannot migrate terrain for unknown body "+body);
-            double height=surface.SampleHeight(position);
-            double delta=height*(ratio-1);
-            if(clearance.HasValue)delta=Math.Max(0,surface.Definition.radius+height+delta+clearance.Value-radius);
+            double height=surface.SampleHeight(position),delta=height*(ratio-1),target=height+delta;
+            if(legacyTerrain!=null){
+                if(!legacyTerrain.TryGetValue(body,out var legacy)){
+                    var definition=UnityEngine.Object.Instantiate(surface.Definition);
+                    definition.terrainGeneration=previousTerrainGeneration;
+                    legacy=SurvivalSettlementTerrain.Capture(definition);
+                    legacyTerrain.Add(body,legacy);
+                    ArmyLifetime.Destroy(definition);
+                }
+                delta=height-legacy.BaseHeight(PlanetPrecisionPolicy.Direction(position));
+                if(clearance.HasValue)target=Math.Max(height,surface.Definition.oceanHeight);
+            }
+            if(clearance.HasValue)delta=Math.Max(0,surface.Definition.radius+target+clearance.Value-radius);
             return position*(delta/radius);
         }
         Double3 GroundOffset(FramePose pose,double? clearance=null)=>pose.frame==0?GroundOffset(pose.body,Position(pose),clearance):default;
@@ -111,7 +192,15 @@ namespace MassiveArmy.Networking {
         }
 
         void RelocateShip(SurvivalShipState ship){
-            if(ship.dockedStation!=0)return;
+            if(ship.dockedStation!=0){if(legacyTerrain!=null)shipOffsets.Add(ship.entity,default);return;}
+            bool lift=false;
+            if(legacyTerrain!=null&&ship.landed&&ship.pose.frame==0){
+                var surface=universe.Surface(ship.pose.body);
+                var direction=PlanetPrecisionPolicy.Direction(Position(ship.pose));
+                lift=surface.SampleHeight(direction)<surface.Definition.oceanHeight+4||
+                    Vector3.Dot(direction,surface.SampleNormal(direction))<.98f;
+                if(lift)ship.landed=false;
+            }
             var offset=ship.landed&&padOffsets.TryGetValue((ship.landingCamp,ship.landingPad),out var pad)?pad:
                 GroundOffset(ship.pose,ship.landed?(double?)null:Math.Max(15,ship.collisionRadius));
             shipOffsets.Add(ship.entity,offset);
@@ -119,6 +208,7 @@ namespace MassiveArmy.Networking {
             if(string.IsNullOrEmpty(ship.physics))return;
             var physics=JsonUtility.FromJson<PlanetShipSimulationSnapshot>(ship.physics);
             physics.pose.position+=offset;
+            if(lift){physics.landed=false;physics.heldClearance=Math.Max(15,ship.collisionRadius);}
             // An old landing or takeoff curve may now intersect the ground.
             ship.autoFlight=physics.autoFlight=false;
             if(physics.recallActive){
@@ -167,4 +257,3 @@ namespace MassiveArmy.Networking {
         static double Dot(Double3 a,Double3 b)=>a.x*b.x+a.y*b.y+a.z*b.z;
     }
 }
-#endif

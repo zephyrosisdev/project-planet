@@ -148,18 +148,16 @@ namespace MassiveArmy.Industrial {
             }
         }
 
-#if UNITY_EDITOR || UNITY_SERVER
-        internal string BackUpBeforeTerrainMigration(){
+        internal string BackUpBeforeTerrainMigration(bool plateUpgrade=false){
             if(path==null||disposed)throw new InvalidOperationException("Terrain migration requires an open persistent world");
             lock(gate){
-                string backup=path+".before-terrain-relief-"+Guid.NewGuid().ToString("N")+".xml";
+                string backup=path+(plateUpgrade?".before-plate-terrain-":".before-terrain-relief-")+Guid.NewGuid().ToString("N")+".xml";
                 string temporary=backup+".tmp";
                 WriteCheckpointData(temporary,World);
                 File.Move(temporary,backup);
                 return backup;
             }
         }
-#endif
 
         void ReportCheckpoint(long started){
             if(CheckpointTiming!=null)try{CheckpointTiming(PersistenceMilliseconds(started));}catch(Exception){/* Diagnostics do not change checkpoint durability. */}

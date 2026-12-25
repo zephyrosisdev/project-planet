@@ -5,14 +5,27 @@ namespace MassiveArmy.Planetary
     // coordinates belong to the body, independent of cube faces and render origins.
     public static class PlanetClimate
     {
-        internal static Biome BiomeAt(Vector3 direction,int seed,float relief,float sea,float height)
+        internal static Biome BiomeAt(Vector3 direction,int seed,float relief,float sea,float height,int generation=0)
         {
             if(height<sea)return Biome.Ocean;
             if(height<sea+1)return Biome.Beach;
-            var climate=Sample(direction,(seed%1009)*.017f);
-            float temperature=Mathf.Clamp01(climate.x-Mathf.Max(0,height-sea)/Mathf.Max(1000,Mathf.Abs(relief)*1.7f)*.65f);
+            float phase=(seed%1009)*.017f;
+            var climate=Sample(direction,phase);
+            bool separateSnowLine=generation>=PlanetDefinition.BroadSummitTerrainVersion;
+            float elevation=Mathf.Max(0,height-sea);
+            float temperature=Mathf.Clamp01(climate.x-elevation/Mathf.Max(1000,Mathf.Abs(relief)*(separateSnowLine?4:1.7f))*(separateSnowLine?.4f:.65f));
             float moisture=climate.y;
-            if(temperature<.14f)return Biome.Glacier;
+            if(generation>=PlanetDefinition.PlateTerrainVersion){
+                float uplift=height/Mathf.Max(1,Mathf.Abs(relief))-PlanetTerrainEdits.ContinentalRelief(direction.normalized,phase);
+                float foothill=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.08f,.72f,uplift));
+                float alpine=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.85f,2.4f,uplift));
+                moisture=Mathf.Clamp01(moisture+foothill*.19f-alpine*.36f);
+            }
+            if(separateSnowLine){
+                float line=Mathf.Max(350,Mathf.Abs(relief)*Mathf.Lerp(.60f,4.25f,
+                    Mathf.SmoothStep(0,1,Mathf.InverseLerp(.05f,.9f,climate.x))));
+                if(elevation>=line||Mathf.Abs(direction.normalized.y)>=.972f)return Biome.Glacier;
+            }else if(temperature<.14f)return Biome.Glacier;
             if(temperature<.3f)return Biome.Tundra;
             if(temperature>.68f)return moisture<.38f?Biome.HotDesert:moisture<.53f?Biome.Savanna:moisture<.68f?Biome.SeasonalForest:Biome.Rainforest;
             return moisture<.3f?Biome.Steppe:moisture<.5f?Biome.Grassland:moisture>.7f?Biome.TemperateRainforest:Biome.TemperateForest;

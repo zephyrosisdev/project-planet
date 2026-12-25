@@ -57,7 +57,7 @@ namespace MassiveArmy.Planetary
             return texture;
         }
 
-        internal void Update(Camera view, UniversePosition observer, Vector4 celestialWarp = default)
+        internal void Update(Camera view, UniversePosition observer, Vector4 celestialWarp = default,float visibility=1)
         {
             var vp = GL.GetGPUProjectionMatrix(view.projectionMatrix, true) * view.worldToCameraMatrix;
             var right = view.transform.right;
@@ -76,8 +76,8 @@ namespace MassiveArmy.Planetary
             material.SetVector("_CelestialWarp", celestialWarp);
             material.SetVector("_SkyScreen", new Vector4(aspect, tan, view.pixelWidth, view.pixelHeight));
             material.SetInt("_SkySeed", galaxy.Settings.seed);
-            material.SetFloat("_StarBrightness", galaxy.Settings.backgroundStarBrightness);
-            material.SetFloat("_NebulaBrightness", galaxy.Settings.nebulaBrightness);
+            material.SetFloat("_StarBrightness", galaxy.Settings.backgroundStarBrightness*visibility);
+            material.SetFloat("_NebulaBrightness", galaxy.Settings.nebulaBrightness*visibility);
         }
 
         void TraceNebula(UniversePosition observer, Vector3 right, Vector3 up, Vector3 forward, Vector4 warp)

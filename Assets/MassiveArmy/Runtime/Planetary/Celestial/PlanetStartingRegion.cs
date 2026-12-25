@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using UnityEngine;
 namespace MassiveArmy.Planetary
 {
@@ -16,8 +17,90 @@ namespace MassiveArmy.Planetary
             return best.sqrMagnitude>.5f?best:Select(definition,preferred);
         }
         public static Vector3 Select(PlanetDefinition definition,Vector3 preferred){
-            foreach(var d in Candidates(definition,preferred))if(ConnectedPlain(definition,d))return d;
+            bool seekMountains=!definition.AirlessTerrain&&definition.terrainGeneration>=PlanetDefinition.FirstPlateTerrainVersion&&definition.stampTerrain&&definition.radius>=20000;
+            if(seekMountains&&definition.terrainGeneration>=PlanetDefinition.FoothillStartTerrainVersion&&
+               TryVisibleStart(definition,preferred,out var foothill,out _))return foothill;
+            Vector3 fallback=Vector3.zero;
+            foreach(var d in Candidates(definition,preferred)){
+                if(!ConnectedPlain(definition,d))continue;
+                if(!seekMountains||HasNearbyMountains(definition,d))return d;
+                if(fallback==Vector3.zero)fallback=d;
+            }
+            if(fallback!=Vector3.zero)return fallback;
             throw new InvalidOperationException("No connected dry starting region found; refusing to raise isolated ocean islands.");
+        }
+        public static bool TryVisibleStart(PlanetDefinition definition,Vector3 preferred,out Vector3 start,out Vector3 summit){
+            start=summit=default;
+            if(!definition.stampTerrain||definition.radius<20000||definition.terrainHeight<=0)return false;
+            var sites=PlanetStampLibrary.Shared.AuthoredStampSites(definition)
+                .OrderByDescending(site=>site.slice>=14)
+                .ThenByDescending(site=>Vector3.Dot(site.centre,preferred));
+            float radius=definition.radius;
+            foreach(var site in sites){
+                Vector3 peak=site.centre;
+                float peakHeight=PlanetTerrainEdits.BaseHeight(definition,peak);
+                for(int x=-2;x<=2;x++)for(int y=-2;y<=2;y++){
+                    var sample=(site.centre+(site.right*x+site.up*y)*.13f).normalized;
+                    float h=PlanetTerrainEdits.BaseHeight(definition,sample);
+                    if(h>peakHeight){peak=sample;peakHeight=h;}
+                }
+                if(peakHeight<definition.oceanHeight+300)continue;
+                var east=Vector3.Cross(Mathf.Abs(peak.y)>.95f?Vector3.right:Vector3.up,peak).normalized;
+                var north=Vector3.Cross(peak,east);
+                float maxDistance=Mathf.Min(85000,Mathf.Max(12000,radius*.19f));
+                for(float distance=6500;distance<=maxDistance;distance*=1.36f)
+                for(int i=0;i<12;i++){
+                    float angle=i*Mathf.PI/6;
+                    var candidate=(peak+(east*Mathf.Cos(angle)+north*Mathf.Sin(angle))*(distance/radius)).normalized;
+                    float ground=PlanetTerrainEdits.BaseHeight(definition,candidate);
+                    float rise=peakHeight-ground;
+                    if(rise<SummitRise(definition,distance)||ground<definition.oceanHeight+60||!ConnectedPlain(definition,candidate))continue;
+                    if(!ClearSummitView(definition,candidate,ground,peak,peakHeight))continue;
+                    start=candidate;
+                    summit=peak;
+                    return true;
+                }
+            }
+            return false;
+        }
+        internal static bool VisibleSummit(PlanetDefinition definition,Vector3 position,Vector3 summit){
+            float ground=PlanetTerrainEdits.BaseHeight(definition,position);
+            float peak=PlanetTerrainEdits.BaseHeight(definition,summit);
+            float distance=CubeSphere.ArcDistance(position,summit,definition.radius);
+            return peak-ground>=SummitRise(definition,distance)&&ClearSummitView(definition,position,ground,summit,peak);
+        }
+        static float SummitRise(PlanetDefinition definition,float distance){
+            float minimum=definition.terrainGeneration>=PlanetDefinition.WiderStampTerrainVersion
+                ?Mathf.Max(280,definition.terrainHeight*(definition.terrainGeneration>=PlanetDefinition.TallStampTerrainVersion?1.9f:1.7f))
+                :definition.terrainGeneration>=PlanetDefinition.StampOnlyTerrainVersion?Mathf.Max(280,definition.terrainHeight*1.2f):280;
+            return Mathf.Max(minimum,distance*.014f);
+        }
+        static bool ClearSummitView(PlanetDefinition definition,Vector3 position,float ground,Vector3 summit,float peak){
+            double radius=definition.radius;
+            var eye=new Double3(position)*(radius+ground+3);
+            var top=new Double3(summit)*(radius+peak);
+            for(int sample=1;sample<12;sample++){
+                var ray=eye+(top-eye)*(sample/12.0);
+                if(ray.Magnitude<=radius+PlanetTerrainEdits.BaseHeight(definition,PlanetPrecisionPolicy.Direction(ray)))return false;
+            }
+            return true;
+        }
+        static bool HasNearbyMountains(PlanetDefinition definition,Vector3 point){
+            var east=Vector3.Cross(Mathf.Abs(point.y)>.95f?Vector3.right:Vector3.up,point).normalized;
+            var north=Vector3.Cross(point,east);
+            float maxStep=definition.terrainGeneration>=PlanetDefinition.ProceduralRangeTerrainVersion?180000:12000;
+            float step=Mathf.Clamp(definition.radius*.055f,3500,maxStep)/definition.radius;
+            float minimumRise=Mathf.Abs(definition.terrainHeight)*.085f;
+            float homeHeight=PlanetTerrainEdits.BaseHeight(definition,point);
+            for(int ring=1;ring<=3;ring++)for(int i=0;i<16;i++){
+                float angle=i*Mathf.PI/8;
+                var direction=(point+(east*Mathf.Cos(angle)+north*Mathf.Sin(angle))*(ring*step)).normalized;
+                float h=PlanetTerrainEdits.BaseHeight(definition,direction);
+                if(h<=definition.oceanHeight+minimumRise)continue;
+                if(PlanetTerrainEdits.MountainWeight(definition,direction)>.46f||
+                   (definition.radius>PlanetDefinition.TargetRadius&&h-homeHeight>minimumRise))return true;
+            }
+            return false;
         }
         internal static System.Collections.Generic.IEnumerable<Vector3> Candidates(PlanetDefinition definition,Vector3 preferred){
             preferred.Normalize();var east=Vector3.Cross(Mathf.Abs(preferred.y)>.9999f?Vector3.forward:Vector3.up,preferred).normalized;var north=Vector3.Cross(preferred,east);
@@ -45,10 +128,11 @@ namespace MassiveArmy.Planetary
         }
         public static bool ConnectedPlain(PlanetDefinition definition,Vector3 home){
             var east=Vector3.Cross(Mathf.Abs(home.y)>.9999f?Vector3.forward:Vector3.up,home).normalized;var north=Vector3.Cross(home,east);float low=float.MaxValue,high=float.MinValue;
+            bool checkLocalRelief=definition.terrainGeneration>=PlanetDefinition.FoothillStartTerrainVersion;
             // Both 4.5 km-separated homes, expansion areas and a 4 km-wide land corridor must already be dry plains.
             for(int x=-2000;x<=6500;x+=500)for(int z=-2000;z<=2000;z+=500){var d=(home+(east*x+north*z)/definition.radius).normalized;
-                if(PlanetTerrainEdits.MountainWeight(definition,d)>.1f)return false;float h=PlanetTerrainEdits.BaseHeight(definition,d);
-                if(h<definition.oceanHeight+60)return false;low=Mathf.Min(low,h);high=Mathf.Max(high,h);if(high-low>300)return false;
+                if(!checkLocalRelief&&PlanetTerrainEdits.MountainWeight(definition,d)>.1f)return false;float h=PlanetTerrainEdits.BaseHeight(definition,d);
+                if(h<definition.oceanHeight+60)return false;low=Mathf.Min(low,h);high=Mathf.Max(high,h);if(high-low>(checkLocalRelief?95:300))return false;
             }return true;
         }
     }

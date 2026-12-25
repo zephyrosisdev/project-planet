@@ -167,7 +167,7 @@ MonoBehaviour:
   configuredRadius: 120000
   currentRtsContent: 1
   restoredCrowd: 1
-  terrainErrorPixels: 2
+  terrainErrorPixels: 1.45
   systemDefinition: {fileID: 11400000, guid: 0a963882f2e64733a1cdf92e1c02fdb0, type: 2}
 --- !u!4 &536400458
 Transform:

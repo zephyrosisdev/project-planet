@@ -7,6 +7,7 @@ namespace MassiveArmy.Planetary
     {
         const double SiteHoldingClearance = 280;
         const double OceanHoverClearance = 70;
+        const double LandingLevelStart = 3200, LandingLevelHold = 1200;
 
         internal int NavigationReferenceBody => SimulationDefinition.bodyId;
 
@@ -47,11 +48,7 @@ namespace MassiveArmy.Planetary
             }
             else if (!TryPlotNavigation(destination, false, out plan, out reason)) return false;
 
-            if (Landed && !TakeOff())
-            {
-                reason = LandingStatus;
-                return false;
-            }
+            if (!PrepareNavigationTakeoff(out reason)) return false;
             plan.estimate += 600 + Math.PI * planet.radius / SiteCruiseSpeed(planet);
             plan.landingDirection = direction.normalized;
             plan.message = "Auto land engaged";
@@ -69,6 +66,25 @@ namespace MassiveArmy.Planetary
 
         static double SiteApproachSpeed(double distance, double braking, double limit) =>
             Math.Min(limit, Math.Min(Math.Abs(distance) / 3, Math.Sqrt(2 * braking * Math.Abs(distance))));
+
+        Quaternion LandingAttitude(Double3 radial, Double3 course = default)
+        {
+            var up = Unit(radial).Float;
+            if (up.sqrMagnitude < .5f) return pose.rotation;
+            var forward = Vector3.ProjectOnPlane(Unit(course).Float, up);
+            if (forward.sqrMagnitude < .01f)
+            {
+                // Use the wing line when the nose points into the ground.
+                // Its heading stays defined throughout the pitch to level.
+                var currentForward = pose.rotation * Vector3.forward;
+                forward = Mathf.Abs(Vector3.Dot(currentForward, up)) > .9f
+                    ? Vector3.Cross(pose.rotation * Vector3.right, up)
+                    : Vector3.ProjectOnPlane(currentForward, up);
+            }
+            if (forward.sqrMagnitude < .01f)
+                forward = Vector3.Cross(pose.rotation * Vector3.right, up);
+            return Quaternion.LookRotation(forward, up);
+        }
 
         bool GuideSiteApproach(Double3 radial, Double3 velocity, Double3 gravity, double thrustLimit,
             ref Vector3 thrust, ref Vector3 turn)
@@ -101,6 +117,14 @@ namespace MassiveArmy.Planetary
             if (navigation.surfaceStage == 1 && sideDistance < 15 && transverseSpeed < 15)
                 navigation.surfaceStage = 2;
 
+            bool level = Vector3.Dot(pose.rotation * Vector3.up, up.Float) >= .97f;
+            bool leveling = false;
+            double minimumDescentRadius = radius;
+            if (navigation.surfaceStage < 2)
+            {
+                bool crossing = navigation.surfaceStage == 1 && sideDistance > 60;
+                turn = NavigationAlignment(LandingAttitude(radial, crossing ? tangent : default), gentle: true);
+            }
             if (navigation.surfaceStage == 1)
             {
                 double speedLimit = SiteCruiseSpeed(SimulationDefinition);
@@ -112,19 +136,27 @@ namespace MassiveArmy.Planetary
             {
                 double height = Math.Max(surface.SampleHeight(navigation.landingDirection), SimulationDefinition.oceanHeight);
                 double overSite = SimulationDefinition.radius + height + SiteHoldingClearance;
+                float blend = Mathf.SmoothStep(0, 1, (float)((LandingLevelStart - (radius - overSite)) /
+                    (LandingLevelStart - LandingLevelHold)));
+                turn = NavigationAlignment(LandingAttitude(radial), gentle: true) * blend;
+                leveling = !level && blend > 0;
+                minimumDescentRadius = overSite + Mathf.SmoothStep(0, (float)LandingLevelHold,
+                    Mathf.InverseLerp(.97f, .6f, Vector3.Dot(pose.rotation * Vector3.up, up.Float)));
                 radialTarget = sideDistance < 55 ? overSite : Math.Max(radius, overSite);
                 sideSpeed = SiteApproachSpeed(sideDistance, braking, 160);
                 radialLimit = Math.Clamp(Math.Abs(radius - overSite) * .12, 24, 1800);
-                if (sideDistance < 12 && Math.Abs(radius - overSite) < 22 && velocity.Magnitude < 12)
+                if (level && angularVelocity.sqrMagnitude <= 9 && sideDistance < 12 &&
+                    Math.Abs(radius - overSite) < 22 && velocity.Magnitude < 12)
                     return StartSiteFinal();
             }
 
+            if (!level) radialTarget = Math.Max(Math.Min(radius, minimumDescentRadius), radialTarget);
             double error = radialTarget - radius;
             var desired = up * (Math.Sign(error) * SiteApproachSpeed(error, braking, radialLimit)) + tangent * sideSpeed;
             var acceleration = (desired - velocity) * .7 - gravity - up * (transverseSpeed * transverseSpeed / radius);
             thrust = Quaternion.Inverse(pose.rotation) * Vector3.ClampMagnitude((acceleration * (1 / thrustLimit)).Float, 1);
-            if (sideDistance > 60 && navigation.surfaceStage == 1) turn = NavigationAlignment(DepartureAttitude(tangent));
-            navigation.message = navigation.surfaceStage == 0 ? "Climbing to approach clearance" :
+            navigation.message = leveling ? "Leveling with planet horizon" :
+                navigation.surfaceStage == 0 ? "Climbing to approach clearance" :
                 navigation.surfaceStage == 1 ? "Flying to selected landing site" : "Descending above selected site";
             return false;
         }

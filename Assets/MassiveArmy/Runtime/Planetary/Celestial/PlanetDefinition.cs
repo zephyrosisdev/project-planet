@@ -16,13 +16,18 @@ namespace MassiveArmy.Planetary
     {
         // Gameplay radius and the independent threshold for local streaming/navigation.
         public const float TargetRadius=120000,DefaultRadius=TargetRadius,RegionalNavigationRadius=6000;
+        public const int FirstPlateTerrainVersion=1,ProceduralRangeTerrainVersion=2,AuthoredStampTerrainVersion=3,FoothillStartTerrainVersion=4,StampOnlyTerrainVersion=5,WiderStampTerrainVersion=6,TallStampTerrainVersion=7,ContinentalTerrainVersion=8,BroadSummitTerrainVersion=9,PlateTerrainVersion=10;
         [NonSerialized]internal PlanetStampLibrary.Field stampField;
         [NonSerialized]internal PlanetTerrainEdits edits;
         [NonSerialized]internal SurvivalRoadIndex transportContacts;
         public PlanetTerrainEdits Edits=>edits??(edits=new PlanetTerrainEdits(this));
         void OnDisable(){stampField?.Dispose();stampField=null;edits?.Dispose();edits=null;}
-        public float ReliefBound=>Mathf.Abs(terrainHeight)*(stampTerrain&&radius>=20000?PlanetStampLibrary.Shared.MaximumDisplacement:1)+(edits?.MaximumDepth??0);
+        public bool AirlessTerrain=>!hasAtmosphere&&terrainGeneration>=ContinentalTerrainVersion;
+        float BaseReliefBound=>Mathf.Abs(terrainHeight)*(AirlessTerrain?3.5f:stampTerrain&&radius>=20000?
+            PlanetStampLibrary.Shared.MaximumDisplacement*(terrainGeneration>=PlateTerrainVersion?10.8f:terrainGeneration>=ContinentalTerrainVersion?8.8f:terrainGeneration>=TallStampTerrainVersion?8.6f:terrainGeneration>=WiderStampTerrainVersion?7.2f:terrainGeneration>=StampOnlyTerrainVersion?5.8f:terrainGeneration>=FoothillStartTerrainVersion?4.1f:terrainGeneration>=AuthoredStampTerrainVersion?3.2f:terrainGeneration>=FirstPlateTerrainVersion?2.4f:1):1);
+        public float ReliefBound=>BaseReliefBound+(edits?.MaximumDepth??0);
         public bool stampTerrain=false;
+        public int terrainGeneration;
         public int bodyId=1,terrainSeed=73129;
         public string displayName="Development planet";
         [Min(10)]public float radius=500,terrainHeight=12;
@@ -32,6 +37,7 @@ namespace MassiveArmy.Planetary
         public void OverwriteSavedDefinition(string json)
         {
             settlements=new SurvivalSettlementSettings{enabled=false};
+            terrainGeneration=0;
             JsonUtility.FromJsonOverwrite(json,this);
             settlements?.Validate();
         }
@@ -39,6 +45,14 @@ namespace MassiveArmy.Planetary
         public float rotationRate,axialTilt;
         public bool hasAtmosphere=true,breathable=true;
         public float atmosphereHeight=100,surfacePressure=1,oxygenLevel=.21f;
+        // Rayleigh scale height is one eighth of the shell. Keep the summits
+        // within the dense layer, not just beneath the top of the shell.
+        public float AtmosphereCeiling=>hasAtmosphere?Mathf.Max(atmosphereHeight,terrainGeneration>=ContinentalTerrainVersion?8*Mathf.Max(BaseReliefBound,oceanHeight):0):0;
+        internal void ApplyTerrainGeneration(int generation)
+        {
+            terrainGeneration=generation;
+            if(AirlessTerrain)oceanHeight=-Mathf.Max(1,Mathf.Abs(terrainHeight)*5);
+        }
         public PlanetWeather weather=new PlanetWeather();
         public UniversePosition position;
         public Double3 velocity;
@@ -63,7 +77,7 @@ namespace MassiveArmy.Planetary
         {
             var d=position.RelativeTo(p);double r=Math.Max(1,d.Magnitude);return d*(gravitationalParameter/(r*r*r));
         }
-        public bool BreathableAt(float altitude)=>hasAtmosphere&&breathable&&oxygenLevel>0&&altitude<atmosphereHeight;
+        public bool BreathableAt(float altitude)=>hasAtmosphere&&breathable&&oxygenLevel>0&&altitude<AtmosphereCeiling;
     }
     [Serializable]public struct PlanetSurfacePose
     {
@@ -136,7 +150,8 @@ namespace MassiveArmy.Planetary
         }
         public Biome SampleBiome(Vector3 direction)
         {
-            return PlanetClimate.BiomeAt(direction,Definition.terrainSeed,Definition.terrainHeight,Definition.oceanHeight,SampleHeight(direction));
+            if(Definition.AirlessTerrain)return Biome.Alpine;
+            return PlanetClimate.BiomeAt(direction,Definition.terrainSeed,Definition.terrainHeight,Definition.oceanHeight,SampleHeight(direction),Definition.terrainGeneration);
         }
         public bool Raycast(Ray ray,out Vector3 hit)
         {

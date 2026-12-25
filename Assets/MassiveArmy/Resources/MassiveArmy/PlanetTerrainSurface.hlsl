@@ -30,10 +30,13 @@ float3 EvaluatePlanetTerrain(float3 d,float h,float3 geometric,float3 relativeWo
  float boundaryFootprint=max(length(ddx(boundary)),length(ddy(boundary))),boundaryFade=1-smoothstep(.35,1.5,boundaryFootprint);
  float3 warp=0;[branch]if(boundaryFade>0)warp=(float3(TerrainMaterialNoise(boundary,0,1),TerrainMaterialNoise(boundary+float3(37,81,19),0,1),TerrainMaterialNoise(boundary+float3(71,13,43),0,1))*2-1)*boundaryFade;
  float3 warped=normalize(body+warp*_BiomeBlend.y);
- float2 climate=PlanetClimate(warped);climate.x=saturate(climate.x-max(0,h-_PlanetOcean)/max(1000,abs(_PlanetHeight)*1.7)*_BiomeAltitudeCooling*.65);
+ float2 climate=PlanetClimate(warped);
+ if(_PlanetPlateTerrain>=10)climate.y=PlanetContourMoisture(climate.y,d,h,_PlanetHeight,_PlanetSeed);
+ float snow=PlanetSnowCoverage(d,climate.x,(h-_PlanetOcean)*_BiomeAltitudeCooling,_PlanetHeight,warp.x*.5);
+ climate.x=saturate(climate.x-max(0,h-_PlanetOcean)/max(1000,abs(_PlanetHeight)*4)*_BiomeAltitudeCooling*.4);
  float width=max(.000001,min(.12,_BiomeBlend.x*5/max(_PlanetRadius,500)));
  width=max(width,max(fwidth(climate.x),fwidth(climate.y))*.5);
- float snow=1-smoothstep(.20-width,.20+width,climate.x),desert=1-smoothstep(.38-width,.38+width,climate.y),forest=smoothstep(.60-width,.60+width,climate.y)*(1-snow)*(1-desert);
+ float desert=1-smoothstep(.38-width,.38+width,climate.y),forest=smoothstep(.60-width,.60+width,climate.y)*(1-snow)*(1-desert);
  float shore=1-smoothstep(.5,3,h-_PlanetOcean),rock=smoothstep(_TerrainDistanceTuning.z,_TerrainDistanceTuning.w,1-saturate(dot(geometric,d)));
  float weights[9]={max(.02,1-forest)*(1-desert)*(1-snow),max(shore,desert*(1-snow)),(1-snow)*(1-shore)*(1-forest)*(.08+.3*(1-climate.y)),forest,rock*3,snow,shore*(1-desert)*.3,(1-snow)*(.06+(1-climate.x)*.12),0};
  float3 detail=(_TerrainNoiseAnchored>.5?relativeWorld/max(1,_BiomeDetail.x)+_TerrainNoisePhase[1].xyz:body/max(1,_BiomeDetail.x)+seed)+warp*1.3;
@@ -55,6 +58,19 @@ float3 EvaluatePlanetTerrain(float3 d,float h,float3 geometric,float3 relativeWo
  [branch]if(bandBlend>.001)sampleColour=lerp(sampleColour,PlanetLayerColour(TerrainBandPosition(p,band+1,layers[v]),geometric,dx/max(1.5,_TerrainTextureScale.y),dy/max(1.5,_TerrainTextureScale.y),layers[v]),bandBlend);
  colour+=sampleColour*w;perturb+=data[v].perturb*w;roughness+=data[v].roughness*w;textureHeight+=data[v].height*w;}
  normal=normalize(geometric+(perturb-geometric*dot(perturb,geometric))*_NormalStrength);float3 macro=_TerrainNoiseAnchored>.5?relativeWorld/96+_TerrainNoisePhase[2].xyz:body/96+seed;float macroFade=1-smoothstep(.35,1.5,max(length(ddx(macro)),length(ddy(macro))));if(macroFade>0)colour*=1+(TerrainMaterialNoise(macro,2,1)-.5)*_MacroVariation*2*macroFade;return colour;
+}
+
+float3 EvaluateRegolith(float3 d,float h,float3 geometric,float3 p,out float3 normal,out float roughness,out float textureHeight){
+ const int rock=4;
+ float bandValue=_TerrainDistanceTuning.x>.5?clamp(log2(max(1,length(p)/max(1,_TerrainDistanceTuning.y)))/log2(max(1.5,_TerrainTextureScale.y)),0,7.99):0;
+ int band=(int)floor(bandValue);
+ float scale=pow(max(1.5,_TerrainTextureScale.y),band);
+ float3 dx=ddx(p)/scale,dy=ddy(p)/scale,uvPoint=TerrainBandPosition(p,band,rock);
+ PlanetLayer layer=PlanetLayerData(uvPoint,geometric,dx,dy,rock);
+ normal=normalize(geometric+(layer.perturb-geometric*dot(layer.perturb,geometric))*_NormalStrength);
+ roughness=.95;textureHeight=layer.height;
+ float textureValue=dot(PlanetLayerColour(uvPoint,geometric,dx,dy,rock),float3(.2126,.7152,.0722));
+ return PlanetRegolith(d,h,_PlanetSeed,_PlanetHeight)*lerp(.62,1.45,saturate(textureValue*3));
 }
 
 // Distant bodies reuse the terrain evaluator without road painting.

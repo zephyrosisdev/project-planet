@@ -35,7 +35,7 @@ namespace MassiveArmy.Networking {
             var ship=peer.motion.ship;if(ship==null||ship.owner!=peer.record.actor||ship.pilot!=peer.record.actor||peer.record.controlledShip!=ship.entity||ship.dockedStation!=0)return "Pilot your own free-flying ship to deploy a station";
             var definition=surfaces[ship.pose.body].Definition;var position=SurvivalVehicleSimulation.Position(ship.pose);var up=PlanetPrecisionPolicy.Direction(position);
             if(position.Magnitude<definition.radius+Math.Max(20000,definition.ReliefBound+6000))return "Deploy stations above the surface and atmosphere (at least 20 km altitude)";
-            if(position.Magnitude<definition.radius+definition.atmosphereHeight+6000)return "Leave the atmosphere before deploying a station";
+            if(position.Magnitude<definition.radius+definition.AtmosphereCeiling+6000)return "Leave the atmosphere before deploying a station";
             var forward=SurvivalMovement.Tangent(ShipRotation(ship)*Vector3.forward,up);var origin=position+new Double3(forward)*600;var radial=origin*(1/origin.Magnitude);var tangent=SurvivalMovement.Tangent(forward,radial.Float);
             var station=new SurvivalStationState{owner=peer.record.actor,body=ship.pose.body,radius=origin.Magnitude,mu=definition.gravitationalParameter,epoch=StationTime(),ux=radial.x,uy=radial.y,uz=radial.z,vx=tangent.x,vy=tangent.y,vz=tangent.z};
             foreach(var existing in authority.World.multiplayer.stations)if(existing.body==station.body&&existing.Position(StationTime()).Distance(station.Position(StationTime()))<1000)return "Leave 1 km between stations";

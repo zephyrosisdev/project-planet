@@ -32,6 +32,7 @@ namespace MassiveArmy.Networking {
                 foreach(var body in Bodies){var saved=state.bodies.Find(b=>b.body==body.bodyId);if(saved==null||saved.json==null||saved.json.Length>1048576)throw new InvalidDataException("Saved universe body definition is missing or oversized");body.OverwriteSavedDefinition(saved.json);Validate(body);}
             }
             else {
+                foreach(var body in Bodies)body.ApplyTerrainGeneration(home.terrainGeneration);
                 float relief=ReadRelief(state.systemJson);
                 if(relief!=1)foreach(var body in Bodies)if(body.bodyId!=state.homeBody)ScaleRelief(body,relief);
                 int catalogue=home.settlements?.buildingCatalogueVersion??0;
@@ -54,6 +55,13 @@ namespace MassiveArmy.Networking {
             // Scale the sea plane as well to keep the same shoreline directions.
             body.oceanHeight*=ratio;
         }
+        internal int TerrainGeneration=>Definition(State.homeBody).terrainGeneration;
+        internal void SetTerrainGeneration(int version){
+            foreach(var body in Bodies){
+                body.ApplyTerrainGeneration(version);
+                State.bodies.Find(entry=>entry.body==body.bodyId).json=JsonUtility.ToJson(body);
+            }
+        }
 #if UNITY_EDITOR || UNITY_SERVER
         internal float TerrainRelief=>ReadRelief(State.systemJson);
         internal void SetTerrainRelief(float value){
@@ -68,17 +76,17 @@ namespace MassiveArmy.Networking {
             State.systemJson=JsonUtility.ToJson(parameters);
         }
 #endif
-        static void Validate(PlanetDefinition d){if(d.bodyId<=0||!SurvivalServerConfig.Finite(d.radius)||d.radius<10||!SurvivalServerConfig.Finite(d.terrainHeight)||!SurvivalServerConfig.Finite(d.gravitationalParameter)||d.gravitationalParameter<=0)throw new InvalidDataException("Invalid canonical universe body");}
+        static void Validate(PlanetDefinition d){if(d.bodyId<=0||!SurvivalServerConfig.Finite(d.radius)||d.radius<10||!SurvivalServerConfig.Finite(d.terrainHeight)||!SurvivalServerConfig.Finite(d.gravitationalParameter)||d.gravitationalParameter<=0||d.terrainGeneration<0||d.terrainGeneration>PlanetDefinition.PlateTerrainVersion)throw new InvalidDataException("Invalid canonical universe body");}
         internal static SurvivalUniverse Create(string world,string instance,int seed,PlanetDefinition home,float scale=1){
             if(string.IsNullOrWhiteSpace(world)||string.IsNullOrWhiteSpace(instance)||home==null||!SurvivalServerConfig.Finite(scale)||scale<1||scale>1000)throw new ArgumentException("Invalid universe configuration");
             var template=Resources.Load<PlanetSystemDefinition>("MassiveArmy/Planets/DefaultSystem");if(template==null)throw new InvalidOperationException("Default planetary system is missing");
             var settings=template.CreateScaledCopy(scale);var state=new SurvivalUniverseState{worldId=world,seed=seed,homeBody=home.bodyId,systemJson=JsonUtility.ToJson(Parameters.From(settings)),galaxyJson=settings.galaxy==null?null:JsonUtility.ToJson(settings.galaxy)};
             var universe=new SurvivalUniverse(state,settings,home,false);foreach(var body in universe.Bodies)state.regions.Add(new SurvivalRegionOwnership{body=body.bodyId,instance=instance});return universe;
         }
-        internal static SurvivalUniverse CreateFromPreset(string world,string instance,int seed,SurvivalWorldPresetData preset,float scaleOverride=0){
+        internal static SurvivalUniverse CreateFromPreset(string world,string instance,int seed,SurvivalWorldPresetData preset,float scaleOverride=0,int terrainGeneration=PlanetDefinition.PlateTerrainVersion){
             if(string.IsNullOrWhiteSpace(world)||string.IsNullOrWhiteSpace(instance)||preset==null)throw new ArgumentException("World, instance and preset are required");
             preset.Validate();var settings=preset.CreateSystem(scaleOverride);PlanetDefinition home=null;
-            try{home=preset.CreateHome(seed,settings.RuntimeSizeMultiplier);var state=new SurvivalUniverseState{worldId=world,seed=seed,homeBody=1,presetJson=JsonUtility.ToJson(preset),systemJson=JsonUtility.ToJson(Parameters.From(settings)),galaxyJson=settings.galaxy==null?null:JsonUtility.ToJson(settings.galaxy)};
+            try{home=preset.CreateHome(seed,settings.RuntimeSizeMultiplier);home.terrainGeneration=terrainGeneration;var state=new SurvivalUniverseState{worldId=world,seed=seed,homeBody=1,presetJson=JsonUtility.ToJson(preset),systemJson=JsonUtility.ToJson(Parameters.From(settings)),galaxyJson=settings.galaxy==null?null:JsonUtility.ToJson(settings.galaxy)};
                 var model=new SurvivalUniverse(state,settings,home,false);foreach(var body in model.Bodies)state.regions.Add(new SurvivalRegionOwnership{body=body.bodyId,instance=instance});return model;
             }catch{ArmyLifetime.Destroy(home);ArmyLifetime.Destroy(settings.galaxy);ArmyLifetime.Destroy(settings);throw;}
         }
@@ -132,7 +140,7 @@ namespace MassiveArmy.Networking {
         internal double SweepCelestials(int current,Double3 from,Double3 to,double dt,out int target,bool ignoreCurrent=false){
             target=current;if(Galaxy==null)return 1;int reference=Galaxy.NodeFor(Definition(current));var origin=Galaxy.Current[reference].position;var start=origin+from;var delta=to-from;double distance=delta.Magnitude;if(distance<1e-9)return 1;var direction=delta*(1/distance);double fraction=1;
             Galaxy.Evaluate(Galaxy.Time+dt,sweepStates);
-            for(int i=0;i<Galaxy.Nodes.Length;i++){var node=Galaxy.Nodes[i];if(node.radius<=0||node.kind==CelestialKind.Barycentre||ignoreCurrent&&node.planet>=0&&Bodies[node.planet].bodyId==current)continue;var centre=Galaxy.Current[i].position;double radius=node.radius+Math.Max(6000,(sweepStates[i].position-centre).Magnitude*2);if(node.planet>=0){var body=Bodies[node.planet];radius=body.radius+Math.Max(body.ReliefBound+6000,body.hasAtmosphere?body.atmosphereHeight:0)+(sweepStates[i].position-centre).Magnitude*2;}
+            for(int i=0;i<Galaxy.Nodes.Length;i++){var node=Galaxy.Nodes[i];if(node.radius<=0||node.kind==CelestialKind.Barycentre||ignoreCurrent&&node.planet>=0&&Bodies[node.planet].bodyId==current)continue;var centre=Galaxy.Current[i].position;double radius=node.radius+Math.Max(6000,(sweepStates[i].position-centre).Magnitude*2);if(node.planet>=0){var body=Bodies[node.planet];radius=body.radius+Math.Max(body.ReliefBound+6000,body.hasAtmosphere?body.AtmosphereCeiling:0)+(sweepStates[i].position-centre).Magnitude*2;}
                 var relative=start-centre;if(relative.Magnitude<=radius+2)continue;
                 if(PlanetSpacecraft.CruiseSphereEntry(relative,direction,distance,radius,out double entry)){double next=Math.Max(0,(entry-1)/distance);if(next<fraction){fraction=next;if(node.planet>=0)target=Bodies[node.planet].bodyId;}}
             }return fraction;

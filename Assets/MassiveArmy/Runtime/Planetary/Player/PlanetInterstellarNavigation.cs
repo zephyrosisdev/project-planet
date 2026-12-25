@@ -9,6 +9,7 @@ namespace MassiveArmy.Planetary
     [Serializable]
     internal struct ShipNavigationState
     {
+        internal const double SmoothWarpPeakRate = 1.875, OriginalWarpPeakRate = 1.5;
         public string destination, origin;
         public NavigationPhase phase;
         public bool hybrid, observation;
@@ -23,8 +24,14 @@ namespace MassiveArmy.Planetary
         public NavigationWarpLeg warpLeg;
         public string clearanceBody;
         public Double3 warpEntryOffset, warpExitOffset;
-        public bool clearanceUsed, landingWarpApproach, landingWarpAttempted, landingOverheadUsed;
+        public bool clearanceUsed, landingWarpApproach, landingWarpAttempted, landingOverheadUsed, smoothWarp;
         internal bool SurfaceLanding => landingDirection.sqrMagnitude > .5f;
+        internal double WarpPeakRate => smoothWarp ? SmoothWarpPeakRate : OriginalWarpPeakRate;
+        internal double WarpSpeedFraction(double progress)
+        {
+            double fraction = 4 * progress * (1 - progress);
+            return smoothWarp ? fraction * fraction : fraction;
+        }
         internal bool HoldingObservation => phase == NavigationPhase.HoldingObservation;
         internal bool EnRoute => phase >= NavigationPhase.Departure && phase <= NavigationPhase.Verifying
             || phase == NavigationPhase.SurfaceApproach || phase == NavigationPhase.SurfaceFinal;
@@ -81,7 +88,7 @@ namespace MassiveArmy.Planetary
             if (node.planet >= 0 && bodies != null && node.planet < bodies.Length)
             {
                 var body = bodies[node.planet];
-                return body.radius + Math.Max(Math.Max(body.ReliefBound, body.oceanHeight), !contactOnly && body.hasAtmosphere ? body.atmosphereHeight : 0)
+                return body.radius + Math.Max(Math.Max(body.ReliefBound, body.oceanHeight), !contactOnly && body.hasAtmosphere ? body.AtmosphereCeiling : 0)
                     + (warp ? NavigationSettings.navigationWarpClearance : 100);
             }
             return node.radius * (node.kind == CelestialKind.BlackHole ? 3 : 1.15)
@@ -92,11 +99,11 @@ namespace MassiveArmy.Planetary
 
         // The segment is evaluated in each hazard's moving frame. Entry and exit are
         // in galaxy coordinates so the same plan survives a reference-body change.
-        bool NavigationSegmentClear(Double3 start, Double3 end, CelestialState[] from, CelestialState[] to, bool warp, int landingBody = -1)
+        bool NavigationSegmentClear(Double3 start, Double3 end, CelestialState[] from, CelestialState[] to, bool warp, int contactBody = -1)
         {
             for (int i = 0; i < from.Length; i++)
             {
-                double radius = i == landingBody ? NavigationBoundary(i, false, true) : NavigationBoundary(i, warp);
+                double radius = i == contactBody ? NavigationBoundary(i, false, true) : NavigationBoundary(i, warp);
                 if (radius <= 0) continue;
                 var a = start - from[i].position;
                 var b = end - to[i].position;
@@ -113,15 +120,17 @@ namespace MassiveArmy.Planetary
         // Keep the ship's lateral momentum during a clearance climb. Removing
         // orbital velocity to point at a warp entry can put the ship on an impact trajectory.
         bool TryNavigationClearance(Double3 here, Double3 velocity, Double3 gravity, double capability,
-            bool departing, out Double3 desired, out Double3 desiredAcceleration)
+            bool departing, int reference, out Double3 desired, out Double3 desiredAcceleration)
         {
             desired = desiredAcceleration = default;
             double lowestMargin = 0;
             double earliestContact = double.PositiveInfinity;
             for (int i = 0; i < navigationEphemeris.Length; i++)
             {
-                double boundary = departing && navigation.landingWarpApproach && i == navigationNode
-                    ? NavigationBoundary(i, false, true) : NavigationBoundary(i, departing);
+                bool landingClearance = departing && navigation.landingWarpApproach && i == navigationNode;
+                bool departureHop = departing && i == reference && !navigation.clearanceUsed &&
+                    !navigation.landingWarpApproach && navigation.hybrid;
+                double boundary = landingClearance || departureHop ? NavigationBoundary(i, false, true) : NavigationBoundary(i, departing);
                 if (boundary <= 0) continue;
                 var body = navigationEphemeris[i];
                 var radial = here - body.position;
@@ -135,7 +144,7 @@ namespace MassiveArmy.Planetary
                 double radialAcceleration = CruiseDot(gravity - body.acceleration, outward) + centripetal;
                 double braking = Math.Max(1, capability + radialAcceleration);
                 double closing = Math.Max(0, -radialSpeed);
-                double safetyRadius = boundary + (departing && navigation.landingWarpApproach && i == navigationNode ? 800 : 2000);
+                double safetyRadius = boundary + (landingClearance ? 800 : 2000);
                 double margin = radius - safetyRadius - closing * closing / braking;
                 if (margin >= 0) continue;
                 double contactTime = 0;
@@ -263,7 +272,8 @@ namespace MassiveArmy.Planetary
                 double skirtSeconds = 0;
                 var departure = here - galaxy.Current[reference].position;
                 double safe = NavigationBoundary(reference, true) + 1500;
-                if (departure.Magnitude < safe) plan.entry = galaxy.Current[reference].position + Unit(departure) * safe;
+                double hopEntry = NavigationBoundary(reference, false, true) + 3000;
+                if (departure.Magnitude < hopEntry) plan.entry = galaxy.Current[reference].position + Unit(departure) * hopEntry;
                 if (!PlanWarp(target, plan.entry, galaxy.Time, ref plan)
                     && !TryPlanClearanceHop(target, reference, plan.entry, galaxy.Time, ref plan, out skirtSeconds))
                 {
@@ -307,8 +317,18 @@ namespace MassiveArmy.Planetary
                 }
                 if (!NavigationSegmentClear(launch, plan.exit, galaxy.Current, navigationEndEphemeris, false))
                 {
-                    reason = "Conventional approach crosses a protected region";
-                    return false;
+                    if (!Landed)
+                    {
+                        reason = "Conventional approach crosses a protected region";
+                        return false;
+                    }
+                    // Climb and skirt the departure planet before testing the
+                    // onward corridor again with the current body positions.
+                    plan.phase = NavigationPhase.Departure;
+                    plan.departureDirection = Unit(destination - galaxy.Current[reference].position);
+                    plan.departureRadius = NavigationBoundary(reference, false) + 4000;
+                    plan.estimate += plan.departureRadius / 450 + Math.PI * plan.departureRadius /
+                        Math.Max(1, NavigationSkirtSpeed(plan.departureRadius));
                 }
             }
 
@@ -322,7 +342,7 @@ namespace MassiveArmy.Planetary
             int anchor = NavigationAnchor(target, plan.observation);
             PrepareNavigationEphemeris();
             galaxy.Evaluate(start, navigationEphemeris);
-            double duration = Math.Max(1, (entry - navigationEphemeris[anchor].position).Magnitude / NavigationWarpSpeed * 1.5);
+            double duration = WarpTravelTime((entry - navigationEphemeris[anchor].position).Magnitude, plan.SurfaceLanding);
             Double3 exit = default;
             for (int i = 0; i < 4; i++)
             {
@@ -330,7 +350,7 @@ namespace MassiveArmy.Planetary
                 var centre = navigationEndEphemeris[anchor].position;
                 double approach = Math.Max(2000, plan.radius * .02);
                 exit = centre + Unit(entry - centre) * (plan.radius + approach);
-                duration = Math.Max(1, (exit - entry).Magnitude / NavigationWarpSpeed * 1.5);
+                duration = WarpTravelTime((exit - entry).Magnitude, plan.SurfaceLanding);
             }
             int departureBody = galaxy.NodeFor(SimulationDefinition);
             if (departureBody >= 0)
@@ -343,9 +363,6 @@ namespace MassiveArmy.Planetary
             }
             return CommitWarpLeg(entry, exit, start, duration, NavigationWarpLeg.Destination, -1, ref plan);
         }
-
-        static Double3 WarpPoint(Double3 start, Double3 end, double fraction) =>
-            start + (end - start) * (fraction * fraction * (3 - 2 * fraction));
 
         bool PrepareWarpAlignment(Double3 here, Double3 velocity, double start, CelestialState source, CelestialState target, int reference)
         {
@@ -378,11 +395,7 @@ namespace MassiveArmy.Planetary
         {
             reason = "Autopilot already owns flight controls";
             if (navigation.EnRoute || !TryPlotNavigation(id, observation, out var plan, out reason)) return false;
-            if (Landed && !TakeOff())
-            {
-                reason = LandingStatus;
-                return false;
-            }
+            if (!PrepareNavigationTakeoff(out reason)) return false;
             EndCruise();
             StopOrbitalVelocityHold();
             if (!AutoFlightActive) SetFlightAssistance(false);
@@ -504,7 +517,16 @@ namespace MassiveArmy.Planetary
             }
             var desiredAcceleration = targetState.acceleration;
             bool departing = navigation.phase <= NavigationPhase.Charging;
-            if (TryNavigationClearance(here, velocity, gravity, capability, departing, out var clearanceVelocity, out var clearanceAcceleration))
+            bool conventionalDeparture = departing && !navigation.hybrid && !navigation.landingWarpApproach;
+            if (conventionalDeparture && distance > .01 &&
+                NavigationSegmentClear(here, targetState.position + outward * navigation.radius,
+                    navigationEphemeris, navigationEphemeris, false))
+            {
+                SetNavigationPhase(NavigationPhase.Approach);
+                departing = conventionalDeparture = false;
+            }
+            if (TryNavigationClearance(here, velocity, gravity, capability, departing && !conventionalDeparture, reference,
+                out var clearanceVelocity, out var clearanceAcceleration))
             {
                 if (!navigation.HoldingObservation)
                     SetNavigationPhase(departing ? NavigationPhase.Departure : NavigationPhase.Approach);
@@ -514,13 +536,13 @@ namespace MassiveArmy.Planetary
             }
             else if (departing)
             {
-                if (!PrepareWarpAlignment(here, velocity, Math.Max(0, endTime - dt), referenceState, targetState, reference))
+                if (conventionalDeparture || !PrepareWarpAlignment(here, velocity, Math.Max(0, endTime - dt), referenceState, targetState, reference))
                 {
                     if (navigation.phase == NavigationPhase.SurfaceApproach) return false;
                     var up = Unit(pose.position);
                     var along = navigation.departureDirection - up * CruiseDot(up, navigation.departureDirection);
                     if (along.Magnitude < .01) along = Double3.Cross(up, new Double3(Math.Abs(up.y) > .8 ? Vector3.right : Vector3.up));
-                    double safe = Math.Max(navigation.departureRadius, NavigationBoundary(reference, true) + 4000);
+                    double safe = Math.Max(navigation.departureRadius, NavigationBoundary(reference, !conventionalDeparture) + 4000);
                     double correction = Math.Max(-350, Math.Min(350, (safe - pose.position.Magnitude) / 4));
                     double speed = NavigationSkirtSpeed(safe);
                     desired = referenceState.velocity + Unit(along) * speed + up * correction;
@@ -528,10 +550,11 @@ namespace MassiveArmy.Planetary
                 }
                 else
                 {
-                    var attitude = NavigationWarpAttitude(WarpHeading(here,referenceState,targetState));
-                    turn = NavigationAlignment(attitude);
+                    var attitude = NavigationWarpAttitude(here, referenceState, targetState);
+                    turn = NavigationAlignment(attitude, navigation.SurfaceLanding);
                     float alignmentError = Quaternion.Angle(pose.rotation, attitude);
-                    if (navigation.phase == NavigationPhase.Alignment && alignmentError < 2.6f)
+                    if (navigation.phase == NavigationPhase.Alignment && alignmentError < 2.6f &&
+                        (!navigation.SurfaceLanding || angularVelocity.sqrMagnitude <= 16))
                         SetNavigationPhase(NavigationPhase.Charging);
                     else if (navigation.phase == NavigationPhase.Charging && alignmentError > 5.7f)
                         SetNavigationPhase(NavigationPhase.Alignment);
@@ -542,14 +565,15 @@ namespace MassiveArmy.Planetary
                             SetNavigationPhase(NavigationPhase.Departure);
                             return false;
                         }
-                        if (Quaternion.Angle(pose.rotation, NavigationWarpAttitude(WarpHeading(here,referenceState,targetState))) < 5.7f)
+                        if (Quaternion.Angle(pose.rotation, NavigationWarpAttitude(here, referenceState, targetState)) < 5.7f &&
+                            (!navigation.SurfaceLanding || angularVelocity.sqrMagnitude <= 16))
                         {
                             SetNavigationPhase(NavigationPhase.Warp);
                             return true;
                         }
                         SetNavigationPhase(NavigationPhase.Alignment);
                     }
-                    // Hold the descent entry while pointing down, so the ship
+                    // Hold the descent entry while aligning, so the ship
                     // cannot fall below the checked corridor during the charge.
                     thrust = navigation.landingWarpApproach
                         ? NavigationControlThrust((referenceState.velocity - velocity) * .55 + referenceState.acceleration - gravity, capability)
@@ -610,7 +634,7 @@ namespace MassiveArmy.Planetary
                 // Follow the planet-relative motion around the body. When barely
                 // moving, use the planned departure track to pick a heading.
                 var heading = pose.linearVelocity.Magnitude > 10 ? pose.linearVelocity : desired - referenceState.velocity;
-                turn = NavigationAlignment(DepartureAttitude(heading));
+                turn = NavigationAlignment(DepartureAttitude(heading), navigation.SurfaceLanding);
             }
             thrust = NavigationControlThrust((desired - velocity) * .55 + desiredAcceleration - gravity, capability);
             return false;
@@ -623,10 +647,12 @@ namespace MassiveArmy.Planetary
             return Quaternion.Inverse(pose.rotation) * (acceleration * (1 / capability)).Float;
         }
 
-        Quaternion NavigationWarpAttitude(Double3 heading) =>
-            navigation.warpLeg >= NavigationWarpLeg.Landing && heading.Magnitude > .01
-                ? Quaternion.FromToRotation(pose.rotation * Vector3.forward, heading.Float.normalized) * pose.rotation
-                : DepartureAttitude(heading);
+        Quaternion NavigationWarpAttitude(Double3 here, CelestialState source, CelestialState target)
+        {
+            var heading = WarpHeading(here, source, target);
+            if (!navigation.SurfaceLanding || heading.Magnitude <= .01) return DepartureAttitude(heading);
+            return Quaternion.FromToRotation(pose.rotation * Vector3.forward, Unit(heading).Float) * pose.rotation;
+        }
 
         internal void ResumeArrivalOrbitHold()
         {
@@ -652,12 +678,12 @@ namespace MassiveArmy.Planetary
             return Quaternion.LookRotation(forward, up);
         }
 
-        Vector3 NavigationAlignment(Quaternion attitude)
+        Vector3 NavigationAlignment(Quaternion attitude, bool gentle = false)
         {
             var error = Quaternion.Inverse(pose.rotation) * attitude;
             error.ToAngleAxis(out float angle, out Vector3 axis);
             if (angle > 180) angle -= 360;
-            return axis * Mathf.Clamp(angle / 18, -1, 1) * ThrusterPower;
+            return axis * Mathf.Clamp(angle / (gentle ? 32 : 18), gentle ? -.65f : -1, gentle ? .65f : 1) * ThrusterPower;
         }
 
         void SetNavigationPhase(NavigationPhase phase)
@@ -693,8 +719,8 @@ namespace MassiveArmy.Planetary
             var endReference = navigationEndEphemeris[reference];
             int warpFrame = WarpLegFrame(reference);
             var next = warpFrame >= 0
-                ? navigationEndEphemeris[warpFrame].position + WarpPoint(navigation.warpEntryOffset, navigation.warpExitOffset, progress)
-                : WarpPoint(navigation.entry, navigation.exit, progress);
+                ? navigationEndEphemeris[warpFrame].position + WarpPoint(navigation.warpEntryOffset, navigation.warpExitOffset, progress, navigation.smoothWarp)
+                : WarpPoint(navigation.entry, navigation.exit, progress, navigation.smoothWarp);
             var local = next - endReference.position;
             double departureDistance = pose.position.Magnitude;
             if (navigation.warpLeg < NavigationWarpLeg.Landing &&
@@ -706,13 +732,14 @@ namespace MassiveArmy.Planetary
                 SetNavigationPhase(NavigationPhase.Departure);
                 return;
             }
-            bool clear = NavigationSegmentClear(here, next, navigationEphemeris, navigationEndEphemeris, true,
-                navigation.landingWarpApproach ? navigationNode : -1);
-            if (clear && simulationHullSweep != null) clear = simulationHullSweep(pose.position, local, pose.rotation);
-            else if (clear && navigation.landingWarpApproach && reference == navigationNode &&
-                Math.Min(departureDistance, local.Magnitude) < NavigationBoundary(reference, false, true) + 1200)
+            int contactBody = navigation.warpLeg == NavigationWarpLeg.Clearance ? warpFrame :
+                navigation.landingWarpApproach ? navigationNode : -1;
+            bool clear = NavigationSegmentClear(here, next, navigationEphemeris, navigationEndEphemeris, true, contactBody);
+            bool nearLanding = navigation.landingWarpApproach && reference == navigationNode &&
+                Math.Min(departureDistance, local.Magnitude) < NavigationBoundary(reference, false, true) + 1200;
+            if (clear && (simulationHullSweep != null || nearLanding))
             {
-                Physics.SyncTransforms();
+                if (simulationHullSweep == null) Physics.SyncTransforms();
                 clear = HullSweep(pose.position, local, pose.rotation);
             }
             if (!clear)

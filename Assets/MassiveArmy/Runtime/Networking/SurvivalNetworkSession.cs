@@ -257,7 +257,7 @@ namespace MassiveArmy.Networking {
             if(string.IsNullOrWhiteSpace(json))throw new InvalidDataException("Server config is empty");
             var config=new SurvivalServerConfig();JsonUtility.FromJsonOverwrite(json,config);config.Validate();return config;
         }
-        internal const int ServerSaveContent=7;
+        internal const int ServerSaveContent=17;
         internal static bool SupportsServerSaveContent(int version)=>version>=1&&version<=ServerSaveContent;
 #endif
 #if UNITY_SERVER
@@ -273,10 +273,12 @@ namespace MassiveArmy.Networking {
                 if(saved.universe!=null&&(saved.universe.worldId!=Config.worldId||saved.universe.seed!=Config.seed))throw new InvalidOperationException("Saved universe belongs to another world or seed; choose a separate save path");
                 if(saved.multiplayer!=null&&(saved.multiplayer.worldId!=Config.worldId||saved.multiplayer.instanceId!=Config.instanceId||saved.multiplayer.worldSeed!=Config.seed||!SupportsServerSaveContent(saved.multiplayer.contentVersion)))throw new InvalidOperationException("Server config does not match the saved world, instance, seed or content version");
                 if(saved.multiplayer!=null)saved.multiplayer.stations??=new List<SurvivalStationState>();
-                saved.multiplayer??=new SurvivalSessionState{worldId=Config.worldId,instanceId=Config.instanceId,worldSeed=Config.seed};saved.multiplayer.contentVersion=ServerSaveContent;authority=new IndustrialAuthority(saved,Config.savePath);authority.JournalTiming=(serialize,flush)=>{metrics.Record(SurvivalNetworkMetrics.Phase.JournalSerialize,serialize);metrics.Record(SurvivalNetworkMetrics.Phase.JournalFlush,flush);};authority.CheckpointTiming=milliseconds=>metrics.Record(SurvivalNetworkMetrics.Phase.Checkpoint,milliseconds);authority.World.InventoryPoseResolver=ResolveNetworkInventoryPose;ResetDriverLeases();ResetPilotLeases();clock.Restore(saved.multiplayer.serverTick);
+                saved.multiplayer??=new SurvivalSessionState{worldId=Config.worldId,instanceId=Config.instanceId,worldSeed=Config.seed,contentVersion=ServerSaveContent};authority=new IndustrialAuthority(saved,Config.savePath);authority.JournalTiming=(serialize,flush)=>{metrics.Record(SurvivalNetworkMetrics.Phase.JournalSerialize,serialize);metrics.Record(SurvivalNetworkMetrics.Phase.JournalFlush,flush);};authority.CheckpointTiming=milliseconds=>metrics.Record(SurvivalNetworkMetrics.Phase.Checkpoint,milliseconds);authority.World.InventoryPoseResolver=ResolveNetworkInventoryPose;clock.Restore(saved.multiplayer.serverTick);
                 // The recovery journal needs a base checkpoint when a world is first created.
-                if(!File.Exists(Config.savePath))authority.Save();
-                InitializeUniverse();
+                bool existingSave=File.Exists(Config.savePath);
+                if(!existingSave)authority.Save();
+                InitializeUniverse(existingSave);
+                saved.multiplayer.contentVersion=ServerSaveContent;ResetDriverLeases();ResetPilotLeases();
                 string reliefBackup=SurvivalTerrainRelief.Migrate(authority,universe,Config.terrainReliefMultiplier);
                 await PrepareSettlementSpawn(surfaces[universe.State.homeBody].Definition);
                 if(closing)return;

@@ -1,5 +1,7 @@
 Shader "MassiveArmy/Generated galaxy sky" {SubShader {Tags {"RenderType"="Transparent"}
- Pass {Cull Off ZWrite On ZTest LEqual Blend SrcAlpha OneMinusSrcAlpha
+ // Stars live behind the atmosphere and all planetary geometry. Their
+ // compressed visual distance must never enter the local weather depth.
+ Pass {Cull Off ZWrite Off ZTest LEqual Blend SrcAlpha OneMinusSrcAlpha
  HLSLPROGRAM
  #pragma target 5.0
  #pragma vertex Vert
@@ -7,8 +9,10 @@ Shader "MassiveArmy/Generated galaxy sky" {SubShader {Tags {"RenderType"="Transp
  #include "UnityCG.cginc"
  #include "CelestialWarp.hlsl"
  #include "CelestialStarTrail.hlsl"
+ #include "PlanetRadiance.hlsl"
  struct Star {float4 position,colour,properties;};StructuredBuffer<Star> _GalaxyStars;
  float4x4 _GalaxyVP;float3 _GalaxyObserverDelta,_GalaxyCamera,_GalaxyRight,_GalaxyUp;float4 _GalaxyScreen,_GalaxyForeground,_GalaxySunOverride,_GalaxyPreviewSun,_CelestialWarp;
+ float _GalaxyBackgroundVisibility;
  struct Varying {float4 position:SV_POSITION;float2 uv:TEXCOORD0;float4 colour:TEXCOORD1;float4 data:TEXCOORD2;float4 sphere:TEXCOORD3;float3 ray:TEXCOORD4;nointerpolation float trail:TEXCOORD5;};
  Varying Vert(uint vertex:SV_VertexID,uint instance:SV_InstanceID){
   Star star=_GalaxyStars[instance];float3 delta=star.position.xyz-(star.properties.w>.5?0:_GalaxyObserverDelta);
@@ -38,7 +42,9 @@ Shader "MassiveArmy/Generated galaxy sky" {SubShader {Tags {"RenderType"="Transp
   float granules=.92+.08*sin(i.uv.x*57+i.data.w)*sin(i.uv.y*43-i.data.w);
   float3 colour=i.colour.rgb*(core*granules+glow+trail*CelestialStarTrailEmission(_CelestialWarp.w));
   float alpha=saturate(core+glow+.7*sqrt(trail));
-  if(i.data.y>.5){float ring=exp(-pow((r-1.5)*6,2));colour=float3(1,.5,.12)*ring;alpha=saturate(core+ring);}
+  if(i.data.y>.5){float edge=(r-1.5)*6;float ring=exp(-edge*edge);colour=float3(1,.5,.12)*ring;alpha=saturate(core+ring);}
+  if(abs(i.data.w-_GalaxySunOverride.x)>=.5)alpha*=_GalaxyBackgroundVisibility;
+  if(!isfinite(alpha))discard;
   clip(alpha-.006);float3 ray=normalize(i.ray);float b=-dot(i.sphere.xyz,ray),c=dot(i.sphere.xyz,i.sphere.xyz)-i.sphere.w*i.sphere.w;
   float hit=max(1,-b-sqrt(max(0,b*b-c)));
   if(_GalaxyForeground.w>0){
@@ -47,7 +53,8 @@ Shader "MassiveArmy/Generated galaxy sky" {SubShader {Tags {"RenderType"="Transp
    if(fd>0){float front=-fb-sqrt(fd);if(front>0&&front<hit)discard;}
   }
   float distance=10000*hit/(10000+hit);float4 clipPosition=mul(_GalaxyVP,float4(_GalaxyCamera+ray*distance,1));
-  Output o;o.colour=float4(colour,alpha);o.depth=clipPosition.z/clipPosition.w;
+  if(!all(isfinite(clipPosition))||clipPosition.w<=0)discard;
+  Output o;o.colour=float4(PlanetSafeRadiance(colour,0),alpha);o.depth=clipPosition.z/clipPosition.w;
   if(core<.01){
   #if defined(UNITY_REVERSED_Z)
    o.depth=0;

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using MassiveArmy.Industrial;
 using MassiveArmy.Planetary;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace MassiveArmy.Networking {
     public sealed partial class SurvivalNetworkSession {
@@ -74,10 +75,15 @@ namespace MassiveArmy.Networking {
                     if(state!=null&&presentedShips.TryGetValue(pair.Key/8,out var presented)){target=presented.point;craftRotation=presented.rotation;parented=true;}
                     if(entity.kind=="ship"&&clientShipAssemblies.TryGetValue(pair.Key/8,out var layout)){
                         if(!renderedShipLayouts.TryGetValue(pair.Key,out var drawn)||!object.ReferenceEquals(drawn,layout)||!renderedShipDoors.TryGetValue(pair.Key,out int doors)||doors!=((state?.rearOpen==true?1:0)|(state?.innerOpen==true?2:0))){
-                            var mesh=ShipMesh(layout,state);if(mesh!=null){go.GetComponent<MeshFilter>().sharedMesh=mesh;go.transform.localScale=Vector3.one;shipMaterial??=ColonyPrototypeLibrary.Material("Network ship modules");go.GetComponent<Renderer>().sharedMaterial=shipMaterial;renderedShipLayouts[pair.Key]=layout;renderedShipDoors[pair.Key]=(state?.rearOpen==true?1:0)|(state?.innerOpen==true?2:0);}
+                            var mesh=ShipMesh(layout,state);if(mesh!=null){go.GetComponent<MeshFilter>().sharedMesh=mesh;go.transform.localScale=Vector3.one;
+                                if(shipMaterial==null){shipMaterial=ColonyPrototypeLibrary.Material("Network ship modules");shipMaterial.SetFloat("_OpaqueVertexAlpha",1);}
+                                var renderer=go.GetComponent<Renderer>();
+                                renderer.sharedMaterial=shipMaterial;renderer.receiveShadows=true;
+                                renderedShipLayouts[pair.Key]=layout;renderedShipDoors[pair.Key]=(state?.rearOpen==true?1:0)|(state?.innerOpen==true?2:0);}
                         }
                     }else{go.GetComponent<MeshFilter>().sharedMesh=proxyCube;go.transform.localScale=new Vector3(52,11,100);go.GetComponent<Renderer>().sharedMaterial=machineMaterial;renderedShipLayouts.Remove(pair.Key);}
-                    go.GetComponent<Renderer>().shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+                    bool localShadow=entity.kind=="ship"&&(target-clientWorld.RenderToBody(clientWorld.View.transform.position)).Magnitude<2200;
+                    go.GetComponent<Renderer>().shadowCastingMode=localShadow?ShadowCastingMode.On:ShadowCastingMode.Off;
                 }else if(entity.kind=="station"){
                     var station=JsonUtility.FromJson<SurvivalStationState>(entity.data);var orbital=StationPose(station,StationTime(predicted));target=orbital.position;craftRotation=orbital.rotation;parented=true;go.transform.localScale=Vector3.one;go.GetComponent<MeshFilter>().sharedMesh=StationMesh();
                 }else if(entity.kind=="machine"&&clientMachines.TryGetValue(pair.Key/8,out var machine)){

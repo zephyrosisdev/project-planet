@@ -15,7 +15,7 @@ namespace MassiveArmy.Planetary
         internal Double3 NormalFlightVelocity=>CruiseActive?cruiseReturnVelocity:pose.linearVelocity;
         static double CruiseDot(Double3 a,Double3 b)=>a.x*b.x+a.y*b.y+a.z*b.z;
         internal static bool CruiseSphereEntry(Double3 from,Double3 direction,double length,double radius,out double entry){double along=-CruiseDot(from,direction);var side=from+direction*along;double disc=radius*radius-CruiseDot(side,side);entry=disc>=0?along-Math.Sqrt(disc):double.PositiveInfinity;return entry>=0&&entry<=length;}
-        double CruiseBoundary=>SimulationDefinition.radius+Math.Max(SimulationDefinition.ReliefBound+6000,SimulationDefinition.hasAtmosphere?SimulationDefinition.atmosphereHeight:0);
+        double CruiseBoundary=>SimulationDefinition.radius+Math.Max(SimulationDefinition.ReliefBound+6000,SimulationDefinition.hasAtmosphere?SimulationDefinition.AtmosphereCeiling:0);
         internal bool CruiseAvailable=>!cruiseInhibited&&!Landed&&!Docked&&!Docking&&!AutoFlightActive&&pose.position.Magnitude>CruiseBoundary+2;
         // Warp is swept analytically, so its travel time need not use the normal
         // physics step cap. At 10 FPS a 50 ms cap would halve actual travel speed.
@@ -38,7 +38,7 @@ namespace MassiveArmy.Planetary
             // Sweep all destination atmospheres, including worlds not loaded yet.
             // Point-distance activation alone can miss an entire planet at warp speed.
             int destination=-1;bool startedInside=false;double nearest=(next-from).Magnitude;var runtime=world?.SystemRuntime;
-            if(runtime!=null)for(int i=0;i<runtime.Bodies.Length;i++){var body=runtime.Bodies[i];if(body==SimulationDefinition)continue;var relative=SimulationDefinition.position.Add(from).RelativeTo(body.position);double shell=body.radius+Math.Max(body.ReliefBound+6000,body.hasAtmosphere?body.atmosphereHeight:0);
+            if(runtime!=null)for(int i=0;i<runtime.Bodies.Length;i++){var body=runtime.Bodies[i];if(body==SimulationDefinition)continue;var relative=SimulationDefinition.position.Add(from).RelativeTo(body.position);double shell=body.radius+Math.Max(body.ReliefBound+6000,body.hasAtmosphere?body.AtmosphereCeiling:0);
                 if(relative.Magnitude<=shell+2){nearest=0;destination=i;startedInside=true;break;}
                 if(CruiseSphereEntry(relative,direction,nearest,shell,out double entry)){nearest=Math.Max(0,entry-1);destination=i;}}
             if(destination>=0){next=from+direction*nearest;stopped=true;}

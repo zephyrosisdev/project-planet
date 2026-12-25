@@ -61,7 +61,7 @@ namespace MassiveArmy.Planetary
         readonly List<SettlementBlock> exactBlocks=new List<SettlementBlock>();
         readonly Dictionary<(int width,int depth,bool upper,int style,int variant,int margin,int towerFloors),Shape> shapes=new();
         readonly Dictionary<(int style,SettlementFootprint footprint,int width,int depth,SettlementRoof roof,int pitch,bool upper,int towerFloors),Mesh> proxies=new();
-        readonly Dictionary<Mesh,List<Matrix4x4>> batches=new Dictionary<Mesh,List<Matrix4x4>>();
+        readonly Dictionary<(Mesh mesh,bool casts),List<Matrix4x4>> batches=new Dictionary<(Mesh,bool),List<Matrix4x4>>();
         readonly Dictionary<ulong,(Mesh Mesh,int LastFrame)> parcelMeshes=new();
         readonly Dictionary<ulong,Mesh> boundaryMeshes=new();
         readonly Queue<ulong> boundaryOrder=new();
@@ -427,7 +427,7 @@ namespace MassiveArmy.Planetary
                 if(oldest<Time.frameCount)
                 {
                     var stale=shapes[evict];
-                    if(stale.Exterior!=null){batches.Remove(stale.Exterior);ArmyLifetime.Destroy(stale.Exterior);}
+                    if(stale.Exterior!=null){RemoveBatches(stale.Exterior);ArmyLifetime.Destroy(stale.Exterior);}
                     ArmyLifetime.Destroy(stale.Collision);
                     shapes.Remove(evict);
                 }
@@ -544,7 +544,7 @@ namespace MassiveArmy.Planetary
                         if(parcel.Mesh!=null)
                         {
                             parcelMeshes[plot.Id]=(parcel.Mesh,Time.frameCount);
-                            Add(parcel.Mesh,Matrix4x4.TRS(world.RenderBodyPosition(plot.Anchor),plot.Rotation,Vector3.one));
+                            Add(parcel.Mesh,Matrix4x4.TRS(world.RenderBodyPosition(plot.Anchor),plot.Rotation,Vector3.one),false);
                         }
                     }
                     if(!plot.HasBuilding||submitted.Contains(plot.BuildingId))continue;
@@ -578,16 +578,17 @@ namespace MassiveArmy.Planetary
                     MiddleBuildings++;
                 }
             }
-            var parameters=new RenderParams(material) { camera=world.View,shadowCastingMode=ShadowCastingMode.Off,
+            var parameters=new RenderParams(material) { camera=world.View,receiveShadows=true,
                 worldBounds=new Bounds(world.View.transform.position,Vector3.one*(MiddleRange*2+100)) };
             foreach(var pair in batches)
             {
+                parameters.shadowCastingMode=pair.Key.casts?ShadowCastingMode.On:ShadowCastingMode.Off;
                 var instances=pair.Value;
                 for(int offset=0;offset<instances.Count;offset+=matrices.Length)
                 {
                     int count=Math.Min(matrices.Length,instances.Count-offset);
                     instances.CopyTo(offset,matrices,0,count);
-                    Graphics.RenderMeshInstanced(parameters,pair.Key,0,matrices,count);
+                    Graphics.RenderMeshInstanced(parameters,pair.Key.mesh,0,matrices,count);
                 }
             }
         }
@@ -606,7 +607,7 @@ namespace MassiveArmy.Planetary
                 }
                 if(frame==Time.frameCount)return null;
                 var stale=parcelMeshes[oldest].Mesh;
-                batches.Remove(stale);
+                RemoveBatches(stale);
                 ArmyLifetime.Destroy(stale);
                 parcelMeshes.Remove(oldest);
             }
@@ -621,7 +622,7 @@ namespace MassiveArmy.Planetary
         {
             foreach(var parcel in parcelMeshes.Values)
             {
-                batches.Remove(parcel.Mesh);
+                RemoveBatches(parcel.Mesh);
                 ArmyLifetime.Destroy(parcel.Mesh);
             }
             parcelMeshes.Clear();
@@ -665,11 +666,13 @@ namespace MassiveArmy.Planetary
             Add(Proxy(plot),Matrix4x4.TRS(render+plot.Rotation*(Vector3.up*3),plot.Rotation,Vector3.one));
         }
 
-        void Add(Mesh mesh,Matrix4x4 matrix)
+        void Add(Mesh mesh,Matrix4x4 matrix,bool casts=true)
         {
-            if(!batches.TryGetValue(mesh,out var batch)) batches.Add(mesh,batch=new List<Matrix4x4>());
+            var key=(mesh,casts&&((Vector3)matrix.GetColumn(3)-world.View.transform.position).sqrMagnitude<160*160);
+            if(!batches.TryGetValue(key,out var batch)) batches.Add(key,batch=new List<Matrix4x4>());
             batch.Add(matrix);
         }
+        void RemoveBatches(Mesh mesh){batches.Remove((mesh,true));batches.Remove((mesh,false));}
 
         public void Dispose()
         {

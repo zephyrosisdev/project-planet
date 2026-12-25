@@ -23,7 +23,7 @@ namespace MassiveArmy.Planetary
         internal Vector4 CelestialWarp => compression == 0 ? Vector4.zero :
             new Vector4(compressionDirection.x, compressionDirection.y, compressionDirection.z, compression);
 
-        internal void Present(PlanetSpacecraft ship, bool paused, float deltaTime)
+        internal void Present(PlanetSpacecraft ship, float atmosphereClearance, bool paused, float deltaTime)
         {
             if (ship == null)
             {
@@ -36,6 +36,7 @@ namespace MassiveArmy.Planetary
             if (paused) return;
 
             var navigation = ship.Navigation;
+            bool routeWarp = navigation.phase == NavigationPhase.Warp;
             float warp = 0;
             double speed, peakWarpSpeed = 0;
             Vector3 travel = direction;
@@ -43,15 +44,17 @@ namespace MassiveArmy.Planetary
             {
                 speed = 0;
             }
-            else if (navigation.phase == NavigationPhase.Warp)
+            else if (routeWarp)
             {
                 double progress = Math.Clamp(navigation.warpProgress, 0, 1);
-                var path = navigation.exit - navigation.entry;
+                var path = navigation.warpLeg == NavigationWarpLeg.Destination
+                    ? navigation.exit - navigation.entry : navigation.warpExitOffset - navigation.warpEntryOffset;
                 double distance = path.Magnitude;
-                warp = Mathf.Lerp(.35f, 1, Mathf.Sin((float)progress * Mathf.PI));
+                double speedFraction = navigation.WarpSpeedFraction(progress);
+                warp = navigation.smoothWarp ? (float)speedFraction : Mathf.Lerp(.35f, 1, Mathf.Sin((float)progress * Mathf.PI));
                 // The derivative of the eased warp path is the visual flight speed.
-                peakWarpSpeed = distance * 1.5 / Math.Max(1, navigation.warpDuration);
-                speed = peakWarpSpeed * (4 * progress * (1 - progress));
+                peakWarpSpeed = distance * navigation.WarpPeakRate / Math.Max(1, navigation.warpDuration);
+                speed = peakWarpSpeed * speedFraction;
                 travel = distance > 1 ? (path * (1 / distance)).Float : ship.Rotation * Vector3.forward;
             }
             else if (ship.CruiseActive)
@@ -70,11 +73,13 @@ namespace MassiveArmy.Planetary
             }
 
             if (!double.IsFinite(speed)) speed = peakWarpSpeed = 0;
-            float target = warp > 0 ? Mathf.Lerp(.56f, 1, warp) : FlightIntensity(speed);
+            float target = routeWarp && navigation.smoothWarp ? warp :
+                warp > 0 ? Mathf.Lerp(.56f, 1, warp) : FlightIntensity(speed);
+            target *= atmosphereClearance;
             bool wasVisible = intensity > .001f;
             intensity = Mathf.MoveTowards(intensity, target, deltaTime * (target > intensity ? 3.5f : 2f));
             warpBlend = Mathf.MoveTowards(warpBlend, warp, deltaTime * 3f);
-            UpdateCompression(speed, peakWarpSpeed, travel, warp > 0, navigation.phase == NavigationPhase.Warp, deltaTime);
+            UpdateCompression(speed, peakWarpSpeed, travel, routeWarp || warp > 0, routeWarp, deltaTime);
             direction = wasVisible ? Vector3.RotateTowards(direction, travel, deltaTime * 1.6f, 0) : travel;
             if (intensity <= .001f)
             {
@@ -98,6 +103,14 @@ namespace MassiveArmy.Planetary
                 effect.gameObject.SetActive(true);
                 effect.Reinit();
             }
+        }
+
+        internal static float AtmosphereClearance(PlanetDefinition body, UniversePosition observer)
+        {
+            float ceiling = body.AtmosphereCeiling;
+            if (ceiling <= 0 || body.surfacePressure <= .001f) return 1;
+            double altitude = observer.RelativeTo(body.position).Magnitude - body.radius;
+            return Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.5f, 1, (float)(altitude / ceiling)));
         }
 
         internal static float FlightIntensity(double speed)

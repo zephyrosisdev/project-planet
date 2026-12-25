@@ -4,9 +4,69 @@ using System.IO;
 using MassiveArmy.Planetary;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 namespace MassiveArmy.EditorTools {
     public static class PlanetFlightWeatherValidation {
         [Serializable]sealed class Report {public string status="PASS",error="";public List<string> checks=new List<string>();}
+        public static void ValidateAscent(){
+            PlanetAirValidation.ValidateAscentStreakVisibility();
+
+            var terrain=new Material(Resources.Load<Shader>("MassiveArmy/PlanetTerrain"));
+            try{
+                // Recompile the DX12 variant that overflowed the sampler table in BuildClient.log.
+                foreach(string keyword in new[]{"DIRECTIONAL_SHADOW_MEDIUM","PLANET_CBT_DEBUG","PLANET_COMBAT_DECALS",
+                    "PLANET_GPU_DOUBLE","PLANET_RESOURCE_DECALS","PLANET_SINGLE_CRATER","PLANET_SURFACE_TEXTURES","USE_CLUSTERED_LIGHTLIST"})
+                    terrain.EnableKeyword(keyword);
+                ShaderUtil.CompilePass(terrain,terrain.FindPass("PlanetLighting"),true);
+                foreach(var message in ShaderUtil.GetShaderMessages(terrain.shader))
+                    if(message.severity.ToString()=="Error")throw new InvalidOperationException(message.message);
+            }finally{UnityEngine.Object.DestroyImmediate(terrain);}
+
+            ValidateSkyDepth();
+            Debug.Log("Ascent rendering PASS. DX12 terrain variant compiles, flight streaks fade in above dense air, and a visible star leaves weather depth clear.");
+        }
+
+        static void ValidateSkyDepth(){
+            const int size=64;
+            using var stars=new GraphicsBuffer(GraphicsBuffer.Target.Structured,1,48);
+            stars.SetData(new[]{new StarSample{position=new Vector4(0,0,50000,8000),colour=Vector4.one,properties=Vector4.zero}});
+            using var commands=new CommandBuffer{name="Ascent sky depth validation"};
+            var sky=new Material(Resources.Load<Shader>("MassiveArmy/GalaxySky"));
+            var weather=new Material(Resources.Load<Shader>("MassiveArmy/PlanetWeather"));
+            var scene=new RenderTexture(size,size,24,RenderTextureFormat.ARGBFloat);
+            var depth=new RenderTexture(size,size,0,RenderTextureFormat.RFloat);
+            var image=new Texture2D(size,size,TextureFormat.RGBAFloat,false);
+            var prior=RenderTexture.active;
+            try{
+                sky.SetBuffer("_GalaxyStars",stars);
+                sky.SetMatrix("_GalaxyVP",GL.GetGPUProjectionMatrix(Matrix4x4.Perspective(60,1,.05f,200000),true)*Matrix4x4.Scale(new Vector3(1,1,-1)));
+                sky.SetVector("_GalaxyRight",Vector3.right);
+                sky.SetVector("_GalaxyUp",Vector3.up);
+                sky.SetVector("_GalaxyScreen",new Vector4(size,size,Mathf.Tan(30*Mathf.Deg2Rad),0));
+                sky.SetFloat("_GalaxyBackgroundVisibility",1);
+                commands.SetRenderTarget(scene);
+                commands.ClearRenderTarget(true,true,Color.clear);
+                commands.DrawProcedural(Matrix4x4.identity,sky,0,MeshTopology.Triangles,6);
+                commands.SetRenderTarget(depth);
+                commands.SetGlobalTexture("_WeatherSceneDepth",scene,RenderTextureSubElement.Depth);
+                commands.DrawProcedural(Matrix4x4.identity,weather,0,MeshTopology.Triangles,3);
+                Graphics.ExecuteCommandBuffer(commands);
+                Color Centre(RenderTexture target){
+                    RenderTexture.active=target;
+                    image.ReadPixels(new Rect(0,0,size,size),0,0);
+                    image.Apply();
+                    return image.GetPixel(size/2,size/2);
+                }
+                float clear=SystemInfo.usesReversedZBuffer?0:1;
+                if(Centre(scene).r<.1f||Mathf.Abs(Centre(depth).r-clear)>1e-7f)
+                    throw new InvalidOperationException("The star must draw colour without truncating the weather ray at its compressed visual distance");
+            }finally{
+                RenderTexture.active=prior;
+                foreach(var obj in new UnityEngine.Object[]{sky,weather,scene,depth,image})UnityEngine.Object.DestroyImmediate(obj);
+            }
+        }
+        struct StarSample {public Vector4 position,colour,properties;}
+
         [MenuItem("Massive Army/Planetary/Validate off-axis weather and flight instruments")]
         public static void Run(){var report=new Report();void Check(bool value,string label){if(!value)throw new InvalidOperationException(label);report.checks.Add(label);}
             try{

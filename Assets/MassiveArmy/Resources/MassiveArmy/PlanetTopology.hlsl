@@ -9,6 +9,15 @@ static const uint PlanetReverse[24]={0,0,1,0,0,0,0,1,1,0,0,1,0,1,1,0,0,0,0,0,0,0
 float3 PlanetDirection(uint face,float2 uv){return normalize(PlanetN[face]+PlanetU[face]*uv.x+PlanetV[face]*uv.y);}
 float2 PlanetEncode(float3 d){float3 a=abs(d);uint f=a.x>=a.y&&a.x>=a.z?(d.x>=0?0:1):a.y>=a.z?(d.y>=0?2:3):(d.z>=0?4:5);float2 uv=float2(dot(d,PlanetU[f]),dot(d,PlanetV[f]))/dot(d,PlanetN[f]);return float2(f+clamp((uv.x+1)*.5,0,1-1e-6),saturate((uv.y+1)*.5));}
 float3 PlanetDecode(float2 p){uint f=min((uint)max(0,floor(p.x)),5u);return PlanetDirection(f,float2((p.x-f)*2-1,p.y*2-1));}
+// Differentiate each pixel in its own face basis. Neighbouring pixels
+// across cube seams must not contribute a discontinuous atlas coordinate.
+float PlanetCubeFootprint(float3 d,uint face,float2 faceUV,float3 dx,float3 dy){
+ float3 n=PlanetN[face],u=PlanetU[face],v=PlanetV[face];
+ float2 local=faceUV*2-1;
+ float2 uvDx=float2(dot(dx,u),dot(dx,v))-local*dot(dx,n);
+ float2 uvDy=float2(dot(dy,u),dot(dy,v))-local*dot(dy,n);
+ return max(length(uvDx),length(uvDy))*.5/max(1e-5,dot(d,n));
+}
 // Planet rendering never interpolates UnitState.previous. On extended bodies it
 // holds the low encoded-coordinate residual instead, without expanding army state.
 float2 PlanetPositionLow(float2 previous,uint flags){return (flags&268435456u)!=0?previous:0;}

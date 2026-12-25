@@ -13,6 +13,11 @@ namespace MassiveArmy.Planetary
         public static string Run() => RunScale(1);
         public static string RunScaled() => RunScale(100);
         public static string RunBinaryObservation() => RunScale(100, true);
+        public static void RunDepartureBatch()
+        {
+            UnityEngine.Debug.Log(RunScaled());
+            RunSiteLandingBatch();
+        }
 
         public static void RunTableRenderBatch()
         {
@@ -196,7 +201,7 @@ namespace MassiveArmy.Planetary
         {
             RunSiteLanding(1, false);
             RunSiteLanding(100, true);
-            UnityEngine.Debug.Log("Navigation site landing passed: local globe reference, dry touchdown, obstruction abort, ocean hover, direct landing warp, and far-side landing warp.");
+            UnityEngine.Debug.Log("Navigation site landing passed: steady warp heading, early landing leveling, dry touchdown, obstruction abort and ocean hover.");
         }
 
         static void RunSiteLanding(float scale, bool ocean)
@@ -225,7 +230,7 @@ namespace MassiveArmy.Planetary
                 var forward = Vector3.ProjectOnPlane(Vector3.forward, from.Float).normalized;
                 var initial = new PlanetShipSimulationSnapshot
                 {
-                    pose = new SpacePose { position = source, rotation = Quaternion.LookRotation(forward, from.Float) },
+                    pose = new SpacePose { position = source, rotation = Quaternion.LookRotation(forward, ocean ? -from.Float : from.Float) },
                     assist = true, gear = true, landed = !ocean
                 };
                 void Complete(bool obstruct)
@@ -233,6 +238,8 @@ namespace MassiveArmy.Planetary
                     clear = true;
                     ship.RestoreSimulation(initial);
                     Check(ship.EngageSiteLanding(id, target, out var reason), reason);
+                    if(initial.landed)Check(ship.AutoFlightActive && !ship.Landed && ship.CaptureSimulation().autoTakeoff,
+                        "Choosing a landing site from a parked ship must immediately start automatic takeoff");
                     bool reloaded = false;
                     for (int i = 0; i < 8000 && ship.Navigation.Active; i++)
                     {
@@ -241,6 +248,8 @@ namespace MassiveArmy.Planetary
                         ship.StepSimulation(.05f,default,default,false,false,false,false,false,endTime:end);
                         if (!reloaded && ship.Navigation.phase == NavigationPhase.SurfaceFinal)
                         {
+                            Check(Vector3.Dot(ship.Pose.rotation * Vector3.up, ship.Pose.position.Float.normalized) >= .97f,
+                                "Final descent must start with the belly facing the planet");
                             var snapshot = JsonUtility.FromJson<PlanetShipSimulationSnapshot>(JsonUtility.ToJson(ship.CaptureSimulation()));
                             Check(snapshot.navigation.landingDirection == target && snapshot.navigation.surfaceWater == ocean && snapshot.autoFlight,
                                 "Landing site and final descent must survive save/restore");
@@ -278,14 +287,29 @@ namespace MassiveArmy.Planetary
                     var shortcut = initial;
                     var direction = farSide ? Vector3.down : new Vector3(.012f, 1, 0).normalized;
                     shortcut.pose.position = new Double3(direction) * (home.radius + 30000);
+                    shortcut.pose.rotation = Quaternion.LookRotation(Vector3.forward, -direction);
                     ship.RestoreSimulation(shortcut);
                     Check(ship.EngageSiteLanding(id, target, out var reason), reason);
                     bool usedLandingWarp = false, usedOverhead = false;
+                    var warpRotation = Quaternion.identity;
                     for (int i = 0; i < 6000 && ship.Navigation.Active; i++)
                     {
                         double end = galaxy.Time + .05;
                         galaxy.Publish(end, bodies);
                         ship.StepSimulation(.05f,default,default,false,false,false,false,false,endTime:end);
+                        if (ship.Navigation.phase == NavigationPhase.Warp)
+                        {
+                            var leg = ship.Navigation;
+                            if (leg.warpProgress == 0)
+                            {
+                                warpRotation = ship.Pose.rotation;
+                                var aim = (leg.warpExitOffset - leg.warpEntryOffset).Float.normalized;
+                                Check(Vector3.Dot(warpRotation * Vector3.forward, aim) > .99f && leg.smoothWarp && leg.warpDuration >= 3,
+                                    "Landing jumps launch facing down the corridor with the eased travel profile");
+                            }
+                            else Check(Quaternion.Angle(warpRotation, ship.Pose.rotation) < .08f,
+                                "Landing jumps must hold their launch attitude through transit");
+                        }
                         usedLandingWarp |= ship.Navigation.phase == NavigationPhase.Warp && ship.Navigation.warpLeg == NavigationWarpLeg.Landing;
                         usedOverhead |= ship.Navigation.phase == NavigationPhase.Warp && ship.Navigation.warpLeg == NavigationWarpLeg.LandingOverhead;
                     }
@@ -320,6 +344,14 @@ namespace MassiveArmy.Planetary
             destination.oceanHeight = -20;
             int from = galaxy.NodeFor(home), to = galaxy.NodeFor(destination);
             galaxy.Publish(0,bodies);
+            var parked = new PlanetShipSimulationSnapshot {
+                pose = new SpacePose { position = new Double3(0,home.radius+8.4,0), rotation = Quaternion.identity },
+                landed = true, gear = true, assist = true
+            };
+            departingShip.RestoreSimulation(parked);
+            Check(departingShip.EngageNavigation(galaxy.Nodes[from].stableId,false,out var launchReason),launchReason);
+            Check(departingShip.CaptureSimulation().autoTakeoff && departingShip.AutoFlightActive && departingShip.Navigation.Active,
+                "A parked ship must automatically launch when its orbital course is engaged");
             departingShip.RestoreSimulation(new PlanetShipSimulationSnapshot
             {
                 pose = new SpacePose
@@ -351,6 +383,9 @@ namespace MassiveArmy.Planetary
             }
             Check(warped && departingShip.Navigation.phase == NavigationPhase.Approach,
                 $"Warp leg ended in {departingShip.Navigation.phase}: {departingShip.Navigation.message}");
+            var towardPlanet = (galaxy.Current[to].position - galaxy.Current[from].position - departingShip.Pose.position).Float.normalized;
+            Check(Vector3.Dot(departingShip.Pose.rotation * Vector3.forward, towardPlanet) > .99f,
+                "The destination must still be ahead as the interplanetary jump ends");
 
             var transferred = JsonUtility.FromJson<PlanetShipSimulationSnapshot>(JsonUtility.ToJson(departingShip.CaptureSimulation()));
             transferred.pose.position += galaxy.Current[from].position - galaxy.Current[to].position;
@@ -360,7 +395,13 @@ namespace MassiveArmy.Planetary
             Check(arrivingShip.IsLocalOrbitReference(to) && !arrivingShip.IsLocalOrbitReference(from),
                 "The globe ship reference must move to the arrival planet");
             double limit = galaxy.Time + 1500;
-            while (arrivingShip.Navigation.Active && galaxy.Time < limit) Step(arrivingShip);
+            while (arrivingShip.Navigation.Active && galaxy.Time < limit)
+            {
+                Step(arrivingShip);
+                if (arrivingShip.Navigation.phase == NavigationPhase.SurfaceFinal)
+                    Check(Vector3.Dot(arrivingShip.Pose.rotation * Vector3.up, arrivingShip.Pose.position.Float.normalized) >= .97f,
+                        "The ship must level before touchdown after an interplanetary jump");
+            }
             var relativeSite = arrivingShip.Pose.position - new Double3(targetDirection) * (destination.radius+8.3);
             Check(arrivingShip.Navigation.phase == NavigationPhase.Arrived && arrivingShip.Landed && relativeSite.Magnitude < 1,
                 $"Warp landing ended in {arrivingShip.Navigation.phase}: {arrivingShip.Navigation.message}. Distance from selected site {relativeSite.Magnitude:F1} m");
@@ -470,6 +511,7 @@ namespace MassiveArmy.Planetary
                     $"The two-hop route did not complete orbital handoff: {ship.Navigation.message}");
                 MeasureBlockedDeparture(behind, target, false);
                 MeasureBlockedDeparture(behind, target, true);
+                if (scale == 100) CheckAtmosphericDeparture(behind, target);
 
                 SetOrigin();
                 var parked = ship.CaptureSimulation();
@@ -559,6 +601,49 @@ namespace MassiveArmy.Planetary
                 });
             }
 
+            void CheckAtmosphericDeparture(PlanetShipSimulationSnapshot start, string destination)
+            {
+                const float dt=.05f;
+                float previousAtmosphere=home.atmosphereHeight;
+                home.atmosphereHeight=126720;
+                try
+                {
+                    galaxy.Publish(0,bodies);
+                    var surface=new PlanetSurface(home);
+                    var direction=PlanetPrecisionPolicy.Direction(start.pose.position);
+                    start.pose.position=surface.GetSurfacePositionPrecise(direction,8.4);
+                    start.pose.rotation=Quaternion.LookRotation(Vector3.Cross(Vector3.up,direction),direction);
+                    start.landed=start.gear=true;
+                    ship.RestoreSimulation(start);
+                    Check(ship.EngageNavigation(destination,false,out var reason),reason);
+                    bool clearanceLaunched=false;
+                    double startedAt=0;
+                    while(ship.Navigation.EnRoute&&galaxy.Time<60)
+                    {
+                        galaxy.Publish(galaxy.Time+dt,bodies);
+                        ship.Integrate(dt,default,default,simulationEndTime:galaxy.Time);
+                        var plan=ship.Navigation;
+                        if(plan.phase!=NavigationPhase.Warp)continue;
+                        if(plan.warpLeg==NavigationWarpLeg.Clearance&&!clearanceLaunched)
+                        {
+                            Check(ship.Pose.position.Magnitude-home.radius<10000,
+                                "The clearance hop climbed through the atmosphere before launching");
+                            clearanceLaunched=true;
+                            startedAt=galaxy.Time;
+                        }
+                        if(plan.warpLeg==NavigationWarpLeg.Destination)
+                        {
+                            Check(clearanceLaunched&&ship.Pose.position.Magnitude>home.radius+home.AtmosphereCeiling,
+                                "Only the clearance hop can launch from inside the atmosphere");
+                            UnityEngine.Debug.Log($"Atmospheric departure PASS: clearance hop at {startedAt:F1}s, destination warp at {galaxy.Time:F1}s from a parked ship.");
+                            return;
+                        }
+                    }
+                    throw new InvalidOperationException($"Atmospheric departure never reached destination warp: {ship.Navigation.phase}. {ship.Navigation.message}");
+                }
+                finally { home.atmosphereHeight=previousAtmosphere; }
+            }
+
             void CheckDepartureClearance(string target)
             {
                 const float dt = .05f;
@@ -569,6 +654,9 @@ namespace MassiveArmy.Planetary
                 double circular = Math.Sqrt(home.gravitationalParameter / radius);
                 Check(ship.EngageNavigation(target, false, out var reason), reason);
                 var departure = ship.CaptureSimulation();
+                var climbOnly=departure.navigation;
+                climbOnly.clearanceUsed=true;
+                departure.navigation=climbOnly;
                 departure.pose.position = outward * radius;
                 departure.pose.linearVelocity = tangent * circular;
                 departure.pose.rotation = Quaternion.AngleAxis(120, Vector3.forward);
