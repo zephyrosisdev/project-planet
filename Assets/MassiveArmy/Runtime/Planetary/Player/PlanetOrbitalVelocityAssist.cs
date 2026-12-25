@@ -13,7 +13,7 @@ namespace MassiveArmy.Planetary {
         public double OrbitalVelocityTargetSpeed {get;private set;}
         public const double OrbitalVelocityAssistAcceleration=40;
         public const double OrbitalVelocityAssistBoostAcceleration=160;
-        internal static double MinimumOrbitHoldAltitude(PlanetDefinition body)=>Math.Max(body.ReliefBound+20,body.hasAtmosphere?Math.Min(body.atmosphereHeight,30000):0);
+        internal static double MinimumOrbitHoldAltitude(PlanetDefinition body)=>Math.Max(body.ReliefBound+20,body.hasAtmosphere?Math.Min(body.AtmosphereCeiling,30000):0);
         public void ToggleOrbitalVelocityHold(){
             if(OrbitalVelocityHoldEnabled){StopOrbitalVelocityHold();return;}
             if(CruiseActive){OrbitalVelocityAssistStatus="Release warp before enabling orbit hold";return;}

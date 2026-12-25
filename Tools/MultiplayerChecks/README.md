@@ -1,9 +1,8 @@
 # Multiplayer checks
 
-Current source uses protocol 14, session-probe marker 14 and load-probe marker 3.
-Shared-world-preset builds use content `survival-5` and server save version 3. Both ends
-must use that content version. Versions 1/2 saves upgrade on server startup;
-older servers reject the upgraded save rather than misreading recall flight state.
+Current source uses protocol 26, session-probe marker 26 and load-probe marker 3.
+Builds use content `survival-42` and server save version 17. Both peers need matching
+network content and the terrain generation carried in the world definition.
 Native recall checks cover owner-only admission, occupied/docked/cross-planet
 rejection, dry-ground requests, bounded flight outside AOI, reconstruction from
 persisted route state, collision stops, cancellation, landing and no render

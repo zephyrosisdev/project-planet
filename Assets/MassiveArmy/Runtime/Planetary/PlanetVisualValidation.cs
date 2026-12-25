@@ -10,6 +10,111 @@ namespace MassiveArmy.Planetary
     [DefaultExecutionOrder(250)]
     public sealed class PlanetVisualValidation : MonoBehaviour
     {
+#if UNITY_EDITOR
+        public static void RunNightLightingBatch()
+        {
+            const int size=256;
+            var scene=UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
+            var output=new RenderTexture(size,size,24,RenderTextureFormat.ARGBHalf);
+            var colony=ColonyPrototypeLibrary.Material("Night validation buildings and hull");
+            var nature=new Material(Resources.Load<Material>("MassiveArmy/SurvivalNatureInstanced"));
+            var solid=new ModularGeometry();
+            solid.Box(Vector3.up,new Vector3(2,2,2),new Color(.55f,.55f,.55f,0));
+            var mesh=solid.Build("Shadow validation object");
+            PlanetLighting lighting=null;
+            try
+            {
+                var host=ObjectInScene("Night shadow camera");
+                var camera=host.AddComponent<Camera>();
+                camera.enabled=false;
+                camera.scene=scene;
+                camera.transform.position=new Vector3(7,8,-11);
+                camera.transform.LookAt(new Vector3(0,.4f,0));
+                camera.targetTexture=output;
+                output.Create();
+                lighting=new PlanetLighting(camera,host.transform,Vector3.up);
+                camera.GetComponent<HDAdditionalCameraData>().stopNaNs=false;
+                lighting.Sun.transform.rotation=Quaternion.LookRotation(new Vector3(.55f,.76f,.45f),Vector3.up);
+                lighting.Sun.enabled=false;
+                var ground=Place("Shadow receiver",colony,new Vector3(0,-.23f,0),new Vector3(8,.2f,8));
+                var building=Place("Building and hull material",colony,new Vector3(-2,0,0),Vector3.one);
+                var plant=Place("Plant material",nature,new Vector3(2,0,0),new Vector3(.6f,1.6f,.6f));
+                var dark=Capture();
+                lighting.UpdateGroundNight(Vector3.up,0);
+                var lit=Capture();
+                building.shadowCastingMode=ShadowCastingMode.On;
+                var buildingShadow=Capture();
+                plant.shadowCastingMode=ShadowCastingMode.On;
+                var bothShadows=Capture();
+                float night=Difference(dark,lit),solidShadow=Difference(lit,buildingShadow),plantShadow=Difference(buildingShadow,bothShadows);
+                if(night<.001f||solidShadow<.00001f||plantShadow<.000015f)
+                    throw new InvalidOperationException($"Night light or shadow missing. Light {night:F6}, structure {solidShadow:F6}, plant {plantShadow:F6}");
+                Debug.Log($"Night lighting and shadows PASS. Light {night:F5}, structure {solidShadow:F5}, plant {plantShadow:F5}.");
+                foreach(bool daylight in new[]{false,true})
+                {
+                    if(daylight)
+                    {
+                        lighting.Sun.enabled=true;
+                        lighting.Sun.transform.rotation=Quaternion.LookRotation(new Vector3(.8f,-.24f,.5f),Vector3.up);
+                        lighting.UpdateGroundNight(Vector3.up,0);
+                    }
+                    for(int angle=0;angle<360;angle+=30)
+                    {
+                        camera.transform.position=Quaternion.AngleAxis(angle,Vector3.up)*new Vector3(0,2,-10);
+                        camera.transform.LookAt(Vector3.up*.5f);
+                        float brightest=0;
+                        foreach(var pixel in Capture())
+                        {
+                            if(!float.IsFinite(pixel.r)||!float.IsFinite(pixel.g)||!float.IsFinite(pixel.b))
+                                throw new InvalidOperationException($"Non-finite camera colour at {angle} degrees, daylight {daylight}");
+                            brightest=Mathf.Max(brightest,Mathf.Max(pixel.r,Mathf.Max(pixel.g,pixel.b)));
+                        }
+                        if(brightest<.018f)throw new InvalidOperationException($"Camera blacked out at {angle} degrees, daylight {daylight}");
+                    }
+                }
+                Debug.Log("Camera angle sweep PASS. Finite, lit frames at 24 day and night views with HDRP NaN filtering disabled.");
+
+                GameObject ObjectInScene(string name)
+                {
+                    var gameObject=new GameObject(name);
+                    UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(gameObject,scene);
+                    return gameObject;
+                }
+                MeshRenderer Place(string name,Material material,Vector3 position,Vector3 scale)
+                {
+                    var art=ObjectInScene(name);
+                    art.transform.SetPositionAndRotation(position,Quaternion.identity);
+                    art.transform.localScale=scale;
+                    art.AddComponent<MeshFilter>().sharedMesh=mesh;
+                    var renderer=art.AddComponent<MeshRenderer>();
+                    renderer.sharedMaterial=material;
+                    renderer.shadowCastingMode=ShadowCastingMode.Off;
+                    renderer.receiveShadows=true;
+                    return renderer;
+                }
+                Color[] Capture()
+                {
+                    var request=new RenderPipeline.StandardRequest{destination=output};
+                    RenderPipeline.SubmitRenderRequest(camera,request);
+                    RenderPipeline.SubmitRenderRequest(camera,request);
+                    var read=AsyncGPUReadback.Request(output,0,TextureFormat.RGBAFloat);
+                    read.WaitForCompletion();
+                    if(read.hasError)throw new InvalidOperationException("Could not read night lighting render");
+                    return read.GetData<Color>().ToArray();
+                }
+            }
+            finally
+            {
+                lighting?.Dispose();
+                UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene);
+                output.Release();
+                DestroyImmediate(output);
+                DestroyImmediate(colony);
+                DestroyImmediate(nature);
+                DestroyImmediate(mesh);
+            }
+        }
+#endif
         [Serializable]sealed class Report{public string status="PASS",error="";public List<string> checks=new List<string>();public float sunRotation,intensity,colour,shadows,normals,patchiness,warp,heightBlend,transitionWidth,sunLux,ambient,sunCosine;public int directionalLights;public Vector4 armyDirect;public uint[] drawArguments;public float materialRadius;public string keywords;public Matrix4x4 projection;}
         readonly Report report=new Report();PlanetDevelopment world;RenderTexture target;string output;
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]static void Install(){if(!Application.isEditor&&Array.IndexOf(Environment.GetCommandLineArgs(),"-planet-visual-validation")>=0)new GameObject("Planet visual validation").AddComponent<PlanetVisualValidation>();}

@@ -73,6 +73,8 @@ namespace MassiveArmy.Planetary
         public float OceanHeight { get; }
         public bool Breathable { get; }
         readonly float terrainHeight;
+        readonly int terrainGeneration;
+        readonly bool airless;
         readonly PlanetStampLibrary.CpuField stamps;
 
         SurvivalSettlementTerrain(PlanetDefinition definition)
@@ -83,7 +85,9 @@ namespace MassiveArmy.Planetary
             OceanHeight = definition.oceanHeight;
             Breathable = definition.BreathableAt(0);
             terrainHeight = definition.terrainHeight;
-            if (definition.stampTerrain && Radius >= 20000 && terrainHeight != 0)
+            terrainGeneration = definition.terrainGeneration;
+            airless=definition.AirlessTerrain;
+            if (PlanetStampLibrary.UsesTerrainField(definition) && terrainHeight != 0)
                 stamps = PlanetStampLibrary.Shared.CaptureCpuField(definition);
         }
 
@@ -97,11 +101,11 @@ namespace MassiveArmy.Planetary
         {
             if (terrainHeight == 0) return 0;
             var p = direction.normalized;
-            return PlanetTerrainEdits.BaseHeight(p, Seed, Radius, terrainHeight, stamps.Present ? stamps.Sample(p) : (Vector2?)null);
+            return PlanetTerrainEdits.BaseHeight(p, Seed, Radius, terrainHeight, stamps.Present ? stamps.Sample(p) : (Vector2?)null, terrainGeneration,airless);
         }
 
         public Biome BaseBiome(Vector3 direction, float sampledHeight)
-            => PlanetClimate.BiomeAt(direction, Seed, terrainHeight, OceanHeight, sampledHeight);
+            => airless?Biome.Alpine:PlanetClimate.BiomeAt(direction, Seed, terrainHeight, OceanHeight, sampledHeight,terrainGeneration);
 
         public ulong CivilisationSeed(SurvivalSettlementSettings settings)
         {

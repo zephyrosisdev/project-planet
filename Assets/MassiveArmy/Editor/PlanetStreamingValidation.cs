@@ -78,6 +78,52 @@ namespace MassiveArmy.EditorTools
                 }
             }}finally{camera.targetTexture=null;UnityEngine.Object.DestroyImmediate(target);UnityEngine.Object.DestroyImmediate(host);UnityEngine.Object.DestroyImmediate(d);}
         }
+        internal static void ValidateLodTransitions(PlanetDefinition definition)
+        {
+            var host=new GameObject("Streamed terrain split validation");
+            var camera=host.AddComponent<Camera>();
+            var target=new RenderTexture(2560,1440,24);
+            camera.targetTexture=target;
+            camera.fieldOfView=60;
+            camera.nearClipPlane=.1f;
+            camera.farClipPlane=2000000;
+            try{
+                using var control=new PlanetStreamedTerrain(definition);
+                using var adjusted=new PlanetStreamedTerrain(definition){BufferLayers=4,MergeThreshold=.62f,ViewDetailBias=1.3f};
+                var surface=new PlanetSurface(definition);
+                var axis=new Vector3(1,.12f,1.3f).normalized;
+                CubeSphere.Project(axis,out var face,out var uv);
+                float Span(Vector4[] patches){
+                    float span=2;
+                    foreach(var p in patches)if((int)p.w==(int)face&&uv.x>=p.x&&uv.x<=p.x+p.z&&uv.y>=p.y&&uv.y<=p.y+p.z)
+                        span=Mathf.Min(span,p.z);
+                    return span;
+                }
+                int fartherDetail=0,transitions=0;
+                var altitudes=new[]{200,400,800,1400,2500,5000,9000,14000,28000,60000,150000,400000};
+                foreach(float altitude in altitudes){
+                    camera.transform.position=surface.GetSurfacePosition(axis,altitude);
+                    camera.transform.rotation=Quaternion.LookRotation(-axis,Vector3.up);
+                    control.Update(camera,Vector3.zero,2,force:true);
+                    adjusted.Update(camera,Vector3.zero,1.45f,force:true);
+                    var before=control.ReadPatchesForValidation();
+                    var after=adjusted.ReadPatchesForValidation();
+                    if(after.Length==0||after.Length>adjusted.PatchBudget||adjusted.GpuLeafCount>adjusted.PatchBudget)
+                        throw new InvalidOperationException("Wider detail exceeded the streamed mesh budget");
+                    if(Span(after)<Span(before))fartherDetail++;
+                    foreach(float morph in adjusted.ReadMorphForValidation()){
+                        if(float.IsNaN(morph)||morph<0||morph>1)throw new InvalidOperationException("Invalid terrain split blend");
+                        if(morph>0&&morph<1)transitions++;
+                    }
+                }
+                if(fartherDetail==0||transitions==0)throw new InvalidOperationException($"Camera sweep found finer terrain at {fartherDetail} altitudes and {transitions} intermediate patch blends");
+                Debug.Log($"Streamed LOD validation PASS. Finer terrain at {fartherDetail} of {altitudes.Length} sampled altitudes, {transitions} intermediate patch blends, {adjusted.PatchBudget} patch budget.");
+            }finally{
+                camera.targetTexture=null;
+                UnityEngine.Object.DestroyImmediate(target);
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
         static void ValidateCoverage(PlanetStreamedTerrain terrain)
         {
             var area=new double[6];var identities=new HashSet<string>();

@@ -5,16 +5,17 @@ namespace MassiveArmy.Networking {
     public sealed partial class SurvivalNetworkSession {
         SurvivalUniverse universe;
 #if UNITY_EDITOR || UNITY_SERVER
-        void InitializeUniverse(){
+        void InitializeUniverse(bool existingSave=false){
             var state=authority.World.universe;
             if(state==null){
                 var preset=Planetary.SurvivalWorldPreset.Load(Config.worldPresetPath);
                 if(authority.World.actors.Count>0)preset=preset.ForLegacyOccupiedWorld();
-                universe=SurvivalUniverse.CreateFromPreset(Config.worldId,Config.instanceId,Config.seed,preset,Config.systemSizeMultiplier);
+                universe=SurvivalUniverse.CreateFromPreset(Config.worldId,Config.instanceId,Config.seed,preset,Config.systemSizeMultiplier,existingSave?0:Planetary.PlanetDefinition.PlateTerrainVersion);
             }
             else {universe=SurvivalUniverse.Restore(state,Config.worldId,Config.seed);UnityEngine.Debug.Log("Loading saved planet definitions and scale; new-world preset overrides do not resize this save.");}
             Config.systemSizeMultiplier=universe.Settings.RuntimeSizeMultiplier;
-            if(state==null)authority.InitializeSurvivalUniverse(universe.State);
+            if(universe.TerrainGeneration<Planetary.PlanetDefinition.PlateTerrainVersion)SurvivalTerrainRelief.UpgradeToPlates(authority,universe);
+            else if(state==null)authority.InitializeSurvivalUniverse(universe.State);
             if(authority.World.multiplayer.simulationSeconds==0&&clock.Tick>0)authority.World.multiplayer.simulationSeconds=clock.Tick/30.0;
             universe.Advance(authority.World.multiplayer.simulationSeconds);
             foreach(var definition in universe.Bodies){

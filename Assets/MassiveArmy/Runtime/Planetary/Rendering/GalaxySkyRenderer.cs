@@ -23,8 +23,21 @@ namespace MassiveArmy.Planetary
             backdrop=new GalaxyBackdrop(galaxy);
         }
         internal bool NeedsRefresh(UniversePosition observer,double clock)=>!initialized||clock-lastRefresh>=Math.Max(1,galaxy.Settings.skyRefreshSeconds)&&((observer.RelativeTo(anchor).Magnitude>=galaxy.Settings.skyTravelThreshold)||clock-lastRefresh>=60);
-        internal void Update(Camera view,UniversePosition observer,PlanetDefinition foreground,Vector4 celestialWarp=default){
-            backdrop.Update(view,observer,celestialWarp);
+        internal static float BackgroundVisibility(PlanetDefinition body,Double3 eye,Vector3 towardSun,float lightPower)
+        {
+            float ceiling=body.AtmosphereCeiling;
+            if(ceiling<=0||body.surfacePressure<=0||lightPower<=0)return 1;
+            double altitude=Math.Max(0,eye.Magnitude-body.radius);
+            float density=body.surfacePressure*Mathf.Exp(-(float)altitude/(ceiling*.18f))*
+                (1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(ceiling*.55f,ceiling, (float)altitude)));
+            float day=Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.08f,.28f,
+                Vector3.Dot(PlanetPrecisionPolicy.Direction(eye),towardSun)));
+            return Mathf.Exp(-9*density*day*lightPower);
+        }
+        internal void Update(Camera view,UniversePosition observer,PlanetDefinition foreground,Vector3 towardSun,float lightPower,Vector4 celestialWarp=default){
+            float visibility=BackgroundVisibility(foreground,observer.RelativeTo(foreground.position),towardSun,lightPower);
+            backdrop.Update(view,observer,celestialWarp,visibility);
+            material.SetFloat("_GalaxyBackgroundVisibility",visibility);
             double clock=Time.realtimeSinceStartupAsDouble;bool refresh=NeedsRefresh(observer,clock);
             if(refresh){anchor=observer;lastRefresh=clock;initialized=true;RefreshCount++;
                 for(int i=0;i<count;i++){var body=galaxy.Nodes[nodes[i]];var d=galaxy.Origin.Add(galaxy.Current[nodes[i]].position).RelativeTo(anchor).Float;

@@ -72,7 +72,7 @@ namespace MassiveArmy.Planetary {
                 if(visible){if(lod==0)stats.near++;else if(lod==1)stats.far++;else stats.proxy++;}
                 if(state.shell!=null&&lod>=0&&lod!=state.lod){state.shell.sharedMesh=lod==0?state.near:lod==1?state.far:state.proxy;var inv=new Vector3(1/scale.x,1/scale.y,1/scale.z);state.renderer.localBounds=new Bounds(Vector3.Scale(bounds.center,inv),Vector3.Scale(bounds.size,inv));}
                 if(state.visible!=visible||state.lod!=lod){foreach(var renderer in state.accessories)renderer.enabled=visible&&(renderer==state.renderer);state.visible=visible;}
-                if(state.renderer!=null){var shadows=ShadowCastingMode.Off;if(state.shadows!=shadows){foreach(var renderer in state.accessories)renderer.shadowCastingMode=shadows;state.shadows=shadows;}}
+                if(state.renderer!=null){var shadows=visible&&distance<160?ShadowCastingMode.On:ShadowCastingMode.Off;if(state.shadows!=shadows){foreach(var renderer in state.accessories)renderer.shadowCastingMode=shadows;state.shadows=shadows;}}
                 state.lod=lod;
             }BuildingViews=stats;
         }

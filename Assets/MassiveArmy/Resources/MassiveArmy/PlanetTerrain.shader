@@ -5,6 +5,9 @@ Shader "MassiveArmy/Planet development terrain"
         [HideInInspector] _PlanetLightingDebug ("Render validation", Float) = 0
         [NoScaleOffset] _SurfaceAlbedo ("Biome albedo array", 2DArray) = "" {}
         [NoScaleOffset] _SurfaceData ("Normal height roughness array", 2DArray) = "" {}
+        [HideInInspector] [NoScaleOffset] _OrbitalGlobeSurface ("Orbital normals", 2D) = "black" {}
+        [HideInInspector] [NoScaleOffset] _OrbitalGlobeColour ("Orbital colour", 2D) = "black" {}
+        [HideInInspector] [NoScaleOffset] _OrbitalTiles ("Close orbital colour tiles", 2DArray) = "" {}
     }
     SubShader {Tags {"RenderType"="Opaque" "Queue"="Geometry"}
         HLSLINCLUDE
@@ -79,12 +82,16 @@ Shader "MassiveArmy/Planet development terrain"
             #include "PlanetResourceDecals.hlsl"
             #endif
             float _PlanetLightingDebug;
+            float _OrbitalBlend,_OrbitalSurfaceBlend,_OrbitalNormalStrength;
+            #include "PlanetSatelliteSampling.hlsl"
+            #include "PlanetRadiance.hlsl"
+            #include "PlanetSkyFill.hlsl"
             float4 Frag(Varying i):SV_Target {
                 // Reject covered shoreline pixels before procedural height evaluation,
                 // especially the experimental native-double height/noise path.
                 if(_OceanOnly!=0)clip(_PlanetOcean-.02-i.height);else if(_PlanetCameraAboveOcean>.5)clip(i.height-(_PlanetOcean-.02));
                 if(_OceanOnly==0&&_SurvivalTunnelCount!=0)SurvivalTunnelPortal(i.world);
-                float3 d=normalize(i.direction);
+                float3 d=PlanetSafeDirection(i.direction,float3(0,1,0));
                 #ifdef PLANET_GPU_DOUBLE
                 double3 preciseDirection=PlanetEditUnit((double3)i.world+(double3)_PlanetObserverHigh+(double3)_PlanetObserverLow);
                 float h=PlanetHeight(preciseDirection);
@@ -94,10 +101,29 @@ Shader "MassiveArmy/Planet development terrain"
                 float2 climate=PlanetClimate(d);float t=saturate(climate.x-max(0,h-_PlanetOcean)/max(1000,abs(_PlanetHeight)*1.7)*.65),m=climate.y;uint biome;
                 if(_OceanOnly!=0)biome=0;else if(h<_PlanetOcean)biome=0;else if(h<_PlanetOcean+1)biome=4;else if(t<.14)biome=19;else if(t<.3)biome=16;
                 else if(t>.68)biome=m<.38?8:m<.53?7:m<.68?6:5;else biome=m<.3?9:m<.5?10:m>.7?12:11;
-                float3 normal=normalize(i.normal),albedo=_TintOverride.a>0?_TintOverride.rgb:_BiomeColours[biome].rgb;float roughness=1;
+                float3 normal=PlanetSafeDirection(i.normal,d),albedo=_TintOverride.a>0?_TintOverride.rgb:_BiomeColours[biome].rgb;float roughness=1;
                 if(_OceanOnly!=0){float depth=max(0,_PlanetOcean-h);float foam=OceanFoam(i.world,depth,i.oceanCrest);albedo=lerp(albedo,float3(.86,.93,.94),foam);roughness=lerp(.2,.8,foam);}
                 #ifdef PLANET_SURFACE_TEXTURES
-                if(_OceanOnly==0&&_TintOverride.a==0){float textureHeight;albedo=EvaluatePlanetTerrain(d,h,normal,i.world-_PlanetTextureCamera,normal,roughness,textureHeight);albedo=ApplyPlanetRoad(albedo,d,i.world,textureHeight,normal,roughness);}
+                bool useSplat=_OceanOnly==0&&_TintOverride.a==0&&_OrbitalBlend<1;
+                float textureHeight=0;
+                if(useSplat){
+                    if(_PlanetAirless!=0)albedo=EvaluateRegolith(d,h,normal,i.world-_PlanetTextureCamera,normal,roughness,textureHeight);
+                    else albedo=EvaluatePlanetTerrain(d,h,normal,i.world-_PlanetTextureCamera,normal,roughness,textureHeight);
+                }
+                #endif
+                [branch]if(_OrbitalBlend>0&&_TintOverride.a==0){
+                    float4 macro=SamplePlanetSatellite(d);
+                    float coverage=_OceanOnly!=0?1-macro.a:macro.a;
+                    albedo=lerp(albedo,macro.rgb,_OrbitalBlend*smoothstep(.45,.8,coverage));
+                    float normalBlend=saturate((_OrbitalBlend-_OrbitalSurfaceBlend)/max(.001,1-_OrbitalSurfaceBlend));
+                    if(_OceanOnly==0&&normalBlend>0){
+                        float4 baked=SampleOrbitalSurface(d);
+                        if(baked.w>=_PlanetOcean&&dot(baked.xyz,baked.xyz)>1e-8)
+                            normal=PlanetSafeDirection(lerp(normal,PlanetSafeDirection(d+(PlanetSafeDirection(baked.xyz,d)-d)*_OrbitalNormalStrength,d),normalBlend*.7),d);
+                    }
+                }
+                #ifdef PLANET_SURFACE_TEXTURES
+                if(useSplat)albedo=ApplyPlanetRoad(albedo,d,i.world,textureHeight,normal,roughness);
                 #endif
                 #ifdef PLANET_RESOURCE_DECALS
                 if(_OceanOnly==0){float4 deposit=PlanetResourceDecal(d,h,i.world,normal);albedo=lerp(albedo,deposit.rgb,deposit.a);}
@@ -111,18 +137,18 @@ Shader "MassiveArmy/Planet development terrain"
                 float3 rws=GetCameraRelativePositionWS(i.world),V=GetWorldSpaceNormalizeViewDir(rws);
                 PositionInputs position=GetPositionInput(i.position.xy,_ScreenSize.zw,i.position.z,i.position.w,rws,uint2(i.position.xy)/GetTileSize());
                 SurfaceData surface;ZERO_INITIALIZE(SurfaceData,surface);
-                surface.materialFeatures=MATERIALFEATUREFLAGS_LIT_STANDARD;surface.baseColor=albedo;surface.normalWS=normal;surface.geomNormalWS=normalize(i.normal);
+                surface.materialFeatures=MATERIALFEATUREFLAGS_LIT_STANDARD;surface.baseColor=albedo;surface.normalWS=PlanetSafeDirection(normal,d);surface.geomNormalWS=PlanetSafeDirection(i.normal,d);
                 surface.tangentWS=normalize(cross(abs(surface.geomNormalWS.y)>.95?float3(1,0,0):float3(0,1,0),surface.geomNormalWS));
                 surface.perceptualSmoothness=1-saturate(roughness);surface.ambientOcclusion=1;surface.specularOcclusion=1;
                 BuiltinData builtin;InitBuiltinData(position,1,normal,-surface.geomNormalWS,0,0,builtin);builtin.renderingLayers=1u;PostInitBuiltinData(V,position,surface,builtin);
                 BSDFData bsdf=ConvertSurfaceDataToBSDFData(i.position.xy,surface);PreLightData prelight=GetPreLightData(V,position,bsdf);
                 LightLoopOutput lighting;LightLoop(V,position,prelight,bsdf,builtin,LIGHT_FEATURE_MASK_FLAGS_OPAQUE,lighting);
-                float3 colour=(lighting.diffuseLighting+lighting.specularLighting+settlementEmission)*GetCurrentExposureMultiplier();
+                float3 colour=(lighting.diffuseLighting+lighting.specularLighting+settlementEmission+PlanetSkyFill(albedo,surface.normalWS))*GetCurrentExposureMultiplier();
                 #ifdef PLANET_CBT_DEBUG
                 float3 widths=max(fwidth(i.barycentric),.00001);float edge=min(i.barycentric.x/widths.x,min(i.barycentric.y/widths.y,i.barycentric.z/widths.z));
                 colour=lerp(float3(.08,.3,.9),float3(1,.25,.04),i.depth)*.55+colour*.3;colour=lerp(float3(.1,1,1),colour,smoothstep(0,1.25,edge));
                 #endif
-                return float4(colour,1);}
+                return float4(PlanetSafeRadiance(colour,albedo*.035),1);}
             #endif
             ENDHLSL
         }

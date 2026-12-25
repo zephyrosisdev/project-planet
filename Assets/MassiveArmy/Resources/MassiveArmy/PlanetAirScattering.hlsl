@@ -7,6 +7,17 @@ float4 _AirVariation,_AirGravityTide;
 struct AirIntegral {float3 light;float3 transmission;};
 AirIntegral EmptyAir(){AirIntegral a;a.light=0;a.transmission=1;return a;}
 struct SplitAirIntegral {AirIntegral front;AirIntegral back;};
+float AirNearFade(){
+ // Scale the foreground clarity with the atmosphere, bounded in metres.
+ return clamp(_WeatherAtmosphere.x*_WeatherRadius*.025,250,2000)/max(1,_WeatherRadius);
+}
+float AirSegmentLength(float start,float end,float nearFade){
+ // Analytically integrate a density ramp of min(distance / nearFade, 1).
+ // This gives quadratic optical depth up close and the usual density beyond
+ // the knee. Splitting at a cloud does not change the total integral.
+ float a=min(start,nearFade),b=min(end,nearFade);
+ return (b-a)*(b+a)*(.5/nearFade)+max(0,end-max(start,nearFade));
+}
 void AccumulateAir(inout AirIntegral a,float3 extinction,float3 source,float distance){
  if(distance<=0)return;float3 segment=exp(-extinction*distance);
  a.light+=a.transmission*(1-segment)/max(extinction,1e-8)*source;a.transmission*=segment;
@@ -32,14 +43,18 @@ float3 AirSunTransmission(float3 up,float h,float variation){
  return visibility*exp((-columns.x*float3(.0464,.108,.264)*_AirScattering.z-columns.y*.024*_AirScattering.w)*variation);
 }
 float3 AirSunTransmission(float3 up,float h){return AirSunTransmission(up,h,AirTideVariation(up));}
+float AirSunwardHaze(float mu){
+ float sunElevation=dot(normalize(-_WeatherCentre),_WeatherSun);
+ return 1-.72*smoothstep(.25,.75,sunElevation)*smoothstep(.78,.998,mu);
+}
 SplitAirIntegral ScatterAirSplit(float3 ray,float start,float end,int samples,float split){
  SplitAirIntegral a;a.front=EmptyAir();a.back=EmptyAir();if(end<=start)return a;
  float2 scale=max(float2(1e-8,1e-8),_WeatherAtmosphere.x*float2(.125,.01875));
  float3 betaR=float3(.0464,.108,.264)*_AirScattering.z/scale.x;
  float betaM=.024*_AirScattering.w/scale.y;
  float mu=dot(ray,_WeatherSun),phaseR=.0596831*(1+mu*mu),g=.76;
- float phaseM=.0795775*(1-g*g)/pow(max(.01,1+g*g-2*g*mu),1.5);
- float step=(end-start)/samples;
+ float phaseM=.0795775*(1-g*g)/pow(max(.01,1+g*g-2*g*mu),1.5)*AirSunwardHaze(mu);
+ float step=(end-start)/samples,nearFade=AirNearFade();
  // Broad density fields are coherent through the short column. Sample once at
  // closest approach instead of adding a 3D texture fetch to every march step.
  float closest=clamp(dot(_WeatherCentre,ray),start,end);float3 noiseUp=normalize(ray*closest-_WeatherCentre);
@@ -50,13 +65,15 @@ SplitAirIntegral ScatterAirSplit(float3 ray,float start,float end,int samples,fl
   float top=_WeatherAtmosphere.x*min(1,.98+(variation-1)*.25);
   float2 density=exp(-h/scale)*variation*(1-smoothstep(top*.7,top,h));
   float3 extinction=betaR*density.x+betaM*density.y;
-  float3 source=betaR*density.x*phaseR+betaM*density.y*.9*phaseM;
+  float cloudLight=AirCloudSunlight(p,mu);
+  float3 source=betaR*density.x*phaseR*lerp(.64,1,cloudLight)+betaM*density.y*.9*phaseM*cloudLight;
   // Keep all sample positions fixed. Partition the one straddling segment
   // analytically, so a vanishing cloud cannot change the air quadrature.
-  float frontLength=clamp(split-(start+i*step),0,step);
+  float segmentStart=start+i*step,segmentEnd=segmentStart+step;
+  float cut=clamp(split,segmentStart,segmentEnd);
   float3 litSource=source*AirSunTransmission(up,h,variation)*_WeatherSunColour*20;
-  AccumulateAir(a.front,extinction,litSource,frontLength);
-  AccumulateAir(a.back,extinction,litSource,step-frontLength);
+  AccumulateAir(a.front,extinction,litSource,AirSegmentLength(segmentStart,cut,nearFade));
+  AccumulateAir(a.back,extinction,litSource,AirSegmentLength(cut,segmentEnd,nearFade));
  }
  return a;
 }

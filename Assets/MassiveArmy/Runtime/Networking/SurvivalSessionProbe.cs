@@ -37,7 +37,7 @@ namespace MassiveArmy.Networking {
             public int snapshotFailures,visibleMachines,factoryStepNow,shipStepNow;public string lastSnapshotError,lastSessionStatus;
         }
         Report report=new Report();string path,profile,code;SurvivalNetworkSession session;BattleApp app;
-        [Serializable] sealed class CanonicalDefinition {public int bodyId,terrainSeed;public float radius,terrainHeight,oceanHeight;public double gravitationalParameter;public bool stampTerrain;}
+        [Serializable] sealed class CanonicalDefinition {public int bodyId,terrainSeed,terrainGeneration;public float radius,terrainHeight,oceanHeight;public double gravitationalParameter;public bool stampTerrain;}
         double deadline,phaseStarted;bool connecting,finishing,readyWritten;int phase;FramePose startPose,lastPose;
         SurvivalChat observedChat;double nextChatHello,chatWaitStarted,chatReadySince;bool peerHello,ownHelloAcknowledged;
         double nextProgress;
@@ -92,7 +92,7 @@ namespace MassiveArmy.Networking {
             }
             if(!report.canonicalDefinitionMatches){
                 var supplied=JsonUtility.FromJson<CanonicalDefinition>(session.ProbeWorldDefinition);var actual=session.ClientSimulationDefinition;
-                if(supplied==null||supplied.bodyId!=actual.bodyId||supplied.terrainSeed!=actual.terrainSeed||supplied.radius!=actual.radius||supplied.terrainHeight!=actual.terrainHeight||supplied.oceanHeight!=actual.oceanHeight||supplied.stampTerrain!=actual.stampTerrain||Math.Abs(supplied.gravitationalParameter-actual.gravitationalParameter)>Math.Max(1,Math.Abs(supplied.gravitationalParameter))*1e-12){_ = Finish(false,"Client initialization changed the server's canonical planet definition");return;}report.canonicalDefinitionMatches=true;
+                if(supplied==null||supplied.bodyId!=actual.bodyId||supplied.terrainSeed!=actual.terrainSeed||supplied.terrainGeneration!=actual.terrainGeneration||supplied.radius!=actual.radius||supplied.terrainHeight!=actual.terrainHeight||supplied.oceanHeight!=actual.oceanHeight||supplied.stampTerrain!=actual.stampTerrain||Math.Abs(supplied.gravitationalParameter-actual.gravitationalParameter)>Math.Max(1,Math.Abs(supplied.gravitationalParameter))*1e-12){_ = Finish(false,"Client initialization changed the server's canonical planet definition");return;}report.canonicalDefinitionMatches=true;
             }
             var snapshot=session.Latest;report.body=snapshot.self.pose.body;if(report.separatedRegions&&report.remotePlayerSeen){_ = Finish(false,"A player from a different planet leaked into local interest");return;}if(report.actor==0){report.actor=snapshot.self.id;report.firstTick=snapshot.tick;phaseStarted=Time.realtimeSinceStartupAsDouble;}
             if(report.chatRequired)ObserveChat();

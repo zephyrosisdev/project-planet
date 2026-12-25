@@ -27,7 +27,7 @@ namespace MassiveArmy.Planetary {
             // queued bodies keep legacy haze until their own slice is initialized.
             for(int i=0;i<VisibleBodies;i++){
                 var body=bodies[i];if(body.weather!=null&&!body.weather.physicalAtmosphere)continue;
-                float ratio=body.atmosphereHeight/body.radius;int slot=AirSlot(body);
+                float ratio=body.AtmosphereCeiling/body.radius;int slot=AirSlot(body);
                 if(slot>=0&&airHeights[slot]==ratio)continue;
                 if(slot<0){slot=nextAirSlot++%AirSlices;airBodies[slot]=body;nextAirTide[slot]=0;}
                 airHeights[slot]=ratio;
@@ -36,7 +36,7 @@ namespace MassiveArmy.Planetary {
             }
         }
         void SetAirProperties(MaterialPropertyBlock block,PlanetDefinition body){
-            int slot=AirSlot(body);var settings=body.weather;bool ready=PhysicalAirEnabled&&settings.physicalAtmosphere&&slot>=0&&airHeights[slot]==body.atmosphereHeight/body.radius;
+            int slot=AirSlot(body);var settings=body.weather;bool ready=PhysicalAirEnabled&&settings.physicalAtmosphere&&slot>=0&&airHeights[slot]==body.AtmosphereCeiling/body.radius;
             float pressure=Mathf.Clamp(body.surfacePressure,0,10);
             block.SetVector("_AirScattering",new Vector4(ready?1:0,Math.Max(0,slot),Mathf.Max(0,settings.rayleighStrength)*pressure,Mathf.Max(0,settings.aerosolStrength)*pressure*Mathf.Max(0,settings.haze)/.45f));
             if(slot>=0&&Time.unscaledTimeAsDouble>=nextAirTide[slot]){airTides[slot]=PlanetAtmosphericTides.GravityAxis(world,body);nextAirTide[slot]=Time.unscaledTimeAsDouble+1;}

@@ -29,7 +29,7 @@ float CloudColumn(float3 up,float layer,uint width,int samples){
  [unroll(8)]for(int i=0;i<samples;i++){
   float path=(i+.5)*stride,t=start+path+(path>=first?gap:0);
   float3 samplePoint=p+_WeatherSun*t,radial=normalize(samplePoint);
-  float3 shape=CloudShape(radial);
+  float3 shape=CloudShape(radial,footprint/max(1,_WeatherRadius));
   float halfWidth=abs(dot(radial,_WeatherSun))*stride*.5/max(1e-8,_WeatherAtmosphere.w);
   float layer=WeatherLayer(samplePoint);
   #if defined(WEATHER_POINT_NOISE)

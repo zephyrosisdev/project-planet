@@ -19,7 +19,7 @@ PlanetGoal:2
 PlanetNuclearScorch:2
 PlanetRegionalCosts:1
 PlanetStreaming:1
-PlanetTerrainValidation:1
+PlanetTerrainValidation:4
 PlanetValidationFence:1
 PrefixScan:3
 Rts:24
@@ -27,4 +27,4 @@ Scenery:2
 SwarmNavigation:6
 Trees:1
 ZombieNoise:5
-PlanetDistantBake:1
+PlanetDistantBake:4

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using MassiveArmy.Planetary;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -13,6 +14,211 @@ namespace MassiveArmy.EditorTools
 {
     public static class TerrainLightingValidation
     {
+        sealed class FarmFieldPass : CustomPass
+        {
+            internal Mesh mesh;
+            internal Material material;
+            internal Camera camera;
+            protected override void Execute(CustomPassContext ctx)
+            {
+                if(ctx.hdCamera.camera!=camera)return;
+                CoreUtils.SetRenderTarget(ctx.cmd,ctx.cameraColorBuffer,ctx.cameraDepthBuffer,ClearFlag.None);
+                ctx.cmd.DrawMesh(mesh,Matrix4x4.identity,material,0,0);
+            }
+        }
+
+        public static void ValidateCabinLighting()
+        {
+            const int size=64;
+            var prior=RenderTexture.active;
+            var scene=EditorSceneManager.NewPreviewScene();
+            var cabinMaterial=ColonyPrototypeLibrary.Material("Cabin light fixture");
+            var furnitureMaterial=new Material(Shader.Find("HDRP/Lit"));
+            var profile=ScriptableObject.CreateInstance<VolumeProfile>();
+            var wallMesh=new Mesh();
+            var target=new RenderTexture(size,size,24,RenderTextureFormat.ARGBHalf);
+            var image=new Texture2D(size,size,TextureFormat.RGBAFloat,false,true);
+            GameObject Host(string name){var go=new GameObject(name);SceneManager.MoveGameObjectToScene(go,scene);return go;}
+            try
+            {
+                var camera=Host("Cabin lighting camera").AddComponent<Camera>();camera.enabled=false;camera.scene=scene;camera.farClipPlane=100;
+                var hdCamera=camera.gameObject.AddComponent<HDAdditionalCameraData>();hdCamera.customRenderingSettings=true;
+                hdCamera.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)FrameSettingsField.FPTLForForwardOpaque]=true;
+                hdCamera.renderingPathCustomFrameSettings.SetEnabled(FrameSettingsField.FPTLForForwardOpaque,true);
+                hdCamera.antialiasing=HDAdditionalCameraData.AntialiasingMode.None;
+                var volume=Host("Cabin fixed exposure").AddComponent<Volume>();volume.isGlobal=true;volume.priority=10000;volume.sharedProfile=profile;
+                var exposure=profile.Add<Exposure>();exposure.mode.Override(ExposureMode.Fixed);exposure.fixedExposure.Override(0);
+                profile.Add<Tonemapping>().mode.Override(TonemappingMode.None);
+                profile.Add<VisualEnvironment>().skyType.Override(0);profile.Add<Fog>().enabled.Override(false);
+                var wall=Host("Forward-only cabin wall");
+                wallMesh.vertices=new[]{new Vector3(-6,-6,8),new Vector3(-6,6,8),new Vector3(6,6,8),new Vector3(6,-6,8)};
+                wallMesh.colors=Enumerable.Repeat(Color.white,4).ToArray();wallMesh.triangles=new[]{0,1,2,0,2,3};wallMesh.RecalculateNormals();
+                wall.AddComponent<MeshFilter>().sharedMesh=wallMesh;
+                wall.AddComponent<MeshRenderer>().sharedMaterial=cabinMaterial;
+                cabinMaterial.SetFloat("_OpaqueVertexAlpha",1);
+                var furniture=GameObject.CreatePrimitive(PrimitiveType.Cube);SceneManager.MoveGameObjectToScene(furniture,scene);
+                furniture.transform.position=new Vector3(.75f,0,4);furniture.transform.localScale=new Vector3(.5f,1,.5f);
+                var furnitureRenderer=furniture.GetComponent<MeshRenderer>();furnitureRenderer.sharedMaterial=furnitureMaterial;furnitureRenderer.shadowCastingMode=ShadowCastingMode.Off;
+                var lamp=Host("Cabin point light").AddComponent<Light>();lamp.type=LightType.Point;lamp.range=2.5f;lamp.transform.position=new Vector3(0,0,7);
+                lamp.gameObject.AddComponent<HDAdditionalLightData>().SetIntensity(1200,LightUnit.Lumen);
+                target.Create();
+                float ReadWall(){
+                    var request=new RenderPipeline.StandardRequest{destination=target};
+                    RenderPipeline.SubmitRenderRequest(camera,request);RenderPipeline.SubmitRenderRequest(camera,request);
+                    RenderTexture.active=target;image.ReadPixels(new Rect(0,0,size,size),0,0);image.Apply();
+                    return image.GetPixel(size/2,size/2).grayscale;
+                }
+                float tiled=ReadWall();
+                cabinMaterial.EnableKeyword("COLONY_CLUSTERED_LIGHTS");
+                float clustered=ReadWall();
+                furniture.SetActive(false);
+                float withoutFurniture=ReadWall();
+                lamp.enabled=false;
+                float unlit=ReadWall();
+                if(!(clustered>unlit+.02f&&Mathf.Abs(clustered-withoutFurniture)<.005f))
+                    throw new InvalidOperationException($"The cabin light must reach the wall independently of furniture depth. Tiled {tiled:F4}, clustered {clustered:F4}, empty {withoutFurniture:F4}, unlit {unlit:F4}");
+                Debug.Log($"Cabin lighting PASS. Tiled {tiled:F4}, clustered {clustered:F4}, empty {withoutFurniture:F4}, unlit {unlit:F4}.");
+            }
+            finally
+            {
+                RenderTexture.active=prior;
+                EditorSceneManager.ClosePreviewScene(scene);
+                foreach(var obj in new UnityEngine.Object[]{cabinMaterial,furnitureMaterial,profile,wallMesh,target,image})UnityEngine.Object.DestroyImmediate(obj);
+            }
+        }
+
+        // Daylight outdoor fixture built with the game's own planet sun, at the game's camera range.
+        public static void ValidateOutdoorLighting()
+        {
+            const int width=640,height=360;
+            const string folder="TestResults/Planetary/Lighting";
+            Directory.CreateDirectory(folder);
+            var scene=EditorSceneManager.NewPreviewScene();
+            var material=ColonyPrototypeLibrary.Material("Outdoor lighting fixture");
+            var solid=new ModularGeometry();solid.Box(Vector3.zero,Vector3.one,new Color(.55f,.55f,.55f,0));
+            var mesh=solid.Build("Outdoor lighting box");
+            var target=new RenderTexture(width,height,24,RenderTextureFormat.ARGB32);
+            var image=new Texture2D(width,height,TextureFormat.RGBA32,false);
+            var prior=RenderTexture.active;
+            PlanetLighting lighting=null;
+            bool shadowSetting=PlayerPrefs.GetInt("Army.Shadows",1)!=0;PlanetLighting.ShadowsEnabled=true;
+            GameObject Host(string name){var go=new GameObject(name);SceneManager.MoveGameObjectToScene(go,scene);return go;}
+            MeshRenderer Box(Vector3 position,Vector3 scale){
+                var go=Host("Box");go.transform.position=position;go.transform.localScale=scale;go.AddComponent<MeshFilter>().sharedMesh=mesh;
+                var renderer=go.AddComponent<MeshRenderer>();renderer.sharedMaterial=material;renderer.shadowCastingMode=ShadowCastingMode.Off;return renderer;
+            }
+            try
+            {
+                var camera=Host("Outdoor camera").AddComponent<Camera>();camera.enabled=false;camera.scene=scene;camera.targetTexture=target;
+                camera.fieldOfView=60;camera.nearClipPlane=.05f;camera.farClipPlane=1000000;
+                camera.transform.position=new Vector3(-13,7,-13);camera.transform.LookAt(new Vector3(0,1,3));
+                lighting=new PlanetLighting(camera,Host("Outdoor lighting").transform,Vector3.up);
+                // Sun behind the camera and to the right: shadows fall left and away, side faces go unlit.
+                lighting.Sun.transform.rotation=Quaternion.LookRotation(new Vector3(-.65f,-.55f,.2f),Vector3.up);
+                Box(new Vector3(0,-.5f,0),new Vector3(200,1,200));
+                var casters=new[]{Box(new Vector3(3,3,4),new Vector3(4,6,4)),Box(new Vector3(-4,2,0),new Vector3(.4f,4,.4f))};
+                target.Create();
+                Color32[] Capture(string name){
+                    lighting.UpdateGroundNight(Vector3.up,0);
+                    var request=new RenderPipeline.StandardRequest{destination=target};
+                    for(int i=0;i<3;i++)RenderPipeline.SubmitRenderRequest(camera,request);
+                    RenderTexture.active=target;image.ReadPixels(new Rect(0,0,width,height),0,0);image.Apply();
+                    File.WriteAllBytes(Path.Combine(folder,name+".png"),image.EncodeToPNG());
+                    return image.GetPixels32();
+                }
+                var open=Capture("outdoor-no-casters");
+                foreach(var caster in casters)caster.shadowCastingMode=ShadowCastingMode.On;
+                var shadowed=Capture("outdoor-shadows");
+                int changed=0,crushed=0;
+                for(int i=0;i<open.Length;i++){
+                    if(open[i].r-shadowed[i].r>12)changed++;
+                    if(shadowed[i].r<8&&shadowed[i].g<8&&shadowed[i].b<8)crushed++;
+                }
+                Debug.Log($"Outdoor lighting: shadowed pixels {changed}, black pixels {crushed}, total {open.Length}.");
+                if(changed<1500||crushed>200)throw new InvalidOperationException($"Outdoor shadows or ambient fill missing. Shadowed {changed}, black {crushed}");
+                // Night uses its own shadowed light; the same casters must still ground the scene.
+                lighting.Sun.transform.rotation=Quaternion.LookRotation(new Vector3(-.65f,.55f,.2f),Vector3.up);
+                var nightShadowed=Capture("outdoor-night-shadows");
+                foreach(var caster in casters)caster.shadowCastingMode=ShadowCastingMode.Off;
+                var nightOpen=Capture("outdoor-night-no-casters");
+                foreach(var caster in casters)caster.shadowCastingMode=ShadowCastingMode.On;
+                int nightChanged=0;for(int i=0;i<nightOpen.Length;i++)if(nightOpen[i].b-nightShadowed[i].b>3)nightChanged++;
+                Debug.Log($"Outdoor night: shadowed pixels {nightChanged}.");
+                if(nightChanged<300)throw new InvalidOperationException($"Night shadows missing. Shadowed {nightChanged}");
+                lighting.Sun.transform.rotation=Quaternion.LookRotation(new Vector3(-.65f,-.55f,.2f),Vector3.up);
+                PlanetLighting.ShadowsEnabled=false;
+                var disabled=Capture("outdoor-shadows-off");
+                int remaining=0;for(int i=0;i<open.Length;i++)if(open[i].r-disabled[i].r>12)remaining++;
+                if(remaining>changed/10)throw new InvalidOperationException($"The shadow setting did not remove cast shadows. Remaining {remaining}");
+                // The fixture cannot stream a planet, so compile the terrain's lit pass directly.
+                var terrain=ShaderUtil.GetShaderData(Resources.Load<Shader>("MassiveArmy/PlanetTerrain")).GetSubshader(0).GetPass(0);
+                var compiled=terrain.CompileVariant(UnityEditor.Rendering.ShaderType.Fragment,new[]{"PLANET_STREAMED","PLANET_SURFACE_TEXTURES","DIRECTIONAL_SHADOW_MEDIUM","USE_FPTL_LIGHTLIST"},UnityEditor.Rendering.ShaderCompilerPlatform.D3D,BuildTarget.StandaloneWindows64);
+                if(!compiled.Success)throw new InvalidOperationException("Terrain shader failed to compile: "+string.Join("; ",compiled.Messages.Select(message=>message.message)));
+                Debug.Log("Outdoor lighting PASS.");
+            }
+            finally
+            {
+                RenderTexture.active=prior;
+                lighting?.Dispose();PlanetLighting.ShadowsEnabled=shadowSetting;
+                EditorSceneManager.ClosePreviewScene(scene);
+                foreach(var obj in new UnityEngine.Object[]{material,mesh,target,image})UnityEngine.Object.DestroyImmediate(obj);
+            }
+        }
+
+        internal static void ValidateFarmFields()
+        {
+            const int size=64;
+            var scene=EditorSceneManager.NewPreviewScene();
+            var prior=RenderTexture.active;
+            var material=new Material(Resources.Load<Shader>("MassiveArmy/SurvivalFarmFields"));
+            var mesh=new Mesh();
+            var target=new RenderTexture(size,size,24,RenderTextureFormat.ARGBHalf);
+            var image=new Texture2D(size,size,TextureFormat.RGBAFloat,false,true);
+            var profile=ScriptableObject.CreateInstance<VolumeProfile>();
+            GameObject Host(string name){var go=new GameObject(name);SceneManager.MoveGameObjectToScene(go,scene);return go;}
+            try
+            {
+                var camera=Host("Farm field lighting camera").AddComponent<Camera>();camera.enabled=false;camera.scene=scene;
+                camera.transform.SetPositionAndRotation(new Vector3(0,6,-3),Quaternion.Euler(63.4f,0,0));
+                var hdCamera=camera.gameObject.AddComponent<HDAdditionalCameraData>();hdCamera.clearColorMode=HDAdditionalCameraData.ClearColorMode.Color;
+                hdCamera.backgroundColorHDR=Color.black;hdCamera.antialiasing=HDAdditionalCameraData.AntialiasingMode.None;
+                var volume=Host("Fixed exposure").AddComponent<Volume>();volume.isGlobal=true;volume.priority=10000;volume.sharedProfile=profile;
+                var exposure=profile.Add<Exposure>();exposure.mode.Override(ExposureMode.Fixed);exposure.fixedExposure.Override(0);
+                profile.Add<Tonemapping>().mode.Override(TonemappingMode.None);
+                profile.Add<VisualEnvironment>().skyType.Override(0);profile.Add<Fog>().enabled.Override(false);
+                mesh.vertices=new[]{new Vector3(-6,0,-6),new Vector3(-6,0,6),new Vector3(6,0,6),new Vector3(6,0,-6)};
+                mesh.SetUVs(0,new List<Vector4>{new Vector4(0,0,0,4),new Vector4(0,12,0,4),new Vector4(12,12,0,4),new Vector4(12,0,0,4)});
+                mesh.triangles=new[]{0,1,2,0,2,3};mesh.RecalculateNormals();
+                var pass=Host("Procedural field draw").AddComponent<CustomPassVolume>();pass.isGlobal=true;pass.injectionPoint=CustomPassInjectionPoint.BeforeTransparent;
+                pass.customPasses.Add(new FarmFieldPass{mesh=mesh,material=material,camera=camera});
+                var sun=Host("Field sun").AddComponent<Light>();sun.type=LightType.Directional;sun.transform.rotation=Quaternion.Euler(90,0,0);
+                var light=sun.gameObject.AddComponent<HDAdditionalLightData>();light.SetIntensity(4,LightUnit.Lux);
+                target.Create();
+                float RenderField(){
+                    var request=new RenderPipeline.StandardRequest{destination=target};
+                    RenderPipeline.SubmitRenderRequest(camera,request);RenderPipeline.SubmitRenderRequest(camera,request);
+                    RenderTexture.active=target;image.ReadPixels(new Rect(0,0,size,size),0,0);image.Apply();
+                    var pixel=image.GetPixel(size/2,size/2);
+                    if(pixel.r>.8f&&pixel.b>.8f&&pixel.g<.2f)throw new InvalidOperationException("Farm field rendered shader-error magenta");
+                    return pixel.grayscale;
+                }
+                float day=RenderField();
+                light.SetIntensity(.08f,LightUnit.Lux);sun.color=new Color(.47f,.64f,1);
+                float night=RenderField();
+                sun.enabled=false;
+                float unlit=RenderField();
+                if(!(day>.02f&&night<day*.2f&&night>unlit+.0005f))
+                    throw new InvalidOperationException($"Farm fields must respond to night lighting. Day {day:F4}, night {night:F4}, unlit {unlit:F4}");
+                Debug.Log($"Farm field lighting PASS. Day {day:F4}, night {night:F4}, unlit {unlit:F4}.");
+            }
+            finally
+            {
+                RenderTexture.active=prior;
+                EditorSceneManager.ClosePreviewScene(scene);
+                foreach(var obj in new UnityEngine.Object[]{material,mesh,target,image,profile})UnityEngine.Object.DestroyImmediate(obj);
+            }
+        }
+
         [Serializable] sealed class Report { public string status="PASS",error;public string[] checks;public float rotationDifference,intensityDifference,colourDifference,shadowDifference; }
         public static void Batch(){Run();var result=File.ReadAllText("TestResults/terrain-scene-lighting-validation.json");EditorApplication.Exit(result.Contains("\"status\": \"PASS\"")?0:1);}
         [MenuItem("Massive Army/Art/Validate Terrain Scene Lighting")]

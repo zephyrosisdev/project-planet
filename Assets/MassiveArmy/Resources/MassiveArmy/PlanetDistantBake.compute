@@ -1,13 +1,111 @@
 #pragma kernel Bake
+#pragma kernel BakeColour
+#pragma kernel BakeGlobe
+#pragma kernel BakeGlobeColour
 #pragma multi_compile _ PLANET_TERRAIN_EDITS PLANET_SINGLE_CRATER
 #define PLANET_SPECIALIZE_TERRAIN 1
 #include "PlanetSurface.hlsl"
 RWTexture2DArray<float4> _PreviewSurface;
+RWTexture2DArray<float4> _PreviewColour;
+RWTexture2D<float4> _GlobeSurface,_GlobeColour;
+uint _GlobeWidth;
 uint _PreviewResolution;
+uint _ColourResolution,_ColourRowOffset;
+uint _ColourTileExtent;
+float4 _ColourTile;
+float3 PreviewDirection(uint3 id,uint resolution){
+ float2 uv=((float2(id.xy)-.5)/resolution)*2-1;
+ return PlanetDirection(id.z,uv);
+}
+float4 PreviewSurface(float3 d,float stepSize){
+ float h=PlanetHeight(d);
+ float3 tangent=normalize(cross(abs(d.y)>.95?float3(1,0,0):float3(0,1,0),d));
+ float3 bitangent=cross(d,tangent);
+ float east=PlanetHeight(normalize(d+tangent*stepSize))-PlanetHeight(normalize(d-tangent*stepSize));
+ float north=PlanetHeight(normalize(d+bitangent*stepSize))-PlanetHeight(normalize(d-bitangent*stepSize));
+ float3 normal=h<_PlanetOcean?d:normalize(d-(east*tangent+north*bitangent)/(2*stepSize*max(1,_PlanetRadius+h)));
+ return float4(normal,h);
+}
 [numthreads(8,8,1)]void Bake(uint3 id:SV_DispatchThreadID){
  uint extent=_PreviewResolution+2;if(id.x>=extent||id.y>=extent||id.z>=6)return;
- // One gutter texel samples the continuation of the sphere, avoiding cube-face filter cracks.
- float2 uv=((float2(id.xy)-.5)/_PreviewResolution)*2-1;
- float3 d=PlanetDirection(id.z,uv);float h=PlanetHeight(d);
- float3 normal=h<_PlanetOcean?d:PlanetSurfaceNormal(d,h);_PreviewSurface[id]=float4(normal,h);
+ // One gutter texel samples the continuation of the sphere.
+ _PreviewSurface[id]=PreviewSurface(PreviewDirection(id,_PreviewResolution),.65/_PreviewResolution);
+}
+float3 GlobeDirection(uint2 id,uint width){
+ float2 angles=((id+.5)/float2(width,width/2)-.5)*float2(6.283185307,3.141592654);
+ float sl,cl,sp,cp;sincos(angles.x,sl,cl);sincos(angles.y,sp,cp);
+ return float3(cp*cl,sp,cp*sl);
+}
+[numthreads(8,8,1)]void BakeGlobe(uint3 id:SV_DispatchThreadID){
+ if(id.x>=_GlobeWidth||id.y>=_GlobeWidth/2)return;
+ _GlobeSurface[id.xy]=PreviewSurface(GlobeDirection(id.xy,_GlobeWidth),3.1/_GlobeWidth);
+}
+float4 SatelliteColour(float3 d){
+ float h=PlanetHeight(d);
+ float3 p=d*53+float3(_PlanetSeed,_PlanetSeed*.37,-_PlanetSeed*.61);
+ float patch=PlanetNoise3(p),grain=PlanetNoise3(p*3.16+41);
+ float fine=PlanetNoise3(p*min(8,_ColourResolution/64.0)+73);
+ float detail=0;
+ if(_ColourResolution>=2048)detail=(PlanetNoise3(p*16.3+107)-.5)*.20+(PlanetNoise3(p*28.2-47)-.5)*.13;
+ if(_ColourResolution>=4096)detail+=(PlanetNoise3(p*41.1+59)-.5)*.24;
+ if(_ColourResolution>=8192)detail+=(PlanetNoise3(p*68.2-107)-.5)*.16;
+ if(_ColourResolution>=16384)detail+=(PlanetNoise3(p*105.3+121)-.5)*.12+(PlanetNoise3(p*137.5-143)-.5)*.09;
+ if(_PlanetAirless!=0){
+  float3 dust=PlanetRegolith(d,h,_PlanetSeed,_PlanetHeight);
+  return float4(dust*(.78+.32*grain+.12*fine+detail),1);
+ }
+ if(h<_PlanetOcean){
+  float depth=smoothstep(0,max(10,abs(_PlanetHeight)*.16),_PlanetOcean-h);
+  float3 shelf=lerp(float3(.030,.19,.23),float3(.015,.12,.19),patch);
+  float3 blue=lerp(shelf,float3(.008,.027,.071),depth);
+  float freeze=smoothstep(.9,.985,abs(d.y)+(patch-.5)*.12+(fine-.5)*.027);
+  return float4(lerp(blue,float3(.63,.76,.81),freeze*.92),0);
+ }
+ float2 climate=PlanetClimate(PlanetMacroBiomeDirection(d,_PlanetSeed));
+ if(_PlanetPlateTerrain>=10)climate.y=PlanetContourMoisture(climate.y,d,h,_PlanetHeight,_PlanetSeed);
+ climate.y=saturate(climate.y+(patch-.5)*.19+(grain-.5)*.085);
+ float dry=1-smoothstep(.34,.42,climate.y),forest=smoothstep(.53,.67,climate.y);
+ float elevation=max(0,h-_PlanetOcean)/max(100,abs(_PlanetHeight));
+ float rock=smoothstep(.28,.86,elevation+(grain-.5)*.24);
+ float stampRelief=0,stampShade=0;
+ if(_PlanetUseStamps!=0&&_PlanetPlateTerrain>=8){
+  float continent=PlanetContinentalRelief(d,_PlanetSeed)*_PlanetHeight;
+  stampRelief=smoothstep(.035,.55,(h-continent)/max(1,abs(_PlanetHeight)));
+  // Paint exposed stamp flanks and creases from the same heights used by the
+  // geometry. Extra height queries are confined to high-resolution ranges.
+  [branch]if(_ColourResolution>=2048&&stampRelief>.02){
+   float3 tangent=normalize(cross(abs(d.y)>.95?float3(1,0,0):float3(0,1,0),d));
+   float3 across=normalize(tangent+cross(d,tangent));
+   float stepSize=3.0/_ColourResolution;
+   float a=PlanetHeight(normalize(d+across*stepSize)),b=PlanetHeight(normalize(d-across*stepSize));
+   float grade=abs(a-b)/max(1,2*stepSize*_PlanetRadius);
+   float crest=(2*h-a-b)/max(1,abs(_PlanetHeight)*.035);
+   rock=max(rock,stampRelief*smoothstep(.025,.32,grade));
+   stampShade=stampRelief*(.24*clamp(crest,-1,1)+.16*(fine-.5));
+  }
+ }
+ float snow=PlanetSnowCoverage(d,climate.x,h-_PlanetOcean,_PlanetHeight,grain-.5+(fine-.5)*.5);
+ float3 grass=lerp(float3(.12,.18,.055),float3(.22,.25,.082),patch);
+ float3 trees=lerp(float3(.028,.077,.028),float3(.066,.13,.039),grain);
+ float3 sand=lerp(float3(.32,.19,.087),float3(.54,.36,.19),patch);
+ float3 colour=lerp(lerp(grass,trees,forest),sand,dry);
+ colour=lerp(colour,float3(.29,.25,.205),rock*.86);
+ colour=lerp(colour,float3(.73,.81,.83),snow*.94);
+ float variation=(patch-.5)*.24+(grain-.5)*.27+(fine-.5)*(.20+.22*stampRelief)+detail+stampShade;
+ return float4(colour*(1+variation),1);
+}
+[numthreads(8,8,1)]void BakeColour(uint3 id:SV_DispatchThreadID){
+ if(_ColourTileExtent!=0){
+  if(any(id.xy>=_ColourTileExtent))return;
+  uint3 sampleId=uint3(id.xy+(uint2)_ColourTile.xy,(uint)_ColourTile.z);
+  _PreviewColour[uint3(id.xy,(uint)_ColourTile.w)]=SatelliteColour(PreviewDirection(sampleId,_ColourResolution));
+  return;
+ }
+ id.y+=_ColourRowOffset;
+ uint extent=_ColourResolution+2;if(id.x>=extent||id.y>=extent||id.z>=6)return;
+ _PreviewColour[id]=SatelliteColour(PreviewDirection(id,_ColourResolution));
+}
+[numthreads(8,8,1)]void BakeGlobeColour(uint3 id:SV_DispatchThreadID){
+ if(id.x>=_GlobeWidth||id.y>=_GlobeWidth/2)return;
+ _GlobeColour[id.xy]=SatelliteColour(GlobeDirection(id.xy,_GlobeWidth));
 }

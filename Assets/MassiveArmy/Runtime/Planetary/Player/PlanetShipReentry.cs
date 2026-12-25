@@ -25,7 +25,7 @@ namespace MassiveArmy.Planetary {
             if(model!=null&&instrumentPlanet>=0){int index=model.Nodes[instrumentPlanet].planet;if(index>=0&&index<world.SystemRuntime.Bodies.Length)body=world.SystemRuntime.Bodies[index];}
             if(Time.unscaledTimeAsDouble>=nextReentryTide){reentryGravity=PlanetAtmosphericTides.GravityAxis(world,body);nextReentryTide=Time.unscaledTimeAsDouble+1;}
             var sun=world.LightingForValidation?.Sun;float tide=PlanetAtmosphericTides.Multiplier(body.weather,radial.Float.normalized,sun!=null?-sun.transform.forward:Vector3.up,reentryGravity);
-            reentry.Advance(VehicleMotor.LocalStepDuration(elapsed),body.hasAtmosphere,body.surfacePressure,body.atmosphereHeight,radial.Magnitude-body.radius,CruiseActive?0:velocity.Magnitude,tide);
+            reentry.Advance(VehicleMotor.LocalStepDuration(elapsed),body.hasAtmosphere,body.surfacePressure,body.AtmosphereCeiling,radial.Magnitude-body.radius,CruiseActive?0:velocity.Magnitude,tide);
         }
         void PresentReentry(){
             if(reentryViewFrame==Time.frameCount)return;reentryViewFrame=Time.frameCount;

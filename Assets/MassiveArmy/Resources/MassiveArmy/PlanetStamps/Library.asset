@@ -73,3 +73,23 @@ MonoBehaviour:
     heightGain: 1
     footprint: 1.5
     heightOffset: 0
+  - name: mountain06
+    sourceAsset: Assets/TerrainSampleAssets/TerrainBrushes/Heightmaps/mountain06.tif
+    heightGain: 1
+    footprint: 1.5
+    heightOffset: 0
+  - name: ridge05
+    sourceAsset: Assets/TerrainSampleAssets/TerrainBrushes/Heightmaps/ridge05.tif
+    heightGain: 1
+    footprint: 1.5
+    heightOffset: 0
+  - name: volcano01
+    sourceAsset: Assets/TerrainSampleAssets/TerrainBrushes/Heightmaps/Volcano01_Heightmap.tif
+    heightGain: 1
+    footprint: 1.4
+    heightOffset: 0
+  - name: volcano02
+    sourceAsset: Assets/TerrainSampleAssets/TerrainBrushes/Heightmaps/Volcano02_Heightmap.tif
+    heightGain: 1
+    footprint: 1.4
+    heightOffset: 0

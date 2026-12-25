@@ -23,17 +23,55 @@ namespace MassiveArmy.Planetary
         public static float BaseHeight(PlanetDefinition d,Vector3 direction){
             if(d.terrainHeight==0)return 0;
             var p=direction.normalized;
-            return BaseHeight(p,d.terrainSeed,d.radius,d.terrainHeight,d.stampTerrain&&d.radius>=20000?PlanetStampLibrary.Shared.Terrain(p,d):(Vector2?)null);
+            return BaseHeight(p,d.terrainSeed,d.radius,d.terrainHeight,PlanetStampLibrary.UsesTerrainField(d)?PlanetStampLibrary.Shared.Terrain(p,d):(Vector2?)null,d.terrainGeneration,d.AirlessTerrain);
         }
-        internal static float BaseHeight(Vector3 p,int seed,float radius,float height,Vector2? stamp){
+        internal static float BaseHeight(Vector3 p,int seed,float radius,float height,Vector2? stamp,int terrainGeneration,bool airless=false){
             float s=(seed%1009)*.017f;
+            if(airless)return height*(ContinentalRelief(p,s)*.35f+(stamp?.x??0));
+            if(terrainGeneration>=PlanetDefinition.ContinentalTerrainVersion)
+                return height*(ContinentalRelief(p,s)+(stamp?.x??0)*1.42f);
             float continent=Mathf.Sin(p.x*8+s)*Mathf.Sin(p.y*7-s)*Mathf.Cos(p.z*9+s);
             if(radius<20000)return height*(continent*.65f+Mathf.Sin(p.x*19+p.y*13+p.z*17+s)*.2f);
-            if(stamp.HasValue){var terrain=stamp.Value;return height*(continent*.30f-.06f+terrain.x*(.02f+terrain.y*.70f));}
+            if(stamp.HasValue){
+                var terrain=stamp.Value;
+                if(terrainGeneration>=PlanetDefinition.StampOnlyTerrainVersion)
+                    return height*(continent*.30f-.06f+terrain.x*1.42f);
+                if(terrainGeneration>=PlanetDefinition.AuthoredStampTerrainVersion){
+                    float foothills=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.06f,.55f,terrain.x));
+                    float detail=foothills>0?RangeRelief(p,terrain.y,radius,s)*(.65f*foothills):0;
+                    float stampStrength=terrainGeneration>=PlanetDefinition.FoothillStartTerrainVersion?1.42f:.94f;
+                    return height*(continent*.30f-.06f+terrain.y*.16f+terrain.x*stampStrength+detail);
+                }
+                if(terrainGeneration>=PlanetDefinition.ProceduralRangeTerrainVersion)
+                    return height*(continent*.30f-.06f+RangeRelief(p,terrain.y,radius,s)+terrain.x*.55f);
+                float relief=terrain.x*(.02f+terrain.y*.70f);
+                if(terrainGeneration>=PlanetDefinition.FirstPlateTerrainVersion){
+                    float regional=radius>PlanetDefinition.TargetRadius
+                        ?Mathf.Clamp01(Mathf.Sin(Vector3.Dot(p,new Vector3(.63f,1,-.24f))*(radius/6500)+s)*
+                                       Mathf.Sin(Vector3.Dot(p,new Vector3(-.4f,.35f,1))*(radius/9000)-s)*2-1)*.30f
+                        :0;
+                    relief=terrain.y*.15f+terrain.x*(.025f+Mathf.Max(terrain.y*.97f,regional));
+                }
+                return height*(continent*.30f-.06f+relief);
+            }
             float mountain=AnalyticMountainWeight(p,s);
             float ridge=Mathf.Sin((p.x+p.y*.63f+p.z*.37f)*(radius/1400)+s+continent*2);ridge=1-ridge*ridge;
             float hill=Mathf.Sin((p.x*.31f-p.y*.8f+p.z)*(radius/700)+s);
             return height*(continent*.30f-.06f+mountain*ridge*ridge*.60f+(1-mountain)*hill*.008f);
+        }
+        internal static float ContinentalRelief(Vector3 p,float seed){
+            var offset=new Vector3(seed,seed*.37f,-seed*.61f);
+            var q=p*2.25f+offset;
+            return (PlanetClimate.Noise(q)-.54f)*1.05f+(PlanetClimate.Noise(p*6.5f+offset+Vector3.one*17)-.5f)*.26f+
+                (PlanetClimate.Noise(p*21+offset-Vector3.one*13)-.5f)*.075f;
+        }
+        static float RangeRelief(Vector3 direction,float belt,float radius,float seed){
+            float uplift=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.13f,.74f,belt));
+            if(uplift<=0)return 0;
+            var p=direction*(radius/9500)+new Vector3(seed,seed*.37f,-seed*.61f);
+            float bend=PlanetClimate.Noise(p*.22f+Vector3.one*19);
+            float ridge=1-Mathf.Abs(2*PlanetClimate.Noise(p+(bend-.5f)*new Vector3(.8f,-.55f,1.1f))-1);
+            return uplift*(.15f+ridge*ridge*ridge*(.44f+.62f*bend));
         }
         public static float ReliefCurvature(PlanetDefinition d)=>d.radius>=20000?Mathf.Abs(d.terrainHeight)*(.0000018f):80*Mathf.Abs(d.terrainHeight)/Mathf.Max(1,d.radius*d.radius);
         public void PrepareStartingAreas(Vector3 a,Vector3 b){plateauCount=2;for(int i=0;i<2;i++){var d=(i==0?a:b).normalized;plateaus[i]=new Vector4(d.x,d.y,d.z,Mathf.Max(definition.oceanHeight+35,BaseHeight(definition,d)));}Changed();}
