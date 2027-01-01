@@ -27,13 +27,17 @@ namespace MassiveArmy.Planetary
         readonly VolumeProfile shadowProfile;
         GameObject companionObject;Light companion;
         Light nightLight;
+        /// <summary>0 in daylight, 1 on the dark side near the ground.</summary>
+        internal static float Night;
         HDAdditionalLightData nightData;
         bool usingNightShadows;
+        /// <summary>How much starlight reaches the ship: none in the middle of a wormhole, where one star gives way to another.</summary>
+        internal float Starlight=1;
         internal void SetCompanion(Vector3 direction,Color colour,float relativePower){
             if(companion==null&&relativePower<=.001f)return;
             if(companion==null){companionObject=new GameObject("Binary companion starlight");companionObject.transform.SetParent(Sun.transform.parent,false);companion=companionObject.AddComponent<Light>();companion.type=LightType.Directional;companion.shadows=LightShadows.None;companionObject.AddComponent<HDAdditionalLightData>();}
             companion.enabled=relativePower>.001f;companion.transform.rotation=Quaternion.LookRotation(-direction,Vector3.up);companion.color=Color.Lerp(Color.white,colour,.25f);
-            companion.GetComponent<HDAdditionalLightData>().SetIntensity(Mathf.Max(0,Sun.intensity*relativePower),LightUnit.Lux);
+            companion.GetComponent<HDAdditionalLightData>().SetIntensity(Mathf.Max(0,Sun.intensity*relativePower*Starlight),LightUnit.Lux);
         }
         public PlanetLighting(Camera camera,Transform parent,Vector3 home)
         {
@@ -92,6 +96,8 @@ namespace MassiveArmy.Planetary
             Shader.SetGlobalVector("_PlanetSkyUp",up);
             float night=(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.19f,-.025f,elevation)))*
                 (1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(4500,18000,(float)altitude)));
+            Night=night;
+            if(sunData!=null)sunData.lightDimmer=savedDimmer*(1-night)*Starlight;
             if(nightLight==null&&night>.001f)
             {
                 var lightObject=new GameObject("Night sky illumination");
@@ -103,7 +109,7 @@ namespace MassiveArmy.Planetary
                 nightData.SetShadowResolution(1024);
                 nightData.normalBias=.13f;
                 nightData.shadowDimmer=.72f;
-                nightData.SetIntensity(Mathf.Clamp(settings.sunLux*.036f,0,1800),LightUnit.Lux);
+                nightData.SetIntensity(Mathf.Clamp(settings.sunLux*.018f,0,900),LightUnit.Lux);
             }
             if(nightLight==null)return;
             nightLight.enabled=night>.001f;
@@ -115,13 +121,12 @@ namespace MassiveArmy.Planetary
                 nightLight.transform.rotation=Quaternion.FromToRotation(Vector3.forward,-direction);
                 nightData.lightDimmer=night;
             }
-            if(sunData!=null)sunData.lightDimmer=savedDimmer*(1-night);
             if(nightShadows)Sun.shadows=LightShadows.None;
             else if(usingNightShadows)Sun.shadows=LightShadows.Soft;
             usingNightShadows=nightShadows;
         }
         public void Dispose(){
-            Shader.SetGlobalVector("_PlanetSkyAmbient",Vector4.zero);
+            Night=0;Shader.SetGlobalVector("_PlanetSkyAmbient",Vector4.zero);
             ArmyLifetime.Destroy(shadowObject);ArmyLifetime.Destroy(shadowProfile);
             if(sunData!=null)sunData.lightDimmer=savedDimmer;
             if(nightLight!=null)ArmyLifetime.Destroy(nightLight.gameObject);

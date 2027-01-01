@@ -74,7 +74,7 @@ namespace MassiveArmy.Planetary
             Check((arcTravel-frameTravel).Magnitude<1000,"3D trajectory remains attached to its moving reference frame between forecast uploads");
             Check(world.View.transform.position.magnitude<1e-6,"Moving-body flight keeps the camera at render origin");
             hudTarget=new RenderTexture(1440,900,0,RenderTextureFormat.ARGB32);hudTarget.Create();ship.SetPilotRenderTarget(hudTarget);captureHud=true;for(int i=0;i<8;i++)yield return null;Capture("binary-stars",false);ship.SetPilotRenderTarget(null);captureHud=false;
-            var sky=runtime.SkyForValidation;int refreshes=sky.RefreshCount;Check(sky.StarCount==report.stars+1,"Sky renderer represents the generated stars and black hole exactly once");
+            var sky=runtime.SkyForValidation;int refreshes=sky.RefreshCount;Check(sky.StarCount==report.stars+1+galaxy.HoleNodes.Length+galaxy.MouthNodes.Length+galaxy.WhiteNodes.Length,"Sky renderer represents the generated stars and black hole exactly once");
             var backdrop=sky.BackdropForValidation;
             Check(backdrop.StarCount==30000,"Thirty thousand decorative stars do not expand the gravity or travel catalogue");
             Check(backdrop.Ready&&backdrop.BakeCount==1,"Fixed galaxy-space nebula density produces the first view");

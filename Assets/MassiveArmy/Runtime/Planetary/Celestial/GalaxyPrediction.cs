@@ -42,9 +42,9 @@ namespace MassiveArmy.Planetary
                 pendingFrame=pendingPrimary;
                 if(model.Nodes[pendingPrimary].kind==CelestialKind.Star&&model.Nodes[pendingSecond].kind==CelestialKind.Star&&model.Nodes[pendingPrimary].parent==model.Nodes[pendingSecond].parent)pendingFrame=model.Nodes[pendingPrimary].parent;
                 var primary=model.Nodes[pendingPrimary];var rel=here-states[pendingPrimary].position;var vel=pose.linearVelocity+states[reference].velocity-states[pendingPrimary].velocity;
-                var osculating=PlanetOrbit.Calculate(rel,vel,primary.mu);double horizon=osculating.Valid&&osculating.Bound?osculating.Period:Math.Max(300,rel.Magnitude/Math.Max(1,vel.Magnitude)*2);
+                var osculating=PlanetOrbit.Calculate(rel,vel,primary.EffectiveMu(rel.Magnitude));double horizon=osculating.Valid&&osculating.Bound?osculating.Period:Math.Max(300,rel.Magnitude/Math.Max(1,vel.Magnitude)*2);
                 pendingBound=osculating.Valid&&osculating.Bound;orbitPeriod=pendingBound?osculating.Period:double.PositiveInfinity;
-                if(pendingHold.enabled&&pendingHold.node>=0){var held=model.Nodes[pendingHold.node];horizon=orbitPeriod=2*Math.PI*Math.Sqrt(pendingHold.radius*pendingHold.radius*pendingHold.radius/held.mu);pendingBound=true;}
+                if(pendingHold.enabled&&pendingHold.node>=0){var held=model.Nodes[pendingHold.node];horizon=orbitPeriod=2*Math.PI*Math.Sqrt(pendingHold.radius*pendingHold.radius*pendingHold.radius/held.EffectiveMu(pendingHold.radius));pendingBound=true;}
                 HorizonLimit=ScaledHorizon(model.Settings.predictionHorizon,primary.radius);if(pendingBound)HorizonLimit=Math.Max(HorizonLimit,Math.Min(HorizonLimit*4,orbitPeriod));horizon=Math.Max(60,Math.Min(HorizonLimit,horizon));spacing=horizon/(Samples-1);
                 p=pose.position;v=pose.linearVelocity;step=0;pendingImpact=false;pendingStatus=(pendingHold.enabled?"PREDICTED POWERED ORBIT HOLD · ":"PREDICTED COAST · ")+(pendingShare<.95?"MULTI-BODY":"PRIMARY DOMINATED");running=true;
             }
@@ -53,7 +53,7 @@ namespace MassiveArmy.Planetary
                 // Keep the same horizon and sample budget, with denser points
                 // where the near-field line is most visible from the cockpit.
                 double target=startTime+step*spacing*(.25+.75*step/(Samples-1d));
-                while(time<target-1e-8){model.Evaluate(time,states);double h=Math.Min(target-time,model.SafeStep(states[reference].position+p,states));if(pendingHold.enabled&&pendingHold.node>=0){h=Math.Min(h,5);var centre=states[pendingHold.node];var radial=states[reference].position+p-centre.position;var velocity=v+states[reference].velocity-centre.velocity;var desired=PlanetSpacecraft.OrbitHoldTarget(radial,velocity,pendingHold.heading,pendingHold.right,model.Nodes[pendingHold.node].mu,pendingHold.radius,pendingHold.planeNormal);v+=PlanetSpacecraft.OrbitVelocityImpulse(radial,desired,velocity,pendingHold.acceleration,h);}model.Integrate(ref p,ref v,reference,time,h,new Double3());time+=h;
+                while(time<target-1e-8){model.Evaluate(time,states);double h=Math.Min(target-time,model.SafeStep(states[reference].position+p,states));if(pendingHold.enabled&&pendingHold.node>=0){h=Math.Min(h,5);var centre=states[pendingHold.node];var radial=states[reference].position+p-centre.position;var velocity=v+states[reference].velocity-centre.velocity;var desired=PlanetSpacecraft.OrbitHoldTarget(radial,velocity,pendingHold.heading,pendingHold.right,model.Nodes[pendingHold.node].EffectiveMu(radial.Magnitude),pendingHold.radius,pendingHold.planeNormal);v+=PlanetSpacecraft.OrbitVelocityImpulse(radial,desired,velocity,pendingHold.acceleration,h);}model.Integrate(ref p,ref v,reference,time,h,new Double3());time+=h;
                     var integrated=model.IntegrationStates;var point=integrated[reference].position+p;
                     if(CheckImpact(point,integrated)){StoreSample(integrated);Publish();MaxSliceMs=Math.Max(MaxSliceMs,timer.Elapsed.TotalMilliseconds);return;}
                     if(timer.Elapsed.TotalMilliseconds>=model.Settings.predictionBudgetMs){MaxSliceMs=Math.Max(MaxSliceMs,timer.Elapsed.TotalMilliseconds);return;}}
@@ -73,7 +73,7 @@ namespace MassiveArmy.Planetary
                 double surface=i==reference?referenceSurface:node.radius*(node.planet>=0?1.03:1);var delta=point-ephemeris[i].position;
                 if(Math.Abs(delta.x)>surface||Math.Abs(delta.y)>surface||Math.Abs(delta.z)>surface)continue;
                 if(i==reference){var body=referenceTerrain.Definition;surface=body.radius+Math.Max(referenceTerrain.SampleHeight(PlanetPrecisionPolicy.Direction(delta)),body.oceanHeight)+8;}
-                if(delta.Magnitude<=surface){pendingImpact=true;pendingStatus="PREDICTED IMPACT · "+node.name;return true;}
+                if(delta.Magnitude<=surface){pendingImpact=true;pendingStatus=(node.White?"PATH MEETS · ":node.Mouth?"PATH ENTERS · ":node.Visitable?"PATH CROSSES THE HORIZON · ":"PREDICTED IMPACT · ")+node.name;return true;}
             }return false;
         }
         void Publish(){

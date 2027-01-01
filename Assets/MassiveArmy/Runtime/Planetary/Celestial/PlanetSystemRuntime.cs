@@ -114,14 +114,20 @@ namespace MassiveArmy.Planetary
             var craft=ActiveWorld.ShipForValidation;
             bool aboard=craft!=null&&(networkPresentation||ActiveWorld.IsPiloting||ActiveWorld.PlayerForValidation?.AttachedToShip==true);
             if(aboard&&!ActiveWorld.RemoteView&&!ActiveWorld.LocalPlayerDead)
-                (speedParticles??=new ShipSpeedParticles()).Present(craft,ShipSpeedParticles.AtmosphereClearance(ActiveWorld.definition,observer),ActiveWorld.Paused,Math.Min(.1f,Time.unscaledDeltaTime));
+                (speedParticles??=new ShipSpeedParticles()).Present(craft,ShipSpeedParticles.AtmosphereClearance(ActiveWorld.definition,observer)*craft.ThroatLight,ActiveWorld.Paused,Math.Min(.1f,Time.unscaledDeltaTime));
             else speedParticles?.Present(null,0,false,0);
             CelestialWarp=speedParticles?.CelestialWarp??Vector4.zero;
 #endif
+            FoldMouth fold=default;Vector4 passage=default;UniversePosition? ship=null;float throat=1;
+#if !UNITY_SERVER
+            craft?.TryFoldMouth(out fold);
+            if(aboard&&!ActiveWorld.RemoteView){ship=craft.Position;throat=craft.ThroatLight;craft.TryPassageView(out passage);}
+#endif
+            if(ActiveWorld.LightingForValidation!=null)ActiveWorld.LightingForValidation.Starlight=throat;
             var sun=ActiveWorld.LightingForValidation?.Sun;
             float lightPower=ActiveWorld.WeatherForValidation?.Enabled==true&&sun!=null&&sun.isActiveAndEnabled
                 ?Mathf.Clamp01(sun.intensity/10000):0;
-            sky.Update(ActiveWorld.View,observer,ActiveWorld.definition,sun!=null?-sun.transform.forward:Vector3.up,lightPower,CelestialWarp);
+            sky.Update(ActiveWorld.View,observer,ActiveWorld.definition,sun!=null?-sun.transform.forward:Vector3.up,lightPower,CelestialWarp,fold,ship,passage);
         }
         internal void DrawSky(UnityEngine.Rendering.CommandBuffer cmd){sky?.Draw(cmd);}
         internal void UpdateStarlight(){
@@ -196,13 +202,13 @@ namespace MassiveArmy.Planetary
             try{
                 next.SetResidentActive(true);
                 pose.position=position.RelativeTo(next.definition.position);pose.linearVelocity=assist?new Double3():velocity-next.definition.velocity;pose.frameId=0;
-                next.PlayerForValidation.CopySessionFrom(previous.PlayerForValidation);next.ShipForValidation.CopyDoorsFrom(ship);next.ShipForValidation.CopyReentryStateFrom(ship);
+                next.PlayerForValidation.CopySessionFrom(previous.PlayerForValidation);next.ShipForValidation.CopyDoorsFrom(ship);next.ShipForValidation.CopyReentryStateFrom(ship);next.ShipForValidation.CopyFoldFrom(ship);
                 respawnCarrierWorld=next;
                 if(!walking)next.SetShipControl(true);
                 next.ShipForValidation.Arrive(pose,assist,gear,ship.CruiseInhibited);
+                next.ShipForValidation.CopyOrbitHoldFrom(ship);
                 if(navigationHandoff){
                     next.ShipForValidation.RestoreNavigation(ship.Navigation);
-                    if(ship.OrbitalVelocityHoldEnabled)next.ShipForValidation.ResumeArrivalOrbitHold();
                     next.ShipForValidation.CopyObservationAttitudeFrom(ship);
                 }
                 if(walking){next.SetFirstPerson(true);next.PlayerForValidation.TransferShipView(previous.PlayerForValidation,next.ShipForValidation);next.ShipForValidation.Rebase();}

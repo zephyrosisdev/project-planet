@@ -16,6 +16,33 @@ namespace MassiveArmy.Networking {
                 var proxy=JsonUtility.FromJson<SurvivalPlayerProxy>(entity.data);var entry=new PlayerPresentation{proxy=proxy};entry.parented=proxy.TryParentPose(out entry.local);entry.local.body=entity.pose.body;clientPlayers[entity.id]=entry;
             }
         }
+        /// <summary>The other survivors in view and the universe each has reached, those aboard the given ship first.</summary>
+        internal void Companions(long ship,List<(string name,string universe,bool aboard)> into){
+            into.Clear();foreach(var entry in clientPlayers.Values)if(entry.proxy.actor!=ActorId)into.Add((entry.proxy.name,entry.proxy.universe,entry.proxy.parentKind=="ship"&&entry.proxy.parent==ship));
+            into.Sort((a,b)=>a.aboard!=b.aboard?(a.aboard?-1:1):string.CompareOrdinal(a.name,b.name));
+        }
+        sealed class NameTag {public Transform root;public Mesh mesh;public string text;}
+        readonly Dictionary<long,NameTag> nameTags=new Dictionary<long,NameTag>();Material tagMaterial;
+        /// <summary>A survivor's name and universe over their head, turned to whoever is looking.</summary>
+        void PresentNameTag(long id,Vector3 head,Vector3 up){
+            var eye=Camera.main;if(eye==null||!clientPlayers.TryGetValue(id,out var entry))return;
+            string text=ShipLettering.Plain(entry.proxy.name)+"\n"+entry.proxy.universe;
+            if(!nameTags.TryGetValue(id,out var tag)){
+                var shader=Resources.Load<Shader>("MassiveArmy/ShipArt/ShipScreen");if(shader==null)return;
+                if(tagMaterial==null){tagMaterial=new Material(shader){name="Name tags"};tagMaterial.SetTexture("_Lettering",ShipLettering.Atlas);}
+                var go=new GameObject("Name tag");go.transform.SetParent(clientWorld.transform,false);tag=new NameTag{root=go.transform,mesh=new Mesh{name="Name tag"}};
+                go.AddComponent<MeshFilter>().sharedMesh=tag.mesh;var renderer=go.AddComponent<MeshRenderer>();renderer.sharedMaterial=tagMaterial;renderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;nameTags.Add(id,tag);
+            }
+            if(tag.text!=text){tag.text=text;ShipLettering.NameTag(tag.mesh,text);}
+            var at=head+up*.35f;var away=at-eye.transform.position;bool near=away.sqrMagnitude<60*60&&away.sqrMagnitude>.25f;
+            if(tag.root.gameObject.activeSelf!=near)tag.root.gameObject.SetActive(near);
+            if(near)tag.root.SetPositionAndRotation(at,Quaternion.LookRotation(away,up));
+        }
+        void DropNameTags(bool all){
+            List<long> gone=null;foreach(var pair in nameTags)if(all||!entityViews.ContainsKey(pair.Key))(gone??=new List<long>()).Add(pair.Key);
+            if(gone!=null)foreach(long id in gone){if(nameTags.Remove(id,out var tag)){Destroy(tag.mesh);if(tag.root!=null)Destroy(tag.root.gameObject);}}
+            if(all&&tagMaterial!=null){Destroy(tagMaterial);tagMaterial=null;}
+        }
         void PrepareShipPoses()=>PrepareShipPoses((float)(1-Math.Exp(-15*Time.unscaledDeltaTime)));
         void PrepareShipPoses(float blend){
             presentedShips.Clear();
@@ -25,7 +52,7 @@ namespace MassiveArmy.Networking {
                 // A landed ship's rendered ramp must meet the authoritative walking
                 // contacts immediately. Airborne interpolation advances from the last
                 // presented pose, including after proxy -> detailed model promotion.
-                if(!occupied&&!state.landed){if(entityPositions.TryGetValue(entity.id,out var before))point=before+(point-before)*blend;if(shipPresentationRotations.TryGetValue(id,out var previous))rotation=Quaternion.Slerp(previous,rotation,blend);}
+                if(!occupied&&!state.landed&&!(entityPositions.TryGetValue(entity.id,out var was)&&(point-was).Magnitude>1e6)){if(entityPositions.TryGetValue(entity.id,out var before))point=before+(point-before)*blend;if(shipPresentationRotations.TryGetValue(id,out var previous))rotation=Quaternion.Slerp(previous,rotation,blend);}
                 presentedShips[id]=(point,rotation);shipPresentationRotations[id]=rotation;entityPositions[entity.id]=point;
             }
         }
@@ -42,6 +69,6 @@ namespace MassiveArmy.Networking {
             var local=SurvivalVehicleSimulation.Position(entry.local);if(playerLocalPositions.TryGetValue(id,out var before)&&before.frame==frame&&before.body==entry.local.body)local=before.point+(local-before.point)*(1-Math.Exp(-15*Time.unscaledDeltaTime));playerLocalPositions[id]=(frame,entry.local.body,local);
             point=centre+Double3.Rotate(parent,local);up=parent*Vector3.up;rotation=parent*Quaternion.Euler(0,entry.local.yaw,0);return true;
         }
-        void ClearParentPresentations(){clientPlayers.Clear();playerLocalPositions.Clear();presentedShips.Clear();shipPresentationRotations.Clear();}
+        void ClearParentPresentations(){DropNameTags(true);clientPlayers.Clear();playerLocalPositions.Clear();presentedShips.Clear();shipPresentationRotations.Clear();}
     }
 }

@@ -34,7 +34,7 @@ namespace MassiveArmy.Networking {
             if(!SealForTakeoff(ship))return "Clear the exterior hatch before recalling the ship";
             bool shortcut=simulation.ship.BeginRecallShortcut(landing,rotation,Config.shipRecallShortcutDistance,p=>RecallPathClear(ship,p,p,0));
             if(!shortcut&&!simulation.ship.BeginRecall(landing,rotation,Config.shipRecallSpeed))return "Ship recall needs a powered cockpit and engines";
-            ClearCampReservation(ship);ship.rearOpen=ship.innerOpen=false;interiorModels.Remove(ship.entity);ship.recallReadyTick=clock.Tick+Config.tickRate*10;CaptureShip(ship,simulation);if(shortcut)ResetShipPrediction(ship);return null;
+            ClearCampReservation(ship);ship.rearOpen=ship.innerOpen=ship.bayOpen=ship.stairOpen=false;interiorModels.Remove(ship.entity);ship.recallReadyTick=clock.Tick+Config.tickRate*10;CaptureShip(ship,simulation);if(shortcut)ResetShipPrediction(ship);return null;
         }
         string CancelShipRecall(Peer peer,long entity){
             var ship=authority.World.multiplayer.ships.Find(s=>s.entity==entity);if(ship==null||ship.owner!=peer.record.actor)return "Only the ship owner can cancel recall";

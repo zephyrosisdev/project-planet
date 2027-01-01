@@ -5,7 +5,7 @@ using UnityEngine.InputSystem;
 namespace MassiveArmy.Planetary {
     internal sealed partial class PlanetIndustry {
         bool placementArmed,placingPile;int placementTurn;double nextPlacement,placementInputReady;IndustrialCommand placement;string placementReason;readonly Collider[] placementOverlaps=new Collider[32];
-        public bool PlacementActive=>placementArmed||cableActive||world.ShipToolActive;
+        public bool PlacementActive=>placementArmed||cableActive;
         void UpdatePlacement(){
             if(!placementArmed)return;if(world.EquipmentInventory&&!placingPile&&world.PersonalInventory.Equipped!=IndustrialCatalog.MachineItem(buildNames[palette])){placementArmed=false;return;}
             if(!world.IsFirstPerson||Driving){placementArmed=false;return;}

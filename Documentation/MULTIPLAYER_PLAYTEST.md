@@ -325,8 +325,10 @@ the save is closed. It protects health while the survival meters continue
 to change.
 
 The dedicated server creates its initial checkpoint when the world is first
-created. After that, checkpoints run every real-time hour or on `world save`.
-A manual save restarts the hourly timer. The recovery journal records changes
+created. After that, checkpoints run every real-time hour, on `world save`, or
+when the recovery journal passes 64 MB (at most once a minute). A long journal
+left by earlier sessions is checkpointed as soon as the server starts. Each
+checkpoint restarts the hourly timer. The recovery journal records changes
 between checkpoints, including on player disconnect and server shutdown.
 
 New multiplayer survivors start on dry land outside a settlement when a clear site is available. Existing survivors can choose **Near a settlement** on the respawn screen. Home and player-placed respawn points remain available.

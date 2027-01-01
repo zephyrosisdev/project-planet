@@ -23,8 +23,9 @@ namespace MassiveArmy.Networking {
         static void ClearEva(SurvivalMotion motion){motion.eva=false;motion.evaVelocityX=motion.evaVelocityY=motion.evaVelocityZ=motion.evaSuitX=motion.evaSuitY=motion.evaSuitZ=0;}
         static Double3 EvaVelocity(SurvivalMotion motion)=>new Double3(motion.evaVelocityX+motion.evaSuitX,motion.evaVelocityY+motion.evaSuitY,motion.evaVelocityZ+motion.evaSuitZ);
         static Double3 ShipPointVelocity(SurvivalShipState ship,FramePose local)=>new Double3(ship.velocityX,ship.velocityY,ship.velocityZ)+new Double3(Vector3.Cross(new Vector3(ship.spinX,ship.spinY,ship.spinZ),Double3.Rotate(ShipRotation(ship),new Double3(local.x,local.y,local.z)).Float));
-        static bool SpaceDoorway(SurvivalShipState ship,FramePose local)=>!ship.landed&&ship.rearOpen&&Math.Abs(local.x)<5.6&&local.y>=-4.4&&local.y<3.2&&local.z>=-40&&local.z< -37.6;
-        static bool ExitingSpaceDoor(SurvivalShipState ship,FramePose previous,FramePose next)=>SpaceDoorway(ship,next)&&previous.z>=-38.5&&next.z< -38.4;
+        static bool SpaceDoorway(SurvivalShipState ship,ShipAccess access,FramePose local)=>!ship.landed&&ship.rearOpen&&Math.Abs(local.x)<access.halfOpening-(access.hasInner?.4:.2)&&local.y>=access.topY-.4&&local.y<access.topY+access.doorHeight-(access.hasInner?.8:.1)&&local.z>=access.hatchZ-1.75&&local.z<access.hatchZ+.65;
+        static bool ExitingSpaceDoor(SurvivalShipState ship,FramePose previous,FramePose next)=>ExitingSpaceDoor(ship,ShipAccess.Socketed,previous,next);
+        static bool ExitingSpaceDoor(SurvivalShipState ship,ShipAccess access,FramePose previous,FramePose next)=>SpaceDoorway(ship,access,next)&&previous.z>=access.hatchZ-.25&&next.z<access.hatchZ-.15;
         static void DetachEva(SurvivalMotion motion,SurvivalShipState ship){
             var local=motion.pose;var rotation=ShipRotation(ship);var velocity=ShipPointVelocity(ship,local);var suit=Double3.Rotate(rotation,new Double3(motion.walkVelocityX,motion.walkVelocityY+motion.verticalSpeed,motion.walkVelocityZ));var forward=rotation*SurvivalMovement.Forward(motion);
             motion.pose=SurvivalShipInteriorModel.World(ship,local);motion.ship=null;motion.interior=false;motion.grounded=false;motion.verticalSpeed=0;SurvivalMovement.ResetWalkingVelocity(motion);motion.eva=true;motion.evaVelocityX=velocity.x;motion.evaVelocityY=velocity.y;motion.evaVelocityZ=velocity.z;motion.evaSuitX=suit.x;motion.evaSuitY=suit.y;motion.evaSuitZ=suit.z;
@@ -33,12 +34,13 @@ namespace MassiveArmy.Networking {
         void StepEva(SurvivalMotion motion,SurvivalInput input,PlanetSurface surface,float dt){
             var position=SurvivalVehicleSimulation.Position(motion.pose);var up=PlanetPrecisionPolicy.Direction(position);var forward=Quaternion.AngleAxis(input.lookX,up)*SurvivalMovement.Tangent(SurvivalMovement.Forward(motion),up);motion.pitch=Mathf.Clamp(motion.pitch-input.lookY,-85,85);var look=Quaternion.AngleAxis(motion.pitch,Vector3.Cross(up,forward))*forward;
             var carrier=new Double3(motion.evaVelocityX,motion.evaVelocityY,motion.evaVelocityZ);var suit=new Double3(motion.evaSuitX,motion.evaSuitY,motion.evaSuitZ);
+            carrier+=HolePull(motion.pose)*dt;
             SurvivalEvaKinematics.Step(ref position,ref carrier,ref suit,look,up,new Vector3(input.x,input.y,input.z),input.boost,dt,surface.Definition.gravitationalParameter,Config.evaSpeed,Config.evaBoostSpeed,Config.evaAcceleration);
             double floor=surface.Definition.radius+surface.SampleHeight(position)+.05;if(position.Magnitude<=floor){position*=floor/Math.Max(1,position.Magnitude);ClearEva(motion);motion.grounded=true;}else {motion.evaVelocityX=carrier.x;motion.evaVelocityY=carrier.y;motion.evaVelocityZ=carrier.z;motion.evaSuitX=suit.x;motion.evaSuitY=suit.y;motion.evaSuitZ=suit.z;motion.grounded=false;}
             motion.pose.x=position.x;motion.pose.y=position.y;motion.pose.z=position.z;var nextUp=PlanetPrecisionPolicy.Direction(position);forward=Quaternion.FromToRotation(up,nextUp)*forward;motion.forwardX=forward.x;motion.forwardY=forward.y;motion.forwardZ=forward.z;motion.sequence=input.sequence;
         }
         static void StoreEva(SurvivalMotion motion,SurvivalPlayerRecord record){record.eva=motion.eva;record.evaVelocityX=motion.evaVelocityX;record.evaVelocityY=motion.evaVelocityY;record.evaVelocityZ=motion.evaVelocityZ;record.evaSuitX=motion.evaSuitX;record.evaSuitY=motion.evaSuitY;record.evaSuitZ=motion.evaSuitZ;}
-        bool SpaceBoarding(Peer peer,SurvivalShipState ship,FramePose local)=>peer.motion.eva&&clock.Tick>=peer.record.evaBoardReadyTick&&SpaceDoorway(ship,local)&&(EvaVelocity(peer.motion)-ShipPointVelocity(ship,local)).Magnitude<=8;
+        bool SpaceBoarding(Peer peer,SurvivalShipState ship,FramePose local)=>peer.motion.eva&&clock.Tick>=peer.record.evaBoardReadyTick&&SpaceDoorway(ship,authority.World.Ship(ship.owner)?.Access??ShipAccess.Socketed,local)&&(EvaVelocity(peer.motion)-ShipPointVelocity(ship,local)).Magnitude<=8;
     }
     internal static class SurvivalEvaContacts {
         internal static FramePose Local(SpacePose ship,FramePose pose,long frame){var point=Double3.Rotate(Quaternion.Inverse(ship.rotation),new Double3(pose.x,pose.y,pose.z)-ship.position);return new FramePose{body=pose.body,frame=frame,x=point.x,y=point.y,z=point.z};}

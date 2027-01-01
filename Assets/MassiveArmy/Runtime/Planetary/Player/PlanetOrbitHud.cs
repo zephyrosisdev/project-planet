@@ -19,6 +19,7 @@ namespace MassiveArmy.Planetary
             double surfaceRadius=world.definition.radius+Math.Max(world.definition.ReliefBound,world.definition.oceanHeight)+(GearDeployed?8:5);
             bool impact=orbit.SurfaceThreatAhead(surfaceRadius);
             orbitStatus=CruiseActive?$"K · WARP {CruiseSpeedReadout} · RELEASE TO RETURN":Landed?"LANDED":!orbit.Valid?"RADIAL / FREEFALL":impact?"SURFACE INTERSECTION":!orbit.Bound?"ESCAPE TRAJECTORY":"BOUND ORBIT · TERRAIN CLEAR";
+            if(WarpRefusal!=null)orbitStatus=WarpRefusal;else
             if(!CruiseActive&&!Landed&&FlightAssistEnabled)orbitStatus=GroundClearance<6000?"ASSISTED · TERRAIN CLEARANCE HOLD":"ASSISTED SPACE · DRIFT CONTROL";
             orbitColor=Landed?Color.gray:!orbit.Valid||impact?new Color(1,.45f,.25f):!orbit.Bound?new Color(1,.8f,.3f):new Color(.25f,1,.75f);
             orbitReadout=$"L · ORBIT ATTITUDE HOLD {(RotationLocked?"ON":"OFF")}\nALTITUDE       {Distance(pose.position.Magnitude-world.definition.radius)}\nSPEED          {SpeedReadout}\nRADIAL         {FormatFlightSpeed(orbit.RadialSpeed)}\nTANGENTIAL     {FormatFlightSpeed(orbit.TangentialSpeed)}\nCIRCULAR / ESC {FormatFlightSpeed(orbit.CircularSpeed)} / {FormatFlightSpeed(orbit.EscapeSpeed)}";
@@ -33,6 +34,7 @@ namespace MassiveArmy.Planetary
         }
         PlanetNavigationCompass pilotCompass;RtsUiController pilotUi;VisualElement flightPanel,landingPanel;Label orbitalDockLabel,statusLabel,readoutLabel,progradeLabel,peLabel,apLabel,weaponLabel,landingLabel,landingInfo;
         RtsUiDrawing mapDrawing,progradeDrawing,landingDrawing;bool pilotVisible;Label controlsHelpLabel;UnityEngine.InputSystem.Key controlsHelpKey;
+        VisualElement pilotOverlay;Label cinemaHint;
         internal void SetPilotRenderTarget(RenderTexture target)=>pilotUi.SetRenderTarget(target);
         internal VisualElement PilotRootForValidation=>pilotUi.Root;
         void InitializePilotHud(){pilotUi=new RtsUiController(hull.transform,BuildPilotHud,UpdatePilotHud,()=>active);pilotUi.Attach();}
@@ -40,6 +42,9 @@ namespace MassiveArmy.Planetary
         void BuildPilotHud(VisualElement root)
         {
             root.Clear();root.pickingMode=PickingMode.Ignore;
+            // The cinematic view hides every instrument at once and says how to get back.
+            cinemaHint=PilotLabel(root,ShipCinema.Hint,16);cinemaHint.style.position=UnityEngine.UIElements.Position.Absolute;cinemaHint.style.left=0;cinemaHint.style.right=0;cinemaHint.style.bottom=56;cinemaHint.style.unityTextAlign=TextAnchor.MiddleCenter;cinemaHint.style.display=DisplayStyle.None;
+            pilotOverlay=new VisualElement{pickingMode=PickingMode.Ignore};pilotOverlay.StretchToParentSize();root.Add(pilotOverlay);root=pilotOverlay;
             flightPanel=new VisualElement{pickingMode=PickingMode.Ignore};flightPanel.style.position=UnityEngine.UIElements.Position.Absolute;flightPanel.style.right=16;flightPanel.style.top=110;flightPanel.style.width=366;flightPanel.style.paddingLeft=16;flightPanel.style.paddingRight=16;flightPanel.style.paddingTop=14;flightPanel.style.paddingBottom=16;flightPanel.style.backgroundColor=new Color(.035f,.07f,.11f,.94f);root.Add(flightPanel);
             weaponLabel=PilotLabel(flightPanel,"ROCKETS READY",12);PilotLabel(flightPanel,"FLIGHT TRAJECTORY / GRAVITY",16);statusLabel=PilotLabel(flightPanel,"");statusLabel.style.marginTop=6;
             mapDrawing=new RtsUiDrawing();mapDrawing.style.height=280;mapDrawing.style.width=334;flightPanel.Add(mapDrawing);
@@ -70,13 +75,13 @@ namespace MassiveArmy.Planetary
         }
         void RefreshPilotHelp(){
             var key=Networking.SurvivalNetworkSession.Bindings.pilotAssist;if(controlsHelpLabel==null||controlsHelpKey==key)return;controlsHelpKey=key;
-            controlsHelpLabel.text=(world.NetworkPresentation?"": "Left mouse: rockets (45 s fail-safe).\n")+$"\nSpace: land / take off · R: climb · C: descend.\nHold K: {CruiseSpeedReadout} in space · J: dock.\n{key}: flight assist · L: orbital coast.\nB: brake / cancel autopilot.\nGreen outline: valid assisted landing site.\nBlue: local two-body orbit reference.\nGreen: gravity forecast (coast only).";
+            controlsHelpLabel.text=(world.NetworkPresentation?"": "Left mouse: rockets (45 s fail-safe).\n")+$"\nSpace: land / take off · R: climb · C: descend.\nHold K: {CruiseSpeedReadout} in space · J: dock.\n{key}: flight assist · L: orbital coast.\nB: brake / cancel autopilot · {ShipCinema.Toggle}: cinematic view.\nGreen outline: valid assisted landing site.\nBlue: local two-body orbit reference.\nGreen: gravity forecast (coast only).";
         }
         void UpdatePilotHud()
         {
             if(flightPanel==null)return;
             if(pilotVisible!=active){pilotVisible=active;pilotUi.Root.style.display=active?DisplayStyle.Flex:DisplayStyle.None;nextOrbitRefresh=0;}
-            if(!active)return;pilotCompass?.Refresh();RefreshPilotHelp();
+            if(!active)return;pilotOverlay.style.display=ShipCinema.On?DisplayStyle.None:DisplayStyle.Flex;cinemaHint.style.display=ShipCinema.On&&ShipCinema.OnFor<5?DisplayStyle.Flex:DisplayStyle.None;if(ShipCinema.On)return;pilotCompass?.Refresh();RefreshPilotHelp();
             Prediction();
             double clearance=GroundClearance;
             bool withinLandingRange=clearance<=LandingAltitudeLimit;
@@ -86,7 +91,7 @@ namespace MassiveArmy.Planetary
             landingPanel.style.display=(Landed||AutoFlightActive||nearSurface||warpCutoff||LandingStatus.Contains("BLOCKED"))?DisplayStyle.Flex:DisplayStyle.None;
             var landingColor=(LandingAvailable||AutoFlightActive)?Color.green:Landed&&!LandingStatus.StartsWith("TAKEOFF BLOCKED")?new Color(.65f,.85f,1):new Color(1,.25f,.15f);
             landingLabel.text=AutoFlightActive?$"{(autoTakeoff?"TAKING OFF":"LANDING")} · {AutoFlightProgress*100:0}%":
-                warpCutoff?"WARP CUTOFF · CONTINUE UNDER NORMAL THRUST":LandingStatus;
+                warpCutoff?WarpRefusal??"WARP CUTOFF · CONTINUE UNDER NORMAL THRUST":LandingStatus;
             landingLabel.style.color=landingColor;
             bool skimming=!GearDeployed&&!FlightAssistEnabled&&!Landed&&!AutoFlightActive&&clearance<=7;
             landingInfo.text=$"CLEARANCE {clearance:0} m · SPEED {SpeedReadout}\n{Networking.SurvivalNetworkSession.Bindings.pilotAssist} · FLIGHT ASSIST {(FlightAssistEnabled?"ON":"OFF")}"+
@@ -101,7 +106,12 @@ namespace MassiveArmy.Planetary
             progradeDrawing.Lines.Add((sight+Vector2.up*5,sight+Vector2.down*5,Color.green));
             FlightReference(out var radial,out var velocity,out double radius,out string name);
             DrawPrograde(sight,velocity);
-            UpdateFlightInstruments(sight,radial,velocity,radius,name);UpdateCelestialNavigation();progradeDrawing.MarkDirtyRepaint();
+            // The grid ship shows its flight data on the cockpit displays; only view-aligned markers stay on screen.
+            bool cockpit=assembly!=null&&assembly.Grid;
+            var overlay=cockpit?DisplayStyle.None:DisplayStyle.Flex;flightPanel.style.display=overlay;pilotCompass.style.display=overlay;
+            if(cockpit){landingPanel.style.display=DisplayStyle.None;foreach(var mark in altitudeGraduations)mark.style.display=DisplayStyle.None;altimeterLabel.style.display=bankLabel.style.display=flightSpeedLabel.style.display=headingLabel.style.display=DisplayStyle.None;}
+            else UpdateFlightInstruments(sight,radial,velocity,radius,name);
+            UpdateCelestialNavigation();progradeDrawing.MarkDirtyRepaint();
         }
         void DrawPrograde(Vector2 centre,Double3 velocity){
             bool hasDirection=PlanetFlightInstrumentMath.TryProgradeDirection(velocity,camera.transform.rotation,out var direction);

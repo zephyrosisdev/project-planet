@@ -45,8 +45,10 @@ namespace MassiveArmy.Planetary
             Check(ship.RotationLocked&&!ship.CruiseActive&&(ship.Pose.linearVelocity-normal).Magnitude<1e-9,"Releasing transit retains orbital attitude hold and restores normal velocity");
             ship.ResetForSystemValidation(state);ship.Integrate(.1f,Vector3.zero,Vector3.zero,cruise:true);ship.Integrate(.01f,Vector3.zero,Vector3.zero,brake:true,cruise:true);
             Check(!ship.CruiseActive&&ship.Speed<200,"Braking overrides held cruise and removes transit momentum");
-            state.position=new Double3(0,boundary+10000,0);state.rotation=Quaternion.LookRotation(Vector3.down,Vector3.forward);ship.ResetForSystemValidation(state);ship.Integrate(2,Vector3.zero,Vector3.zero,cruise:true);
+            state.position=new Double3(0,boundary+PlanetSpacecraft.WarpClearance*2,0);state.rotation=Quaternion.LookRotation(Vector3.down,Vector3.forward);ship.ResetForSystemValidation(state);ship.Integrate(2,Vector3.zero,Vector3.zero,cruise:true);
             Check(!ship.CruiseActive&&ship.Pose.position.Magnitude>=boundary&&ship.Pose.position.Magnitude<=boundary+2&&ship.Speed<200,"A long cruise step stops outside the atmosphere or terrain safety sphere instead of tunnelling through the planet");
+            ship.ResetForSystemValidation(state);ship.Integrate(.01f,Vector3.zero,Vector3.zero,cruise:true);
+            Check(!ship.CruiseActive&&Math.Abs(ship.Pose.position.Magnitude-state.position.Magnitude)<20,"Warp refuses to start towards a planet close ahead");
             state.position=new Double3(0,boundary-100,0);state.rotation=Quaternion.identity;ship.ResetForSystemValidation(state);ship.Integrate(.01f,Vector3.zero,Vector3.zero,cruise:true);
             Check(!ship.CruiseActive&&ship.Speed<200,"Cruise is unavailable below the space-flight boundary");
             ship.ResetForSystemValidation(saved);ship.SetFlightAssistance(assist);Sync();

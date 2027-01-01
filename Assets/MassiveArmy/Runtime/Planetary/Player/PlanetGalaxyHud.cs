@@ -18,8 +18,10 @@ namespace MassiveArmy.Planetary
             int primary=model.Strongest(absolute,model.Current,out double share,out int second);var a=model.Nodes[primary];var b=model.Nodes[second];
             bool stale=path.Count>0&&model.Time-path.Timestamp>Math.Max(30,path.Horizon*.15);
             orbitStatus=CruiseActive?$"K · WARP {CruiseSpeedReadout} · RELEASE TO RETURN":Landed?"LANDED":stale?"PREDICTION AGING · RECALCULATING":path.Status;
-            if(world.IsSurvival&&path.Impact)orbitStatus="PREDICTED IMPACT · PROTECTED REGION";
+            if(world.IsSurvival&&path.Impact&&!path.Status.StartsWith("PATH CROSSES"))orbitStatus="PREDICTED IMPACT · PROTECTED REGION";
             if(!CruiseActive&&!Landed&&FlightAssistEnabled)orbitStatus="ASSISTED · COAST PREVIEW";
+            if(HoleWarning is string warning)orbitStatus=warning;
+            if(WarpRefusal!=null)orbitStatus=WarpRefusal;
             if(Navigation.Active)orbitStatus=Navigation.HoldingObservation?"AUTOPILOT · HOLDING OBSERVATION POINT":"AUTOPILOT · "+Navigation.phase.ToString().ToUpperInvariant();
             orbitColor=Landed?Color.gray:path.Impact?new Color(1,.4f,.2f):new Color(.25f,1,.75f);
             var r=absolute-model.Current[primary].position;

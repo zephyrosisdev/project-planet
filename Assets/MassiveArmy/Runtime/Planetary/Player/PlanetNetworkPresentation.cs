@@ -29,7 +29,7 @@ namespace MassiveArmy.Planetary {
             var target=new Double3(state.pose.x,state.pose.y,state.pose.z);
             if(interpolated||snap||!networkViewReady){networkFeet=target;networkViewReady=true;}
             else networkFeet+= (target-networkFeet)*(1-System.Math.Exp(-25*Time.unscaledDeltaTime));
-            if(state.ship!=null)player.ApplyNetworkShipView(networkFeet,new Quaternion(state.ship.rotationX,state.ship.rotationY,state.ship.rotationZ,state.ship.rotationW),SurvivalNetworkSession.Active?.Latest?.pilotedShip,SurvivalNetworkSession.Active?.Latest?.vitals.shipSeat??-1,state.pitch,state.viewYaw);
+            if(state.ship!=null)player.ApplyNetworkShipView(networkFeet,new Quaternion(state.ship.rotationX,state.ship.rotationY,state.ship.rotationZ,state.ship.rotationW),SurvivalNetworkSession.Active?.Latest?.pilotedShip,SurvivalNetworkSession.Active?.Latest?.vitals.shipSeat??-1,state.pitch,state.viewYaw,state.ship.landed);
             else if(state.vehicle!=null)player.ApplyNetworkVehicleView(networkFeet,SurvivalVehicleSimulation.Rotation(state.vehicle),state.vehicleDefinition,state.pitch,state.viewYaw);
             else player.ApplyNetworkView(networkFeet,SurvivalMovement.Forward(state),state.pitch);
         }
@@ -41,15 +41,17 @@ namespace MassiveArmy.Planetary {
             origin.Anchor(surface.Definition.position.Add(feet+new Double3(up)*EyeHeight));body.position=origin.RenderPosition(surface.Definition.position.Add(feet));body.rotation=Quaternion.LookRotation(forward,up);
             camera.transform.SetPositionAndRotation(Vector3.zero,Quaternion.LookRotation(forward,up)*Quaternion.Euler(viewPitch,0,0));VehicleCameraSettings.ApplyOrDefault(null,camera,feet.Magnitude,.1f);
         }
-        internal void ApplyNetworkShipView(Double3 ship,Quaternion rotation,MassiveArmy.Industrial.ShipAssembly modules,int seat,float viewPitch,float viewYaw){
-            var cockpit=modules?.modules.Find(m=>m.definition=="cockpit");var localRotation=cockpit==null?Quaternion.identity:Quaternion.Euler(0,cockpit.pose.yaw,0);
+        internal void ApplyNetworkShipView(Double3 ship,Quaternion rotation,MassiveArmy.Industrial.ShipAssembly modules,int seat,float viewPitch,float viewYaw,bool landed=false){
+            var cockpit=modules?.Cockpit;var localRotation=cockpit==null?Quaternion.identity:Quaternion.Euler(0,cockpit.pose.yaw,0);
             var crew=MassiveArmy.Industrial.SurvivalShipAuthority.SeatFeet(modules,seat);
             var feet=new Vector3((float)crew.x,(float)crew.y,(float)crew.z);
             var eye=PlanetSpacecraft.PilotEyeInShip(cockpit);
             if(seat>=0){eye=feet+Vector3.up*1.7f;localRotation=Quaternion.identity;}
             station=null;attached=false;position=ship+Double3.Rotate(rotation,new Double3(feet));forward=rotation*localRotation*Vector3.forward;pitch=viewPitch;
-            origin.Anchor(surface.Definition.position.Add(ship+Double3.Rotate(rotation,new Double3(eye))));body.position=origin.RenderPosition(surface.Definition.position.Add(position));body.rotation=rotation*localRotation;
-            camera.transform.SetPositionAndRotation(Vector3.zero,rotation*localRotation*Quaternion.Euler(viewPitch,viewYaw,0));
+            var lens=ship+Double3.Rotate(rotation,new Double3(eye));var facing=rotation*localRotation*Quaternion.Euler(viewPitch,viewYaw,0)*(seat<0?CockpitLook.Rotation:Quaternion.identity);
+            if(seat<0)ShipCinema.Film(modules,ship,rotation,landed,surface,origin,camera,ref lens,ref facing);
+            origin.Anchor(surface.Definition.position.Add(lens));body.position=origin.RenderPosition(surface.Definition.position.Add(position));body.rotation=rotation*localRotation;
+            camera.transform.SetPositionAndRotation(Vector3.zero,facing);
             if(networkCameraDefinition!="SpaceshipPilot"){networkCameraDefinition="SpaceshipPilot";networkVehicleCamera=Resources.Load<VehicleCameraSettings>("MassiveArmy/VehicleCameras/SpaceshipPilot");}
             VehicleCameraSettings.ApplyOrDefault(networkVehicleCamera,camera,ship.Magnitude,.1f);
         }

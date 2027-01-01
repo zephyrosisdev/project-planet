@@ -15,7 +15,10 @@ Shader "MassiveArmy/Generated galaxy sky" {SubShader {Tags {"RenderType"="Transp
  float _GalaxyBackgroundVisibility;
  struct Varying {float4 position:SV_POSITION;float2 uv:TEXCOORD0;float4 colour:TEXCOORD1;float4 data:TEXCOORD2;float4 sphere:TEXCOORD3;float3 ray:TEXCOORD4;nointerpolation float trail:TEXCOORD5;};
  Varying Vert(uint vertex:SV_VertexID,uint instance:SV_InstanceID){
-  Star star=_GalaxyStars[instance];float3 delta=star.position.xyz-(star.properties.w>.5?0:_GalaxyObserverDelta);
+  Star star=_GalaxyStars[instance];
+  // The lens draws this hole instead.
+  if(star.properties.z>.5){Varying none=(Varying)0;none.position=float4(0,0,-1,-1);return none;}
+  float3 delta=star.position.xyz-(star.properties.w>.5?0:_GalaxyObserverDelta);
   if(_GalaxyPreviewSun.w>.5&&abs((float)instance-_GalaxySunOverride.x)<.5)delta=normalize(_GalaxyPreviewSun.xyz)*max(1,length(delta));
   delta-=CelestialDepthShift(delta,star.position.w,_CelestialWarp);
   float distance=max(1,length(delta));
@@ -42,7 +45,7 @@ Shader "MassiveArmy/Generated galaxy sky" {SubShader {Tags {"RenderType"="Transp
   float granules=.92+.08*sin(i.uv.x*57+i.data.w)*sin(i.uv.y*43-i.data.w);
   float3 colour=i.colour.rgb*(core*granules+glow+trail*CelestialStarTrailEmission(_CelestialWarp.w));
   float alpha=saturate(core+glow+.7*sqrt(trail));
-  if(i.data.y>.5){float edge=(r-1.5)*6;float ring=exp(-edge*edge);colour=float3(1,.5,.12)*ring;alpha=saturate(core+ring);}
+  if(i.data.y>.5){float edge=(r-1.5)*6;float ring=exp(-edge*edge);colour=(i.data.y>1.5?float3(.45,.75,1):float3(1,.5,.12))*ring;alpha=saturate(core+ring);}
   if(abs(i.data.w-_GalaxySunOverride.x)>=.5)alpha*=_GalaxyBackgroundVisibility;
   if(!isfinite(alpha))discard;
   clip(alpha-.006);float3 ray=normalize(i.ray);float b=-dot(i.sphere.xyz,ray),c=dot(i.sphere.xyz,i.sphere.xyz)-i.sphere.w*i.sphere.w;

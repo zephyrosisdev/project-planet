@@ -140,7 +140,7 @@ namespace MassiveArmy.Networking {
                 SurvivalNetworkSession.RunCraftingPresentationChecks(Check);
                 SurvivalNetworkSession.RunCampEvaChecks(Check);
                 SurvivalNetworkSession.RunShipWalkingChecks(Check);
-                SurvivalNetworkSession.RunRegionChecks(Check);
+                SurvivalNetworkSession.RunRegionChecks(Check);SurvivalNetworkSession.RunFoldPresentationChecks(Check);SurvivalNetworkSession.RunWarpArrivalChecks(Check);
                 SurvivalNetworkSession.RunStationChecks(Check);
                 SurvivalNetworkSession.RunShipRecallChecks(Check);
                 SurvivalNetworkSession.RunProbeNavigationChecks(Check);

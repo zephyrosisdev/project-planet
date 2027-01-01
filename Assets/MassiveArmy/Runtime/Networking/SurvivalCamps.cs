@@ -33,7 +33,7 @@ namespace MassiveArmy.Networking {
             if(!SealForTakeoff(ship))return "Clear the rear hatch and ramp before automatic flight";
             var target=camp.pads[pad].pose;var location=SurvivalCampGeneration.Point(target);if(!RecallPathClear(ship,location,location,0))return "Clear all people from the landing footprint";
             var simulation=GetShipSimulation(ship,authority.World.Ship(ship.owner),surfaces[ship.pose.body].Definition);string error=simulation.ship.BeginPadLanding(location,SurvivalCampGeneration.Rotation(target));if(error!=null)return error;
-            ship.landingCamp=camp.id;ship.landingPad=pad;ship.rearOpen=ship.innerOpen=false;interiorModels.Remove(ship.entity);ship.recallReadyTick=clock.Tick+Config.tickRate*2;CaptureShip(ship,simulation);ResetShipPrediction(ship);return null;
+            ship.landingCamp=camp.id;ship.landingPad=pad;ship.rearOpen=ship.innerOpen=ship.bayOpen=ship.stairOpen=false;interiorModels.Remove(ship.entity);ship.recallReadyTick=clock.Tick+Config.tickRate*2;CaptureShip(ship,simulation);ResetShipPrediction(ship);return null;
         }
         string CampFlightAction(Peer peer,bool launch){
             var ship=peer.motion.ship;if(ship==null||ship.owner!=peer.record.actor||ship.pilot!=peer.record.actor||peer.record.controlledShip!=ship.entity)return "Pilot your own ship first";

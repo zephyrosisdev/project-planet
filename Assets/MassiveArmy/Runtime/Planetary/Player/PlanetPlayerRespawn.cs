@@ -17,7 +17,7 @@ namespace MassiveArmy.Planetary {
         internal void CancelRespawnPlacement()=>respawnView?.Cancel();
         internal void BeginRespawnPlacement(string item){if(LocalPlayerDead||!IndustrialWorld.RespawnItem(item))return;if(!IsFirstPerson||IndustrialDriving){SurvivalNotice="Leave the vehicle before placing a respawn point";return;}industry?.StopConstructionTools();CloseIndustryMenu();personalHud?.Close();respawnView??=new RespawnPointView(this);respawnView.Begin(item);SetPersonalCursor(false);SurvivalNotice="LMB place · R rotate · Esc cancel";}
         void UpdateRespawnGameplay(){
-            if(!IsSurvival||IndustrialAuthority==null)return;respawnView??=new RespawnPointView(this);if(RespawnPointMenuOpen){if(UnityEngine.InputSystem.Keyboard.current?.escapeKey.wasPressedThisFrame==true)respawnPointMenu.Close();else respawnPointMenu.Refresh();}
+            if(!IsSurvival||IndustrialAuthority==null)return;ResolveSwallowedShip();ResolvePassage();respawnView??=new RespawnPointView(this);if(RespawnPointMenuOpen){if(UnityEngine.InputSystem.Keyboard.current?.escapeKey.wasPressedThisFrame==true)respawnPointMenu.Close();else respawnPointMenu.Refresh();}
             if(LocalPlayerDead){
                 if(!deathPresented){deathPresented=true;equippedConstructionItem=null;equippedConstructionSlot=-2;inventorySlotUi?.Cancel();industry.StopForPlayerDeath();groundVehicles?.ReleaseControl();respawnPointMenu?.Close();personalHud?.Close();respawnView.Cancel();usingItem=0;if(heldItem!=null)heldItem.SetActive(false);player.SetActive(false);spacecraft?.SetActive(false);IndustrialAuthority.RecordPlayerDeath(1);deathScreen?.Show();}
                 SetPersonalCursor(true);deathScreen?.Refresh();

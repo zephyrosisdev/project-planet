@@ -68,7 +68,7 @@ namespace MassiveArmy.Networking {
                 onlineSlots.Refresh();
             }
         }
-        void TickOnlineInventory(){if(HeadlessProbeClient)return;if(inventoryToolkit==null){inventoryToolkit=new RtsUiController(transform,BuildOnlineInventory,RefreshOnlineInventory,()=>Online);inventoryToolkit.Attach();}inventoryToolkit.Tick();}
+        void TickOnlineInventory(){if(HeadlessProbeClient)return;if(inventoryToolkit==null){inventoryToolkit=new RtsUiController(transform,BuildOnlineInventory,RefreshOnlineInventory,()=>Online);inventoryToolkit.Attach();}inventoryToolkit.Tick();Filmed(inventoryToolkit);}
         void DisposeOnlineInventory(){lootInventoryCache.Clear();lastEquippedSlot=-2;lastEquippedItem=null;onlineSlots?.Dispose();onlineSlots=null;inventoryToolkit?.Dispose();inventoryToolkit=null;inventoryRoot=inventoryPanel=lootSlots=null;onlineCompass=null;campMenu=null;campPanel=null;campMenuOpen=false;craftingPanel=craftingGrid=craftingDetails=craftingQueue=null;updateCraftingDetails=null;craftingTiles.Clear();craftingStationIds.Clear();craftingMachine=0;industryTools=false;}
         string DropNetworkInventory(Peer peer,SurvivalAction action){
             if(action.from==null||action.from.section!="player"||action.from.entity!=0)return "Only carried items can be dropped";

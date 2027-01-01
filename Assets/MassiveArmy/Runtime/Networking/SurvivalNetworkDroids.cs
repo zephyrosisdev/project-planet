@@ -57,7 +57,8 @@ namespace MassiveArmy.Networking
                 return null;
             }
 
-            var hold = SurvivalShipInteriorModel.World(ship, ShipModules.P(0, -4, -24));
+            var layout = authority.World.Ship(ship.owner);
+            var hold = SurvivalShipInteriorModel.World(ship, layout != null && layout.Grid ? layout.Deck.hold : ShipModules.P(0, -4, -24));
             if (peer.record.attachedShip != ship.entity || actor.pose.body != ship.pose.body || actor.pose.Distance(hold) > 12)
                 return "Walk within 12 m of the hold in the hangar";
             return authority.TransferDroidCargo(actor.id, ship.entity, action.slot, action.item, action.count, action.kind == "hold-withdraw");

@@ -62,6 +62,8 @@ namespace MassiveArmy.Industrial {
     [Serializable] public sealed partial class IndustrialWorld {
         public const int Version=1;public int version=Version;public long nextId=1,tick,journalSequence;
         public List<string> navigationSurvey=new List<string>();
+        /// <summary>The offline survivor's; see Worldline.</summary>
+        public string worldline="";
         public string navigationCheckpoint;
         public List<IndustrialActor> actors=new List<IndustrialActor>();public List<IndustrialMachine> machines=new List<IndustrialMachine>();
         public List<ConstructionStorageRecord> buildStates=new List<ConstructionStorageRecord>();
@@ -205,7 +207,7 @@ namespace MassiveArmy.Industrial {
                     var lane=belts.Find(x=>x.id==c.target);var laneSource=lane==null?null:Machine(lane.source);var laneTarget=lane==null?null:Machine(lane.target);if(lane==null||lane.owner!=a.id||a.health<=0||laneSource==null||laneTarget==null||laneSource.owner!=a.id||laneTarget.owner!=a.id||Math.Min(InteractionDistance(a.pose,laneSource.pose),InteractionDistance(a.pose,laneTarget.pose))>12)return Fail("Move within 12 m of either owned belt endpoint");
                     var beltRefund=lane.resourceConstruction?lane.constructionPaid:IndustrialConstruction.WithActivity(new[]{IndustrialCatalog.S("belt-kit",1)},0);var beltRecovery=new List<ItemStack>(beltRefund);foreach(var item in lane.items)beltRecovery.Add(new ItemStack(item.item,1){activity=item.activity});if(!a.inventory.CanAddBatch(beltRecovery))return Fail("Make room to recover belt contents");
                     apply=()=>{foreach(var item in lane.items)a.inventory.Add(item.item,1,item.activity);IndustrialConstruction.Return(a.inventory,beltRefund);belts.Remove(lane);connectionRevision++;};break;
-                case "ship-initialize":case "ship-place":case "ship-remove":case "ship-wire":case "ship-unwire":
+                case "ship-initialize":case "ship-design":case "ship-place":case "ship-remove":case "ship-wire":case "ship-unwire":
                     string shipError=PrepareShip(a,c,out apply);if(shipError!=null)return Fail(shipError);break;
                 default:
                     if(c.kind==null||!c.kind.StartsWith("tribe-",StringComparison.Ordinal))return Fail("Unknown action");

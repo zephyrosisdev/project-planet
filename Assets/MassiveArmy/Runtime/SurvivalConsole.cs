@@ -41,7 +41,7 @@ namespace MassiveArmy
             ui = new RtsUiController(parent, Build, () => { }, () => false);
             ui.SetSortOrder(100);
             ui.Attach();
-            Write("god  |  give item \"item name\" \"amount\"  |  whoami" + (multiplayer ? "  |  whoami copy  |  world save" : ""));
+            Write("god  |  give item \"item name\" \"amount\"  |  ship random [role] [size] [style] [seed]  |  ship starter  |  whoami" + (multiplayer ? "  |  whoami copy  |  world save" : ""));
         }
 
         void Build(VisualElement root)
@@ -167,6 +167,36 @@ namespace MassiveArmy
         internal static bool Is(string command, string word) =>
             string.Equals(command, word, StringComparison.OrdinalIgnoreCase);
 
+        internal static bool IsShip(string command) => Is(command, "ship") ||
+            command != null && command.StartsWith("ship ", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Works out which ship a command asks for and builds it once to prove it can be.</summary>
+        internal static string PlanShip(string command, out string brief, out ShipDeck deck, out string feedback)
+        {
+            const string Usage = "ship random [fighter|scout|explorer|freighter|warship] [small|medium|large] [aerospace|industrial|military|frontier|exotic] [seed]  or  ship starter";
+            brief = feedback = null;
+            deck = null;
+            if (command.Length > MaxCommandLength) return "Invalid command";
+            var words = command.Split(new[] { ' ' }, 3, StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length == 2 && Is(words[1], "starter"))
+            {
+                brief = "starter";
+                deck = new ShipDeck(ShipDesigns.Create("explorer"));
+                feedback = "Your starting ship is back";
+                return null;
+            }
+            if (words.Length < 2 || !Is(words[1], "random")) return Usage;
+            if (!ShipBrief.FromWords(words.Length > 2 ? words[2] : "", Guid.NewGuid().GetHashCode() & int.MaxValue, out var wanted, out var unknown))
+                return "Unknown word \"" + unknown + "\". " + Usage;
+            ShipBlueprint blueprint;
+            try { blueprint = ShipGenerator.Create(wanted); }
+            catch (InvalidOperationException) { return "No ship could be built for " + wanted + ". Try another seed."; }
+            brief = wanted.ToString();
+            deck = new ShipDeck(blueprint);
+            feedback = $"{blueprint.name}: {blueprint.parts.Count} parts, {deck.mass / 1000:0} t, {(deck.field.fault == null ? "can warp" : "no warp")}. Repeat it with: ship random {brief.Replace('/', ' ')}";
+            return null;
+        }
+
         internal static string Execute(IndustrialAuthority authority, long actorId, PersonalItemCatalogue items,
             string command, out string feedback)
         {
@@ -184,7 +214,7 @@ namespace MassiveArmy
             }
 
             var match = Give.Match(command);
-            if (!match.Success) return "Commands: god | give item \"item name\" \"amount\" | whoami";
+            if (!match.Success) return "Commands: god | give item \"item name\" \"amount\" | ship random [role] [size] [style] [seed] | ship starter | whoami";
             string requested = (match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value).Trim();
             string amount = match.Groups[3].Success ? match.Groups[3].Value : match.Groups[4].Value;
             if (!int.TryParse(amount, NumberStyles.None, CultureInfo.InvariantCulture, out int count) || count < 1 || count > 2000)
@@ -229,6 +259,7 @@ namespace MassiveArmy.Planetary
                 offlineConsole = new SurvivalConsole(transform, command =>
                 {
                     if (SurvivalConsole.Is(command, "whoami")) return "Single Player";
+                    if (SurvivalConsole.IsShip(command)) return ChangeOfflineShip(command);
                     string error = SurvivalConsole.Execute(IndustrialAuthority, 1, PersonalItems, command, out string feedback);
                     if (error == null && SurvivalConsole.Is(command, "god"))
                     {
@@ -239,6 +270,34 @@ namespace MassiveArmy.Planetary
                 });
             }
             offlineConsole?.Tick(!(personalHud?.TextFocused ?? false), keys);
+        }
+
+        string ChangeOfflineShip(string command)
+        {
+            string error = SurvivalConsole.PlanShip(command, out var brief, out var deck, out var feedback);
+            return error ?? RebuildOfflineShip(brief, deck) ?? feedback;
+        }
+
+        /// <summary>Replaces the landed ship with a design that has already been checked. Returns why not.</summary>
+        internal string RebuildOfflineShip(string design, ShipDeck deck)
+        {
+            var craft = spacecraft;
+            var data = IndustrialAuthority?.World;
+            var assembly = data?.Ship(1);
+            if (craft == null || assembly == null) return "Your ship is not here";
+            if (!craft.Landed || craft.Docked) return "Land your ship first";
+            if (LocalPlayerDead) return "Respawn first";
+            var local = craft.BodyToLocal(PlayerForValidation.PreciseBodyPosition);
+            if (craft.InteriorContains(local) || deck.Surrounds(local.x, local.y, local.z) || assembly.Deck?.Surrounds(local.x, local.y, local.z) == true)
+                return "Step outside and clear of the ship first";
+            if (GroundVehicles?.HasParked == true) return "Unload your vehicles first";
+            if (data.HoldsAboard(craft.FrameForConsole)) return "Recover respawn points, machinery and loose items from the ship first";
+            var actor = data.Actor(1);
+            var result = IndustrialAuthority.Execute(1, new IndustrialCommand { kind = "ship-design", item = design, sequence = actor.lastSequence + 1 });
+            if (!result.accepted) return result.message;
+            craft.SetAssembly(data.Ship(1));
+            IndustrialAuthority.Save();
+            return null;
         }
     }
 }
@@ -305,8 +364,59 @@ namespace MassiveArmy.Networking
                 if (error == null) feedback = "World save queued. The server log confirms completion.";
                 return error;
             }
+            if (SurvivalConsole.IsShip(command)) return ChangeShip(peer, command, out feedback);
             serverItems ??= PersonalItemCatalogue.Load();
             return SurvivalConsole.Execute(authority, peer.record.actor, serverItems, command, out feedback);
+        }
+
+        string ChangeShip(Peer peer, string command, out string feedback)
+        {
+            feedback = null;
+            string error = SurvivalConsole.PlanShip(command, out var brief, out var deck, out var planned);
+            if (error != null) return error;
+            error = RebuildShip(peer, brief, deck);
+            if (error != null) return error;
+            // The journal holds only the brief, so store the finished ship soon.
+            QueueWorldSave(Time.realtimeSinceStartupAsDouble);
+            feedback = planned;
+            return null;
+        }
+
+        /// <summary>Replaces a landed, empty ship with a design that has already been checked. Returns why not.</summary>
+        string RebuildShip(Peer peer, string design, ShipDeck deck)
+        {
+            var world = authority.World;
+            var actor = world.Actor(peer.record.actor);
+            if (actor == null || actor.health <= 0) return "Respawn first";
+            var ship = world.multiplayer.ships.Find(s => s.owner == actor.id);
+            var assembly = world.Ship(actor.id);
+            if (ship == null || assembly == null) return "Your ship is not here";
+            if (!ship.landed || ship.autoFlight || ship.navigating || ship.folding || ship.recalling || ship.pilot != 0 || ship.dockedStation != 0)
+                return "Land your ship and leave the pilot seat first";
+            if (world.multiplayer.players.Exists(p => p.attachedShip == ship.entity)) return "Everyone must leave the ship first";
+            if (world.HoldsAboard(ship.entity) || world.multiplayer.vehicles.Exists(v => v.pose.frame == ship.entity))
+                return "Recover vehicles, respawn points, machinery and loose items from the ship first";
+            bool InTheWay(FramePose pose)
+            {
+                if (pose.body != ship.pose.body || pose.frame != 0) return false;
+                var local = ShipLocal(ship, pose);
+                return deck.Surrounds(local.x, local.y, local.z) || assembly.Deck?.Surrounds(local.x, local.y, local.z) == true;
+            }
+            foreach (var person in world.actors)
+                if (!person.networkAbsent && person.health > 0 && InTheWay(person.pose)) return "Everyone must stand clear of the ship first";
+            foreach (var vehicle in world.multiplayer.vehicles)
+                if (InTheWay(vehicle.pose)) return "Move vehicles clear of the ship first";
+            foreach (var machine in world.machines)
+                if (InTheWay(machine.pose)) return "Machinery is in the way of that ship";
+            foreach (var other in world.multiplayer.ships)
+                if (other != ship && other.pose.body == ship.pose.body && ShipsOverlap(ship, deck, other, world.Ship(other.owner)?.Deck)) return "Another ship is in the way of that ship";
+            if (BuildingInTheWay(ship, deck)) return "A building is in the way of that ship";
+            var result = authority.Execute(actor.id, new IndustrialCommand { kind = "ship-design", item = design, sequence = actor.lastSequence + 1 });
+            if (!result.accepted) return result.message;
+            ship.rearOpen = ship.innerOpen = ship.bayOpen = ship.stairOpen = false;
+            interiorModels.Remove(ship.entity);
+            RefreshShipConstruction(actor.id);
+            return null;
         }
     }
 }

@@ -5,12 +5,12 @@ using MassiveArmy.Planetary;
 using UnityEngine;
 namespace MassiveArmy.Networking {
     public sealed partial class SurvivalNetworkSession {
-        PlanetDefinition pendingNetworkPlanet;
+        PlanetDefinition pendingNetworkPlanet;int reportedReady;
         double nextNetworkPreparation;
         void PublishRegion(ulong client,Peer peer,int body){
             if(peer.regionBody==body)return;
             if(manager!=null)Send(RegionMessage,client,new SurvivalRegion{definition=JsonUtility.ToJson(surfaces[body].Definition),simulationSeconds=authority.World.multiplayer.simulationSeconds});
-            peer.regionBody=body;peer.delivery=new SurvivalInterestDelivery();peer.visible.Clear();peer.nextProxyTick.Clear();peer.privateSignature=null;
+            peer.regionBody=body;peer.readyBody=0;peer.delivery=new SurvivalInterestDelivery();peer.visible.Clear();peer.nextProxyTick.Clear();peer.privateSignature=null;
             if(peer.large!=null){peer.cancelTransfer=peer.large.sender.Id;peer.large=null;}
         }
         void ChangeClientRegion(SurvivalRegion region){
@@ -23,6 +23,8 @@ namespace MassiveArmy.Networking {
         }
         void UpdateNetworkPlanetPreparation(){
             if(app==null||universe?.Galaxy==null)return;
+            int ready=app.ReadyNetworkPlanet;
+            if(ready!=reportedReady&&pendingNetworkPlanet==null&&latest?.motion?.ship!=null){reportedReady=ready;if(ready!=0)Submit(new SurvivalAction{kind="region-ready",entity=ready});}
             if(pendingNetworkPlanet!=null){
                 if(!app.HasPreparedNetworkPlanet){var definition=pendingNetworkPlanet;pendingNetworkPlanet=null;app.StartNetworkSurvival(JsonUtility.ToJson(definition),this);}
                 else if(latest?.motion?.pose.body==pendingNetworkPlanet.bodyId&&app.ActivatePreparedNetworkPlanet(pendingNetworkPlanet.bodyId,this)){
@@ -37,6 +39,8 @@ namespace MassiveArmy.Networking {
             if(current==null)return;
             var navigation=ship.navigating?PresentationPhysics(ship).navigation:default;
             var galaxy=universe.Galaxy;
+            var beyond=string.IsNullOrEmpty(ship.physics)?null:FarSide(ship,PresentationPhysics(ship),current);
+            if(beyond!=null){app.PrepareNetworkPlanet(beyond,universe.Settings.RuntimeSizeMultiplier,this);return;}
             if(navigation.Active&&navigation.phase<=NavigationPhase.Warp){
                 int node=Array.FindIndex(galaxy.Nodes,body=>body.stableId==navigation.destination);
                 if(node>=0&&galaxy.Nodes[node].planet>=0){
@@ -63,11 +67,17 @@ namespace MassiveArmy.Networking {
             if(universe==null||ship.landed||ship.autoFlight)return;
             if(ship.navigating&&GetNavigationForRegion(ship).phase<=NavigationPhase.Warp)return;
             int target=universe.ClosestRegion(ship.pose.body,SurvivalVehicleSimulation.Position(ship.pose));
-            if(target==ship.pose.body||!universe.Owns(target,Config.instanceId)||!surfaces.ContainsKey(target))return;
+            if(target==ship.pose.body||!universe.Owns(target,Config.instanceId)||!surfaces.ContainsKey(target)||HoldRegion(ship,target))return;
             int previous=ship.pose.body;var physics=JsonUtility.FromJson<PlanetShipSimulationSnapshot>(ship.physics);
-            if(physics.navigation.Active&&physics.navigation.phase<=NavigationPhase.Warp)return;
-            var position=physics.pose.position;var velocity=physics.cruiseActive?physics.cruiseReturnVelocity:physics.pose.linearVelocity;
+            // Warp runs on in the frame it began in. Changing region would cut it and rebuild the scene in mid flight.
+            if(physics.cruiseActive||physics.navigation.Active&&physics.navigation.phase<=NavigationPhase.Warp)return;
+            var position=physics.pose.position;var velocity=physics.pose.linearVelocity;
             universe.Reframe(previous,target,ref position,ref velocity);physics.pose.position=position;physics.pose.linearVelocity=velocity;physics.autoFlight=physics.cruiseActive=false;physics.cruiseInhibited=true;
+            PlaceShip(ship,target,physics);
+        }
+        /// <summary>Puts a ship on a region with everything and everyone it carries.</summary>
+        void PlaceShip(SurvivalShipState ship,int target,PlanetShipSimulationSnapshot physics){
+            var position=physics.pose.position;var velocity=physics.pose.linearVelocity;
             ship.pose=new FramePose{body=target,x=position.x,y=position.y,z=position.z,yaw=ship.pose.yaw};ship.velocityX=velocity.x;ship.velocityY=velocity.y;ship.velocityZ=velocity.z;ship.physics=JsonUtility.ToJson(physics);
             foreach(var player in authority.World.multiplayer.players)if(player.attachedShip==ship.entity)player.interiorPose.body=target;
             foreach(var peer in peers.Values)if(peer.record.attachedShip==ship.entity){peer.motion.pose.body=target;peer.motion.ship=ship;peer.motion.epoch++;peer.input.Clear();peer.actions.Clear();}

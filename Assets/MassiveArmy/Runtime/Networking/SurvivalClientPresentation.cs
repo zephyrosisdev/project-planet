@@ -20,7 +20,11 @@ namespace MassiveArmy.Networking {
         }
     }
     internal static class SurvivalClientPresentation {
-        internal static bool SameFrame(SurvivalMotion a,SurvivalMotion b)=>a!=null&&b!=null&&a.epoch==b.epoch&&a.pose.body==b.pose.body&&a.pose.frame==b.pose.frame&&a.interior==b.interior&&a.ship?.entity==b.ship?.entity&&a.vehicle?.entity==b.vehicle?.entity;
+        internal static bool SameFrame(SurvivalMotion a,SurvivalMotion b)=>SameJourney(a,b)&&a.ship?.passages==b.ship?.passages;
+        /// <summary>Like SameFrame, but a wormhole may lie between the two. Places cannot be compared across one; clocks can.</summary>
+        internal static bool SameJourney(SurvivalMotion a,SurvivalMotion b)=>a!=null&&b!=null&&a.epoch==b.epoch&&a.pose.body==b.pose.body&&a.pose.frame==b.pose.frame&&a.interior==b.interior&&a.ship?.entity==b.ship?.entity&&a.vehicle?.entity==b.vehicle?.entity;
+        /// <summary>On the same deck both times, even if the ship went through a wormhole in between.</summary>
+        internal static bool SameDeck(SurvivalMotion a,SurvivalMotion b)=>a!=null&&b!=null&&a.interior&&b.interior&&a.ship!=null&&b.ship!=null&&a.vehicle==null&&b.vehicle==null&&a.epoch==b.epoch&&a.ship.entity==b.ship.entity&&a.pose.body==b.pose.body&&a.pose.frame==b.pose.frame;
         internal static bool WalkingRampTransition(SurvivalMotion a,SurvivalMotion b)=>
             a!=null&&a.interior!=b.interior&&a.epoch==b.epoch&&a.pose.body==b.pose.body&&
             a.vehicle==null&&b.vehicle==null&&!a.eva&&!b.eva&&
@@ -54,7 +58,7 @@ namespace MassiveArmy.Networking {
         }
         internal static void ApplyOwnerLook(SurvivalMotion previousView,SurvivalMotion view,Vector2 frameLook){
             bool ramp=WalkingRampTransition(previousView,view);
-            if(!ramp&&!SameFrame(previousView,view))return;
+            if(!ramp&&!SameFrame(previousView,view)&&!SameDeck(previousView,view))return;
             // Steering a ship moves the craft itself. Free look stays local to
             // the camera so rewinding simulation never replays mouse motions.
             if(view.vehicle==null&&view.ship!=null&&!view.interior&&view.ship.pilot==view.actor)return;
@@ -74,12 +78,21 @@ namespace MassiveArmy.Networking {
             heading=Quaternion.AngleAxis(frameLook.x,newUp)*SurvivalMovement.Tangent(heading,newUp);
             view.forwardX=heading.x;view.forwardY=heading.y;view.forwardZ=heading.z;
         }
-        internal static SurvivalMotion Sample(SurvivalMotion previous,SurvivalMotion current,float fraction,Vector2 pendingLook,Double3 correction,Double3 shipCorrection=default,Quaternion shipRotationCorrection=default,Double3? orbitCentre=null){
+        internal static bool Interpolates(SurvivalMotion previous,SurvivalMotion current)=>SameFrame(previous,current)&&(SurvivalPrediction.IsWalking(current)
+            ?previous.tick+1==current.tick:Adjacent(previous,current));
+        /// <summary>A step to blend from when a ship has just crossed: the far side, one step back along its flight. No path joins
+        /// the two ends, so without it the view would stand still for a tick.</summary>
+        internal static SurvivalMotion BeforePassage(SurvivalMotion now,double seconds){
+            var before=now.Copy();before.tick--;before.sequence--;var ship=before.ship;
+            ship.pose.x-=ship.velocityX*seconds;ship.pose.y-=ship.velocityY*seconds;ship.pose.z-=ship.velocityZ*seconds;
+            if(!before.interior&&before.vehicle==null)before.pose=ship.pose;
+            return before;
+        }
+        internal static SurvivalMotion Sample(SurvivalMotion previous,SurvivalMotion current,float fraction,Vector2 pendingLook,Double3 correction,Double3 shipCorrection=default,Quaternion shipRotationCorrection=default,Double3? orbitCentre=null,Double3? earlierCentre=null,Double3? drawnCentre=null){
             var view=current.Copy();if(current.ship!=null&&!current.interior&&current.vehicle==null&&current.ship.pilot==current.actor)pendingLook=Vector2.zero;fraction=Mathf.Clamp01(fraction);
             bool parkedControls=AtParkedShipControls(current);
             if(parkedControls)correction=default;
-            bool interpolate=SameFrame(previous,current)&&(SurvivalPrediction.IsWalking(current)
-                ?previous.tick+1==current.tick:Adjacent(previous,current));
+            bool interpolate=Interpolates(previous,current);
             if(interpolate){
                 if(!parkedControls){
                     view.pose.x=Mathf.LerpUnclamped(0,1,fraction)*(current.pose.x-previous.pose.x)+previous.pose.x;
@@ -103,10 +116,12 @@ namespace MassiveArmy.Networking {
                 var actual=SurvivalVehicleSimulation.Position(current.ship.pose)-centre;
                 double radius=actual.Magnitude;
                 if(interpolate){
-                    double earlier=(SurvivalVehicleSimulation.Position(previous.ship.pose)-centre).Magnitude;
+                    double earlier=(SurvivalVehicleSimulation.Position(previous.ship.pose)-(earlierCentre??centre)).Magnitude;
                     radius=earlier+(radius-earlier)*fraction;
                 }
                 // Keep tangential smoothing without turning it into a change in altitude.
+                // The centre moves too, so draw round where it is at this instant.
+                centre=drawnCentre??centre;
                 var drawn=SurvivalVehicleSimulation.Position(view.ship.pose)-centre;
                 double drawnRadius=drawn.Magnitude;
                 var point=centre+(drawnRadius>1e-12?drawn*(radius/drawnRadius):actual);
@@ -140,6 +155,8 @@ namespace MassiveArmy.Networking {
         SurvivalMotion previousRenderState,visualMotion;Double3 visualCorrection,visualShipCorrection;Quaternion visualShipRotationCorrection=Quaternion.identity;bool snapPresentation;
         long hardCandidateTick=-1;
         internal SurvivalMotion VisualMotion=>visualMotion;
+        /// <summary>Checks work out what a player would be shown without a scene to show it in.</summary>
+        internal bool DrawsHeadless;
         bool InWarp(SurvivalShipState ship)=>ship?.navigating==true&&!string.IsNullOrEmpty(ship.physics)
             &&PresentationPhysics(ship).navigation.phase==NavigationPhase.Warp;
 
@@ -149,6 +166,13 @@ namespace MassiveArmy.Networking {
             if(!motion.interior&&motion.vehicle==null)visualCorrection=default;
         }
 
+        /// <summary>When the newest step is the one that went through, blends from the far side instead of from nowhere.
+        /// Without it the drawn clock leaps to the end of the step. Feet and their smoothing are on the deck, so they carry on.</summary>
+        void BlendFromPassage(SurvivalMotion near){
+            if(near?.ship==null||predicted?.ship==null||near.ship.entity!=predicted.ship.entity||near.ship.passages==predicted.ship.passages)return;
+            previousRenderState=SurvivalClientPresentation.BeforePassage(predicted,(double)Config.testTimeScale/Config.tickRate);
+            if(SurvivalClientPresentation.SameDeck(near,predicted))previousRenderState.pose=near.pose;
+        }
         void ReconcilePresentation(SurvivalMotion before,SurvivalMotion replayPrevious=null){
             bool ramp=SurvivalClientPresentation.WalkingRampTransition(before,predicted);
             if(!ramp&&!SurvivalClientPresentation.SameFrame(before,predicted))return;
@@ -158,6 +182,7 @@ namespace MassiveArmy.Networking {
             previousRenderState=replayPrevious;
             if(previousRenderState==null&&predicted.sequence>0&&predictionHistory.TryGetValue(predicted.sequence-1,out var prior)&&
                 SurvivalClientPresentation.SameFrame(prior,predicted))previousRenderState=prior.Copy();
+            if(previousRenderState==null||!SurvivalClientPresentation.SameFrame(previousRenderState,predicted))BlendFromPassage(replayPrevious??StepBefore());
             var newView=SurvivalClientPresentation.Sample(previousRenderState,predicted,fraction,Vector2.zero,default);
             if(ramp){
                 var feet=oldView.interior?SurvivalShipInteriorModel.World(oldView.ship,oldView.pose):oldView.pose;
@@ -180,6 +205,7 @@ namespace MassiveArmy.Networking {
                 visualShipRotationCorrection=(visualShipRotationCorrection*SurvivalShipInteriorModel.Rotation(oldView.ship)*Quaternion.Inverse(SurvivalShipInteriorModel.Rotation(newView.ship))).normalized;
             }
         }
+        SurvivalMotion StepBefore()=>predicted.sequence>0&&predictionHistory.TryGetValue(predicted.sequence-1,out var step)?step:null;
         bool ConfirmHardCorrection(long tick,bool beyondLimit,bool severe){
             if(severe)return true;
             if(!beyondLimit){hardCandidateTick=-1;return false;}
@@ -197,7 +223,15 @@ namespace MassiveArmy.Networking {
             return new SurvivalCorrectionProfile(Config.walkFreeError,Config.walkSnap,1.25);
         }
         void ResetPresentation(){previousRenderState=null;visualCorrection=visualShipCorrection=default;visualShipRotationCorrection=Quaternion.identity;hardCandidateTick=-1;snapPresentation=true;}
-        Double3? OrbitPresentationCentre(SurvivalShipState ship){
+        CelestialState[] centreStates;
+        /// <summary>Seconds the drawn world is behind the last simulated step. Everything drawn uses one instant: at orbital
+        /// speed a wormhole or a star moves kilometres between two steps.</summary>
+        double presentationLag;
+        double PresentationLag(){
+            if(!SurvivalClientPresentation.Interpolates(previousRenderState,predicted))return 0;
+            return (1-Mathf.Clamp01(clientAccumulator*Config.tickRate))*(double)Config.testTimeScale/Config.tickRate;
+        }
+        Double3? OrbitPresentationCentre(SurvivalShipState ship,double time){
             if(ship==null||ship.landed||ship.autoFlight||string.IsNullOrEmpty(ship.physics))return null;
             var flight=PresentationPhysics(ship);
             if(!flight.orbitHold)return null;
@@ -206,7 +240,11 @@ namespace MassiveArmy.Networking {
             int source=body==null?-1:galaxy?.NodeFor(body)??-1;
             int target=flight.orbitHoldNode;
             if(galaxy==null||target<0)return new Double3();
-            return source>=0&&target<galaxy.Current.Length?galaxy.Current[target].position-galaxy.Current[source].position:(Double3?)null;
+            if(source<0||target>=galaxy.Current.Length)return null;
+            if(target==source)return new Double3();
+            if(centreStates==null||centreStates.Length!=galaxy.Current.Length)centreStates=new CelestialState[galaxy.Current.Length];
+            galaxy.Evaluate(time,centreStates);
+            return centreStates[target].position-centreStates[source].position;
         }
 #if UNITY_EDITOR || UNITY_SERVER || SURVIVAL_GRAPHICS_PROBE
         static readonly bool baselineArgument=Array.IndexOf(Environment.GetCommandLineArgs(),"-survival-client-baseline")>=0;
@@ -221,7 +259,7 @@ namespace MassiveArmy.Networking {
             }
         }
         void PresentClientFrame(bool blocked,float elapsed,Vector2 frameLook,Vector2 movement){
-            if(clientWorld==null)return;
+            if(clientWorld==null&&!DrawsHeadless)return;
             if(ClientBaseline){visualMotion=predicted;clientWorld.PresentNetworkObserver(predicted,snapPresentation);snapPresentation=false;return;}
             bool walking=SurvivalPrediction.IsWalking(predicted);
             if(walking)visualCorrection=SurvivalClientPresentation.WalkingCorrection(predicted,visualCorrection);
@@ -236,16 +274,23 @@ namespace MassiveArmy.Networking {
                 visualShipRotationCorrection=Quaternion.identity;
             }else if(predicted.ship!=null)visualShipCorrection=ShipCorrectionProfile.Smooth(visualShipCorrection,elapsed,Config.testTimeScale,keepFreeZone:!automaticFlight);
             visualShipRotationCorrection=Quaternion.Slerp(visualShipRotationCorrection,Quaternion.identity,(float)(1-Math.Exp(-15*elapsed)));
-            var orbitCentre=OrbitPresentationCentre(predicted.ship);
-            if(orbitCentre.HasValue){
+            double stepped=StationTime(predicted);presentationLag=PresentationLag();
+            var orbitCentre=OrbitPresentationCentre(predicted.ship,stepped);
+            var earlierCentre=orbitCentre.HasValue?OrbitPresentationCentre(predicted.ship,stepped-(double)Config.testTimeScale/Config.tickRate):null;
+            var drawnCentre=orbitCentre.HasValue?OrbitPresentationCentre(predicted.ship,stepped-presentationLag):null;
+            // Prediction sets the clock back to its own step before it runs again.
+            if(universe?.Galaxy!=null){universe.Advance(stepped-presentationLag);SyncPredictionBody(ClientSimulationDefinition);}
+            if(orbitCentre.HasValue||predicted.ship!=null&&!predicted.ship.landed){
                 // Snapshot catch-up can accumulate display-only corrections over
                 // several orbital ticks. Bound that debt without rewinding physics.
+                // One tick out of step is kilometres for a fast coasting ship too, and
+                // paying that off at walking pace left it drawn far from where it was.
                 double length=visualShipCorrection.Magnitude;
                 if(length>Config.shipSnap)visualShipCorrection*=Config.shipSnap/length;
                 if(!predicted.interior&&predicted.vehicle==null)visualCorrection=visualShipCorrection;
             }
-            var nextView=SurvivalClientPresentation.Sample(previousRenderState,predicted,clientAccumulator*Config.tickRate,blocked?Vector2.zero:pendingLook,visualCorrection,visualShipCorrection,visualShipRotationCorrection,orbitCentre);
-            var ground=clientWorld.CampSurface;
+            var nextView=SurvivalClientPresentation.Sample(previousRenderState,predicted,clientAccumulator*Config.tickRate,blocked?Vector2.zero:pendingLook,visualCorrection,visualShipCorrection,visualShipRotationCorrection,orbitCentre,earlierCentre,drawnCentre);
+            var ground=clientWorld==null?null:clientWorld.CampSurface;
             if(nextView.ship!=null&&!nextView.ship.landed&&ground!=null&&
                 (automaticFlight||visualShipCorrection.Magnitude>.001||previousRenderState?.ship?.autoFlight==true)&&
                 SurvivalClientPresentation.ShipGroundClearance(nextView.ship,ground)<-.35)
@@ -266,14 +311,14 @@ namespace MassiveArmy.Networking {
                 visualCorrection+=recovery;
                 nextView.pose.x+=recovery.x;nextView.pose.y+=recovery.y;nextView.pose.z+=recovery.z;
             }
-            if(walking&&!predicted.interior&&clientWorld.CampSurface!=null&&
+            if(walking&&!predicted.interior&&ground!=null&&
                 (visualCorrection.Magnitude>.001||SurvivalClientPresentation.WalkingRampTransition(previousRenderState,predicted)))
-                KeepFeetAboveTerrain(nextView,clientWorld.CampSurface);
+                KeepFeetAboveTerrain(nextView,ground);
             visualMotion=nextView;
 #if SURVIVAL_GRAPHICS_PROBE
             Probe?.WeatherOrbitView(ref visualMotion);
 #endif
-            clientWorld.PresentNetworkObserver(visualMotion,snapPresentation,true);snapPresentation=false;
+            if(clientWorld!=null)clientWorld.PresentNetworkObserver(visualMotion,snapPresentation,true);snapPresentation=false;
         }
     }
 }

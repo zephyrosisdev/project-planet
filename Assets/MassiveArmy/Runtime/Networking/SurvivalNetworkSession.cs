@@ -38,7 +38,7 @@ namespace MassiveArmy.Networking {
         public string Status {get;private set;}="Disconnected";
         public SurvivalServerConfig Config {get;private set;}
         public long ActorId=>welcome?.actor??0;
-        public static bool ChatInputCaptured=>SurvivalConsole.CapturesInput||(Active?.chat?.BlockGameplay??false);
+        public static bool ChatInputCaptured=>SurvivalConsole.CapturesInput||ShipDesignerScreen.CapturesInput||(Active?.chat?.BlockGameplay??false);
         public static readonly KeyBindings Bindings=new KeyBindings();
         NetworkManager manager;UnityTransport transport;SurvivalServices services;SurvivalIdentityVerifier verifier;Task disconnectTask;
         readonly SurvivalNetworkMetrics metrics=new SurvivalNetworkMetrics();
@@ -63,7 +63,7 @@ namespace MassiveArmy.Networking {
             public Queue<SurvivalAction> actions=new Queue<SurvivalAction>();public long newestAction;public int actionsThisWindow;public long actionWindow;
             public SurvivalInterestDelivery delivery=new SurvivalInterestDelivery();public double tokens=65536;public HashSet<long> visible=new HashSet<long>();
             public Dictionary<long,long> nextProxyTick=new Dictionary<long,long>();public long privateShip,privateShipRevision=-1;
-            internal int regionBody;internal LargeSnapshot large;internal long nextLarge,cancelTransfer,takeoffNoticeUntil;internal string privateSignature;
+            internal int regionBody,readyBody;internal LargeSnapshot large;internal long nextLarge,cancelTransfer,takeoffNoticeUntil,nextRefit;internal string privateSignature;
         }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Boot(){
@@ -160,7 +160,7 @@ namespace MassiveArmy.Networking {
                 }
             });
             manager.CustomMessagingManager.RegisterNamedMessageHandler(ReplyMessage,(sender,reader)=>{
-                if(IsServer||sender!=NetworkManager.ServerClientId)return;var reply=Read<SurvivalActionReply>(reader,4096);Status=reply.message;if(!reply.accepted)onlineSlots?.Tell(reply.message);ReceiveConsoleReply(reply);ActionReplied?.Invoke(reply);
+                if(IsServer||sender!=NetworkManager.ServerClientId)return;var reply=Read<SurvivalActionReply>(reader,4096);Status=reply.message;if(!reply.accepted){onlineSlots?.Tell(reply.message);clientNavigationCraft?.TellNavigationTable(reply.message);}ReceiveConsoleReply(reply);ReceiveRefitReply(reply);ActionReplied?.Invoke(reply);
             });
         }
         static T Read<T>(FastBufferReader reader,int limit)=>JsonUtility.FromJson<T>(Encoding.UTF8.GetString(ReadBytes(reader,limit)));
@@ -257,7 +257,7 @@ namespace MassiveArmy.Networking {
             if(string.IsNullOrWhiteSpace(json))throw new InvalidDataException("Server config is empty");
             var config=new SurvivalServerConfig();JsonUtility.FromJsonOverwrite(json,config);config.Validate();return config;
         }
-        internal const int ServerSaveContent=17;
+        internal const int ServerSaveContent=19;
         internal static bool SupportsServerSaveContent(int version)=>version>=1&&version<=ServerSaveContent;
 #endif
 #if UNITY_SERVER
@@ -273,11 +273,16 @@ namespace MassiveArmy.Networking {
                 if(saved.universe!=null&&(saved.universe.worldId!=Config.worldId||saved.universe.seed!=Config.seed))throw new InvalidOperationException("Saved universe belongs to another world or seed; choose a separate save path");
                 if(saved.multiplayer!=null&&(saved.multiplayer.worldId!=Config.worldId||saved.multiplayer.instanceId!=Config.instanceId||saved.multiplayer.worldSeed!=Config.seed||!SupportsServerSaveContent(saved.multiplayer.contentVersion)))throw new InvalidOperationException("Server config does not match the saved world, instance, seed or content version");
                 if(saved.multiplayer!=null)saved.multiplayer.stations??=new List<SurvivalStationState>();
+                if(saved.ships!=null)foreach(var ship in saved.ships)ship.Refit();
                 saved.multiplayer??=new SurvivalSessionState{worldId=Config.worldId,instanceId=Config.instanceId,worldSeed=Config.seed,contentVersion=ServerSaveContent};authority=new IndustrialAuthority(saved,Config.savePath);authority.JournalTiming=(serialize,flush)=>{metrics.Record(SurvivalNetworkMetrics.Phase.JournalSerialize,serialize);metrics.Record(SurvivalNetworkMetrics.Phase.JournalFlush,flush);};authority.CheckpointTiming=milliseconds=>metrics.Record(SurvivalNetworkMetrics.Phase.Checkpoint,milliseconds);authority.World.InventoryPoseResolver=ResolveNetworkInventoryPose;clock.Restore(saved.multiplayer.serverTick);
                 // The recovery journal needs a base checkpoint when a world is first created.
                 bool existingSave=File.Exists(Config.savePath);
                 if(!existingSave)authority.Save();
                 InitializeUniverse(existingSave);
+                // Once per save: ships that outgrew their warp ring are given a bigger one where they are.
+                if(saved.multiplayer.contentVersion<18&&saved.ships!=null)foreach(var ship in saved.ships){string fitted=ShipRing.Upgrade(authority,ship);if(fitted!=null){Debug.Log(fitted);RefreshShipConstruction(ship.owner);}}
+                // And once more for lift jets, which ships of a player's own design were made without.
+                if(saved.multiplayer.contentVersion<19&&saved.ships!=null)foreach(var ship in saved.ships){string fitted=ShipLift.Upgrade(authority,ship);if(fitted!=null){Debug.Log(fitted);RefreshShipConstruction(ship.owner);}}
                 saved.multiplayer.contentVersion=ServerSaveContent;ResetDriverLeases();ResetPilotLeases();
                 string reliefBackup=SurvivalTerrainRelief.Migrate(authority,universe,Config.terrainReliefMultiplier);
                 await PrepareSettlementSpawn(surfaces[universe.State.homeBody].Definition);
@@ -310,7 +315,7 @@ namespace MassiveArmy.Networking {
                 UpdateWorldSave(now);
                 if(now>=nextMetricsAt){nextMetricsAt=now+30;metrics.Write(Config.savePath+".network-metrics.json",peers.Count);}
             }
-            else {if(!closing&&connectedAt>0&&welcome==null&&Time.realtimeSinceStartupAsDouble-connectedAt>30){Status="Connection timed out";_ = Disconnect(true);}TickNetworkConsole();ClientTick();}
+            else {if(!closing&&connectedAt>0&&welcome==null&&Time.realtimeSinceStartupAsDouble-connectedAt>30){Status="Connection timed out";_ = Disconnect(true);}TickNetworkConsole();TickShipDesigner();ClientTick();}
         }
         const double WorldSaveInterval=60*60;
         double nextWorldSaveAt,nextMetricsAt;
@@ -327,7 +332,11 @@ namespace MassiveArmy.Networking {
         void UpdateWorldSave(double now){
             try{if(authority.CompleteCheckpoint())Debug.Log("World checkpoint saved.");}
             catch(Exception e){Debug.LogError("World checkpoint failed; retaining journal: "+e);}
-            if(now<nextWorldSaveAt)return;
+            if(now<nextWorldSaveAt){
+                try{if(authority.CheckpointLongJournal(now))nextWorldSaveAt=now+WorldSaveInterval;}
+                catch(Exception e){Debug.LogError("Long journal checkpoint could not start; retaining journal: "+e);}
+                return;
+            }
             nextWorldSaveAt=now+WorldSaveInterval;
             QueueWorldSave(now);
         }
@@ -401,8 +410,12 @@ namespace MassiveArmy.Networking {
                     case "navigation-system-scan":
                     case "navigation-engage":
                     case "navigation-land":
+                    case "navigation-fold":
+                    case "navigation-fold-release":
+                    case "navigation-fold-hold":
                     case "navigation-cancel":
                         actionError=ApplyNavigationAction(peer,action);break;
+                    case "region-ready":peer.readyBody=(int)action.entity;break;
                     case "ship-recall":actionError=RecallShip(peer,action.entity);break;
                     case "ship-takeoff":actionError=RequestShipTakeoff(peer,action.entity);break;
                     case "ship-recall-cancel":actionError=CancelShipRecall(peer,action.entity);break;
@@ -415,6 +428,7 @@ namespace MassiveArmy.Networking {
                     case "exit-driver":actionError=ExitDriver(peer);break;
                     case "use":actionError=UseItem(peer,action.item);break;
                     case "droid-order":case "hold-deposit":case "hold-withdraw":actionError=DroidAction(peer,action);break;
+                    case "ship-refit":actionError=RefitShip(peer,action.item,out consoleFeedback);break;
                     case "console":actionError=ExecuteConsole(peer,action.item,out consoleFeedback);break;
                     case "harvest":actionError=HarvestNature(peer);break;
                     case "shoot":actionError=FireWeapon(peer,action.sequence,action.viewTick);break;
@@ -447,7 +461,7 @@ namespace MassiveArmy.Networking {
         void Publish(Func<ulong,SurvivalSnapshot,byte[],int> send){
             var rejected=new List<ulong>();
             interest.Clear();entities.Clear();
-            foreach(var peer in peers.Values){var actor=authority.World.Actor(peer.record.actor);var proxy=SurvivalPlayerProxy.From(peer.motion,actor.pose);AddEntity(actor.id*8+1,"player",actor.pose,JsonUtility.ToJson(proxy));entities[actor.id*8+1].fingerprintData=proxy.Fingerprint();var presentation=entities[actor.id*8+1];if(proxy.TryParentPose(out var local)){local.body=actor.pose.body;presentation.fingerprintPose=local;presentation.requiredParent=proxy.parent*8+(proxy.parentKind=="ship"?5:2);}}
+            foreach(var peer in peers.Values){var actor=authority.World.Actor(peer.record.actor);var proxy=SurvivalPlayerProxy.From(peer.motion,actor.pose);proxy.universe=Worldline.Code(peer.record.worldline);AddEntity(actor.id*8+1,"player",actor.pose,JsonUtility.ToJson(proxy));entities[actor.id*8+1].fingerprintData=proxy.Fingerprint();var presentation=entities[actor.id*8+1];if(proxy.TryParentPose(out var local)){local.body=actor.pose.body;presentation.fingerprintPose=local;presentation.requiredParent=proxy.parent*8+(proxy.parentKind=="ship"?5:2);}}
             foreach(var m in authority.World.machines){var canonical=ResolveNetworkInventoryPose(m.pose);if(!canonical.HasValue)continue;AddEntity(m.id*8+2,"machine",canonical.Value,"");if(m.pose.frame!=0){entities[m.id*8+2].fingerprintPose=m.pose;entities[m.id*8+2].requiredParent=m.pose.frame*8+5;}}
             foreach(var p in authority.World.piles)AddEntity(p.id*8+3,"pile",p.pose,JsonUtility.ToJson(p));
             foreach(var d in authority.World.deposits)AddEntity(d.id*8+4,"deposit",d.pose,JsonUtility.ToJson(d));
@@ -577,7 +591,7 @@ namespace MassiveArmy.Networking {
         bool deferredClientMotion;
         void ReconcileMotion(SurvivalSnapshot snapshot){
             bool reset=predicted!=null&&predicted.epoch!=snapshot.motion.epoch;
-            if(reset){unacknowledged.Clear();predictionHistory.Clear();pendingLook=Vector2.zero;totalLookX=totalLookY=0;pendingJump=pendingAssist=pendingGear=pendingLock=pendingOrbit=false;}
+            if(reset){unacknowledged.Clear();predictionHistory.Clear();pendingLook=Vector2.zero;totalLookX=totalLookY=0;pendingJump=pendingAssist=pendingGear=pendingLights=pendingLock=pendingOrbit=false;}
             unacknowledged.RemoveAll(i=>i.sequence<=snapshot.motion.sequence);
             bool sameFrame=SurvivalClientPresentation.SameFrame(predicted,snapshot.motion);
             bool ramp=SurvivalClientPresentation.WalkingRampTransition(predicted,snapshot.motion);
@@ -592,7 +606,8 @@ namespace MassiveArmy.Networking {
                 predicted=snapshot.motion.Copy();
                 if(ClientSimulationReady&&latest.self.health>0){
                     float dt=1f/Config.tickRate;
-                    if(sameFrame||ramp)
+                    // The server's news is still from the near side for a moment after a crossing. That must not reset the clock.
+                    if(sameFrame||ramp||SurvivalClientPresentation.SameJourney(previousPrediction,predicted))
                         replayPrevious=SurvivalPrediction.ReplayRecent(predicted,previousPrediction.tick,unacknowledged,predictionHistory,dt,PredictMotionDuringReplay);
                     else SurvivalPrediction.Replay(predicted,unacknowledged,predictionHistory,dt,PredictMotionDuringReplay);
                     FinishPredictionReplay(predicted);
@@ -607,7 +622,11 @@ namespace MassiveArmy.Networking {
             // comparable simulation states can confirm excess displacement.
             bool beyondLimit=!rampCrossing&&(error>=CorrectionDistance(snapshot.motion)||replayError>=snapDistance);
             bool hard=frameReset||ConfirmHardCorrection(snapshot.tick,beyondLimit,replayError>=2*snapDistance);
-            if(hard)ResetPresentation();
+            if(hard){
+                var step=visualCorrection;ResetPresentation();
+                if(SurvivalClientPresentation.SameDeck(previousPrediction,predicted)&&frameReset)visualCorrection=step;
+                BlendFromPassage(replayPrevious??StepBefore());
+            }
             else if(!retained)ReconcilePresentation(previousPrediction,replayPrevious);
 #if UNITY_EDITOR || UNITY_SERVER || SURVIVAL_GRAPHICS_PROBE
             Probe?.Snapshot(snapshot,error,previousPrediction!=null&&hard,predictionHistory,inputSequence);
@@ -632,7 +651,7 @@ namespace MassiveArmy.Networking {
             }
             if(predicted==null)return;
             long clientStarted=ClientDiagnosticsEnabled?clientDiagnostics.Begin():0;
-            if(!HeadlessProbeClient&&!dismissedNavigation){BlueprintInput();GameplayInput();PlacementInput();StationInput();}var keys=UnityEngine.InputSystem.Keyboard.current;var mouse=UnityEngine.InputSystem.Mouse.current;
+            if(!HeadlessProbeClient&&!dismissedNavigation){BlueprintInput();AutopilotInput();GameplayInput();PlacementInput();StationInput();}var keys=UnityEngine.InputSystem.Keyboard.current;var mouse=UnityEngine.InputSystem.Mouse.current;
             bool blocked=HeadlessProbeClient||ChatInputCaptured||ClientMenuOpen||blueprintWheelOpen||!Application.isFocused||clientWorld.PersonalMenuOpen;
             var movement=blocked||keys==null?Vector2.zero:new Vector2(
                 (keys.dKey.isPressed?1:0)-(keys.aKey.isPressed?1:0),
@@ -645,7 +664,7 @@ namespace MassiveArmy.Networking {
             }
 #endif
             Vector2 frameLook=Vector2.zero;
-            if(blocked){pendingLook=Vector2.zero;pendingJump=pendingAssist=pendingGear=pendingLock=pendingOrbit=false;}
+            if(blocked){pendingLook=Vector2.zero;pendingJump=pendingAssist=pendingGear=pendingLights=pendingLock=pendingOrbit=false;}
             if(!blocked&&!lookWasBlocked&&mouse!=null){
                 frameLook=mouse.delta.ReadValue()*.12f;
                 frameLook=new Vector2(Mathf.Clamp(frameLook.x,-180,180),Mathf.Clamp(frameLook.y,-180,180));
@@ -653,12 +672,20 @@ namespace MassiveArmy.Networking {
                 pendingLook=new Vector2(Mathf.Clamp(look.x,-180,180),Mathf.Clamp(look.y,-180,180));
             }
             lookWasBlocked=blocked;
+            bool helm=predicted.ship!=null&&!predicted.interior&&predicted.vehicle==null&&predicted.ship.pilot==predicted.actor;
+            ShipCinema.Tick(helm&&latest.self.health>0,!blocked);
+            // At the helm, holding left Alt moves the pilot's head instead of steering the ship.
+            if(helm){
+                bool looking=!blocked&&keys?.leftAltKey.isPressed==true;
+                CockpitLook.Step(frameLook,looking,Time.unscaledDeltaTime);
+                if(looking)pendingLook=frameLook=Vector2.zero;
+            }else CockpitLook.Reset();
             if(!blocked&&keys?.spaceKey.wasPressedThisFrame==true){
                 if(predicted.ship?.landed==true&&latest.vitals.controlledShip==predicted.ship.entity)
                     Submit(new SurvivalAction{kind="ship-takeoff",entity=predicted.ship.entity});
                 else pendingJump=true;
             }
-            if(!blocked&&keys!=null&&predicted.ship!=null&&predicted.vehicle==null&&!predicted.interior){pendingAssist|=keys[Bindings.pilotAssist].wasPressedThisFrame;pendingGear|=keys.gKey.wasPressedThisFrame;pendingLock|=keys.lKey.wasPressedThisFrame;pendingOrbit|=keys.nKey.wasPressedThisFrame;}
+            if(!blocked&&keys!=null&&predicted.ship!=null&&predicted.vehicle==null&&!predicted.interior){pendingAssist|=keys[Bindings.pilotAssist].wasPressedThisFrame;pendingGear|=keys.gKey.wasPressedThisFrame;pendingLights|=keys.tKey.wasPressedThisFrame;pendingLock|=keys.lKey.wasPressedThisFrame;pendingOrbit|=keys.nKey.wasPressedThisFrame;}
             // Sample the clock where input is consumed, so prediction and the camera
             // agree on elapsed time even when work before this Update varies.
             double now=Time.realtimeSinceStartupAsDouble;
@@ -667,7 +694,7 @@ namespace MassiveArmy.Networking {
             clientAccumulator=Mathf.Min(clientAccumulator+elapsed,.25f);float dt=1f/Config.tickRate;
             while(clientAccumulator>=dt){
                 clientAccumulator-=dt;
-                var input=new SurvivalInput{sequence=++inputSequence,epoch=predicted.epoch,brake=blocked?predicted.vehicle!=null:(predicted.ship!=null?keys?.bKey.isPressed==true:predicted.vehicle!=null&&keys?.spaceKey.isPressed==true),boost=!blocked&&keys?.leftShiftKey.isPressed==true,cruise=!blocked&&keys?.kKey.isPressed==true,toggleOrbit=pendingOrbit,z=blocked||keys==null?0:(keys.rKey.isPressed?1:0)-(keys.cKey.isPressed?1:0),roll=blocked||keys==null?0:(keys.qKey.isPressed?1:0)-(keys.eKey.isPressed?1:0),toggleAssist=pendingAssist,toggleGear=pendingGear,toggleLock=pendingLock,x=movement.x,y=movement.y,lookX=Mathf.Clamp(pendingLook.x,-180,180),lookY=Mathf.Clamp(pendingLook.y,-180,180),jump=pendingJump};pendingLook=Vector2.zero;pendingJump=pendingAssist=pendingGear=pendingLock=pendingOrbit=false;
+                var input=new SurvivalInput{sequence=++inputSequence,epoch=predicted.epoch,brake=blocked?predicted.vehicle!=null:(predicted.ship!=null?keys?.bKey.isPressed==true:predicted.vehicle!=null&&keys?.spaceKey.isPressed==true),boost=!blocked&&keys?.leftShiftKey.isPressed==true,cruise=!blocked&&keys?.kKey.isPressed==true,toggleOrbit=pendingOrbit,z=blocked||keys==null?0:(keys.rKey.isPressed?1:0)-(keys.cKey.isPressed?1:0),roll=blocked||keys==null?0:(keys.qKey.isPressed?1:0)-(keys.eKey.isPressed?1:0),toggleAssist=pendingAssist,toggleGear=pendingGear,toggleLights=pendingLights,toggleLock=pendingLock,x=movement.x,y=movement.y,lookX=Mathf.Clamp(pendingLook.x,-180,180),lookY=Mathf.Clamp(pendingLook.y,-180,180),jump=pendingJump};pendingLook=Vector2.zero;pendingJump=pendingAssist=pendingGear=pendingLights=pendingLock=pendingOrbit=false;
 #if UNITY_EDITOR || UNITY_SERVER || SURVIVAL_GRAPHICS_PROBE
                 if(Probe!=null){
                     var rawLook=new Vector2(input.lookX,input.lookY);
@@ -679,24 +706,29 @@ namespace MassiveArmy.Networking {
                 if(LoadBot!=null)input=LoadBot.Controls(input);
 #endif
 #endif
-                bool pilot=predicted.ship!=null&&!predicted.interior&&predicted.vehicle==null&&predicted.ship.pilot==predicted.actor;
-                if(!pilot){
-                    input.cumulativeLook=true;
-                    input.totalLookX=totalLookX+=input.lookX;
-                    input.totalLookY=totalLookY+=input.lookY;
-                }
-                if(SurvivalPrediction.IsWalking(predicted)){
-                    var aim=SurvivalClientPresentation.Sample(null,predicted,1,new Vector2(input.lookX,input.lookY),default);
-                    SurvivalClientPresentation.ApplyOwnerLook(visualMotion,aim,frameLook);
-                    input.walkHeading=SurvivalMovement.EncodeWalkHeading(aim);
-                }
-                RememberInput(input);
-                previousRenderState=predicted.Copy();if(latest.self.health>0)PredictMotion(predicted,input,dt);predictionHistory[input.sequence]=predicted.Copy();
+                input=StepPrediction(input,dt,frameLook);
                 Send(InputMessage,NetworkManager.ServerClientId,input,NetworkDelivery.UnreliableSequenced);
             }
             if(ClientDiagnosticsEnabled)clientDiagnostics.End("SimulationAndInput",clientStarted);long presentationStarted=ClientDiagnosticsEnabled?clientDiagnostics.Begin():0;
             PresentClientFrame(blocked,elapsed,frameLook,presentedMovement);RenderEntities();PresentClientNavigation();if(ClientDiagnosticsEnabled)clientDiagnostics.End("Presentation",presentationStarted);
             long uiStarted=ClientDiagnosticsEnabled?clientDiagnostics.Begin():0;RefreshNetworkToolkit();if(ClientDiagnosticsEnabled){clientDiagnostics.End("UI",uiStarted);clientDiagnostics.End("ClientTick",clientStarted);}
+        }
+        /// <summary>Flies or walks the local guess on by one input, and returns that input as it should be sent.</summary>
+        SurvivalInput StepPrediction(SurvivalInput input,float dt,Vector2 frameLook){
+            bool pilot=predicted.ship!=null&&!predicted.interior&&predicted.vehicle==null&&predicted.ship.pilot==predicted.actor;
+            if(!pilot){
+                input.cumulativeLook=true;
+                input.totalLookX=totalLookX+=input.lookX;
+                input.totalLookY=totalLookY+=input.lookY;
+            }
+            if(SurvivalPrediction.IsWalking(predicted)){
+                var aim=SurvivalClientPresentation.Sample(null,predicted,1,new Vector2(input.lookX,input.lookY),default);
+                SurvivalClientPresentation.ApplyOwnerLook(visualMotion,aim,frameLook);
+                input.walkHeading=SurvivalMovement.EncodeWalkHeading(aim);
+            }
+            RememberInput(input);
+            previousRenderState=predicted.Copy();if(latest.self.health>0)PredictMotion(predicted,input,dt);if(previousRenderState.ship?.passages!=predicted.ship?.passages){var near=previousRenderState;var step=visualCorrection;ResetPresentation();if(SurvivalClientPresentation.SameDeck(near,predicted))visualCorrection=step;BlendFromPassage(near);}predictionHistory[input.sequence]=predicted.Copy();
+            return input;
         }
         void RememberInput(SurvivalInput input){
             if(unacknowledged.Count>=Config.tickRate*2){
@@ -706,7 +738,7 @@ namespace MassiveArmy.Networking {
             }
             unacknowledged.Add(input);
         }
-        Vector2 pendingLook;double totalLookX,totalLookY;bool lookWasBlocked=true;bool pendingJump,pendingAssist,pendingGear,pendingLock,pendingOrbit;
+        Vector2 pendingLook;double totalLookX,totalLookY;bool lookWasBlocked=true;bool pendingJump,pendingAssist,pendingGear,pendingLights,pendingLock,pendingOrbit;
         internal void Submit(SurvivalAction action){if(closing||!Connected||!Online)return;action.sequence=++actionSequence;action.tick=predicted?.tick??latest?.tick??0;action.epoch=predicted?.epoch??latest?.motion.epoch??0;action.inputSequence=inputSequence;Send(ActionMessage,NetworkManager.ServerClientId,action);}
         public Task Disconnect(bool returnToMenu=true){if(disconnectTask!=null&&!disconnectTask.IsCompleted)return disconnectTask;return disconnectTask=DisconnectCore(returnToMenu);}
         async Task DisconnectCore(bool returnToMenu){
@@ -733,13 +765,13 @@ namespace MassiveArmy.Networking {
                 if(previousTransport!=null)Destroy(previousTransport.gameObject);
                 var previousServices=services;services=null;if(previousServices!=null)try{await previousServices.Leave();}catch(Exception e){failure??=e;}
                 if(chatCleanup!=null)await chatCleanup;if(previousChat!=null)Destroy(previousChat);
-                DisposeUniverse();peers.Clear();connectedActors.Clear();admitted.Clear();retiringConnections.Clear();visible.Clear();ClearLargeSnapshots();ClearEntityViews();DisposeVehicleSimulations();DisposeShipSimulations();unacknowledged.Clear();predictionHistory.Clear();predicted=null;latest=null;deferredClientMotion=false;visualMotion=null;ResetPresentation();pendingLook=Vector2.zero;lookWasBlocked=true;totalLookX=totalLookY=0;inputSequence=0;actionSequence=0;connectedAt=0;clientAccumulator=0;lastClientStepAt=0;inventoryOpen=industryOpen=networkMenu=false;DisposeNetworkToolkit();
+                ShipCinema.Off();DisposeUniverse();peers.Clear();connectedActors.Clear();admitted.Clear();retiringConnections.Clear();visible.Clear();ClearLargeSnapshots();ClearEntityViews();DisposeVehicleSimulations();DisposeShipSimulations();unacknowledged.Clear();predictionHistory.Clear();predicted=null;latest=null;deferredClientMotion=false;visualMotion=null;ResetPresentation();pendingLook=Vector2.zero;lookWasBlocked=true;totalLookX=totalLookY=0;inputSequence=0;actionSequence=0;connectedAt=0;clientAccumulator=0;lastClientStepAt=0;inventoryOpen=industryOpen=networkMenu=false;DisposeNetworkToolkit();
                 pendingNetworkPlanet=null;nextNetworkPreparation=0;app?.CancelNetworkPlanetPreparation();
                 if(returnToMenu&&app!=null)app.ReturnFromNetwork();clientWorld=null;if(headlessDefinition!=null)Destroy(headlessDefinition);headlessDefinition=null;
             }finally{closing=false;}
             if(failure!=null)throw new InvalidOperationException("Session cleanup failed",failure);
         }
-        void OnApplicationFocus(bool focus){if(!focus){lookWasBlocked=true;pendingLook=Vector2.zero;pendingJump=pendingAssist=pendingGear=pendingLock=pendingOrbit=false;chat?.Mute();}}
+        void OnApplicationFocus(bool focus){if(!focus){lookWasBlocked=true;pendingLook=Vector2.zero;pendingJump=pendingAssist=pendingGear=pendingLights=pendingLock=pendingOrbit=false;chat?.Mute();}}
         void OnApplicationQuit(){
             closing=true;chat?.Mute();
             try{if(authority!=null)JournalReleasedPlayers();}

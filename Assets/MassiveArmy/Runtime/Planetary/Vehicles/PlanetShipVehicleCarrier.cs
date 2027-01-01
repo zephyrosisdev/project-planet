@@ -10,9 +10,10 @@ namespace MassiveArmy.Planetary
         public SpacePose CarrierPose=>pose;
         public IVehicleCarrier ParentCarrier=>null;
         public VehicleCarrierBay[] VehicleBays=>vehicleBays;
-        public bool BoardingAvailable=>(Landed||Docked)&&Speed<.5f&&DoorFraction(0)>.95f&&DoorFraction(1)>.95f;
+        /// <summary>A grid ship takes vehicles through its open bay door.</summary>
+        public bool BoardingAvailable=>(Landed||Docked)&&Speed<.5f&&(assembly!=null&&assembly.Grid?assembly.Deck.hasBay&&(hatches.Count<3||DoorFraction(2)>.95f):DoorFraction(0)>.95f&&DoorFraction(1)>.95f);
         public bool SampleVehicleDeck(Double3 point,out VehicleGroundContact contact){
-            var local=BodyToLocal(point);contact=default;if(local.z>=-38&&ModularDeck(point,out contact))return true;
+            var local=BodyToLocal(point);contact=default;if(assembly!=null&&assembly.Grid){if(!InBay(local,1))return false;contact.position=LocalToBodyPrecise(new Vector3(local.x,(float)assembly.Deck.bayFloor,local.z));contact.normal=pose.rotation*Vector3.up;return true;}if(local.z>=-38&&ModularDeck(point,out contact))return true;
             if(Mathf.Abs(local.x)>(local.z>10?8.9f:25.4f)||local.z< -52||local.z>38)return false;
             float floor=-4;
             if(local.z< -38){if(ramp==null||!ramp.gameObject.activeInHierarchy||Mathf.Abs(local.x)>6)return false;

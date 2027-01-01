@@ -27,7 +27,8 @@ namespace MassiveArmy.Networking {
         public Vector3 landingDirection;
     }
     [Serializable] internal sealed class SurvivalPlayerProxy {
-        public int version=2;public long actor,serverTick,parent;public string name,parentKind,parentLocal;[NonSerialized] public FramePose pose;public float pitch,forwardX,forwardY,forwardZ;
+        public int version=2;public long actor,serverTick,parent;public string name,parentKind,parentLocal;/// <summary>Short code of the universe this survivor reached; see Worldline.</summary>
+        public string universe;[NonSerialized] public FramePose pose;public float pitch,forwardX,forwardY,forwardZ;
         internal static FramePose FingerprintPose(FramePose pose){pose.x=Math.Round(pose.x,3);pose.y=Math.Round(pose.y,3);pose.z=Math.Round(pose.z,3);pose.yaw=(float)Math.Round(pose.yaw,2);return pose;}
         internal string Fingerprint(){var copy=(SurvivalPlayerProxy)MemberwiseClone();copy.serverTick=0;copy.pose=FingerprintPose(pose);if(parent!=0){copy.forwardX=copy.forwardY=copy.forwardZ=0;}copy.pitch=(float)Math.Round(pitch,2);copy.forwardX=(float)Math.Round(forwardX,4);copy.forwardY=(float)Math.Round(forwardY,4);copy.forwardZ=(float)Math.Round(forwardZ,4);return JsonUtility.ToJson(copy);}
         internal bool TryParentPose(out FramePose local){
@@ -103,7 +104,9 @@ namespace MassiveArmy.Networking {
                     }
                     input.MergeEdges(edges);
                 }
-                if(i==pending.Count-1)previous=state.Copy();
+                // This is exactly one step before the newest, even when inputs in between were skipped. Number it so, or
+                // presentation takes the two for strangers and stops blending on every snapshot. Walkers blend by tick.
+                if(i==pending.Count-1){previous=state.Copy();if(!IsWalking(previous))previous.sequence=input.sequence-1;}
                 step(state,input,dt);
                 history[input.sequence]=state.Copy();
             }
@@ -114,17 +117,23 @@ namespace MassiveArmy.Networking {
     internal static class SurvivalMovement {
         public static Vector3 Forward(SurvivalMotion state){var v=new Vector3(state.forwardX,state.forwardY,state.forwardZ);return v.sqrMagnitude>.5f?v.normalized:Vector3.forward;}
         public static Vector3 Tangent(Vector3 preferred,Vector3 up){var forward=Vector3.ProjectOnPlane(preferred,up);if(forward.sqrMagnitude<.1f)forward=Vector3.ProjectOnPlane(Mathf.Abs(up.z)<.8f?Vector3.forward:Vector3.right,up);return forward.normalized;}
+        const uint DeckHeading=1u<<31;
         internal static uint EncodeWalkHeading(SurvivalMotion view){
             var forward=Forward(view);
-            if(view.interior&&view.ship!=null)forward=SurvivalShipInteriorModel.Rotation(view.ship)*forward;
+            // In flight the ship can turn, or roll over in a wormhole, between one end reading this and the other. The deck is
+            // the same for both, so send the way along it. A parked ship keeps to the ground's frame, which its ramp shares.
+            bool deck=view.interior&&view.ship!=null&&!view.ship.landed;
+            if(view.interior&&view.ship!=null&&!deck)forward=SurvivalShipInteriorModel.Rotation(view.ship)*forward;
             uint Pack(float axis)=>(uint)(Mathf.RoundToInt(Mathf.Clamp(axis,-1,1)*511)+511);
-            return (1u<<30)|Pack(forward.x)|(Pack(forward.y)<<10)|(Pack(forward.z)<<20);
+            return (1u<<30)|(deck?DeckHeading:0)|Pack(forward.x)|(Pack(forward.y)<<10)|(Pack(forward.z)<<20);
         }
         internal static Vector3 WalkForward(SurvivalMotion state,SurvivalInput input,Vector3 up){
             if(input.walkHeading!=0){
                 float Axis(int shift)=>((int)((input.walkHeading>>shift)&1023)-511)/511f;
                 var heading=new Vector3(Axis(0),Axis(10),Axis(20));
-                if(state.interior&&state.ship!=null)heading=Quaternion.Inverse(SurvivalShipInteriorModel.Rotation(state.ship))*heading;
+                bool deck=(input.walkHeading&DeckHeading)!=0,inside=state.interior&&state.ship!=null;
+                if(deck&&!inside)heading=state.ship!=null?SurvivalShipInteriorModel.Rotation(state.ship)*heading:Vector3.zero;
+                else if(inside&&!deck)heading=Quaternion.Inverse(SurvivalShipInteriorModel.Rotation(state.ship))*heading;
                 heading=Vector3.ProjectOnPlane(heading,up);
                 if(heading.sqrMagnitude>.1f)return heading.normalized;
             }

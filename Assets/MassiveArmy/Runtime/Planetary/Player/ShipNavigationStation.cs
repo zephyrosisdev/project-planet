@@ -10,9 +10,11 @@ namespace MassiveArmy.Planetary
 {
     internal sealed partial class ShipNavigationStation : IDisposable
     {
+        // A grid deck's table is half size. Keep it even: planets are spheres, and clicks are cast onto them.
+        internal const float GridScale = .5f;
         const float Width = 2.6f, Height = 1.65f, MapHeight = .24f;
         const int MarkerLimit = 40, GalaxyMarkerLimit = 97, Samples = 32;
-        static readonly Vector3 TableCameraEye = new Vector3(0, 2.75f, -3.2f);
+        internal static readonly Vector3 TableCameraEye = new Vector3(0, 2.75f, -3.2f);
         static readonly int Tint = Shader.PropertyToID("_Tint"), Projection = Shader.PropertyToID("_Projection"),
             TableMatrix = Shader.PropertyToID("_ObjectToTable"), Pulse = Shader.PropertyToID("_Pulse"), Grid = Shader.PropertyToID("_Grid");
         static readonly Color Cyan = new Color(.12f, .82f, 1f, .76f), Amber = new Color(1f, .57f, .14f, .85f),
@@ -21,6 +23,45 @@ namespace MassiveArmy.Planetary
 
         readonly PlanetSpacecraft ship;
         readonly Transform table;
+        Mesh tableDisc;
+        /// <summary>The dressed bridge models the table body and a round rim, so only a round glass
+        /// is drawn over it in place of the prefab's solids and square edge bars.</summary>
+        internal static void FitDressedBridge(Transform part, MeshRenderer renderer, bool projected, ref Mesh disc)
+        {
+            if (projected && part.name == "Projection surface")
+            {
+                part.GetComponent<MeshFilter>().sharedMesh = disc ??= Disc();
+                var warm = new MaterialPropertyBlock();
+                warm.SetColor(Tint, DressedGlass);
+                renderer.SetPropertyBlock(warm);
+            }
+            else renderer.enabled = false;
+        }
+        // Amber table glass, like the rest of the ship's instruments; the map keeps its own colours.
+        static readonly Color DressedGlass = new Color(.75f, .36f, .05f, .2f);
+        // Unit disc, one unit tall, to stand in for the unit cube it replaces.
+        static Mesh Disc()
+        {
+            const int sides = 40;
+            var vertices = new Vector3[sides + 1];
+            var uv = new Vector2[sides + 1];
+            var triangles = new int[sides * 3];
+            vertices[0] = new Vector3(0, .5f, 0);
+            uv[0] = new Vector2(.5f, .5f);
+            for (int i = 0; i < sides; i++)
+            {
+                float angle = i * Mathf.PI * 2 / sides;
+                vertices[i + 1] = new Vector3(Mathf.Cos(angle) * .5f, .5f, Mathf.Sin(angle) * .5f);
+                uv[i + 1] = new Vector2(vertices[i + 1].x + .5f, vertices[i + 1].z + .5f);
+                triangles[i * 3] = 0;
+                triangles[i * 3 + 1] = (i + 1) % sides + 1;
+                triangles[i * 3 + 2] = i + 1;
+            }
+            var mesh = new Mesh { name = "Navigation table glass", vertices = vertices, uv = uv, triangles = triangles };
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
         readonly Material hologram;
         readonly MaterialPropertyBlock properties = new MaterialPropertyBlock();
         readonly Mesh sphere, arrow;
@@ -31,7 +72,7 @@ namespace MassiveArmy.Planetary
         readonly Vector3[] line = new Vector3[Samples + 1];
         readonly VisualElement panel;
         readonly Label status, selection, info, announcementText;
-        readonly Button scan, scanSystem, plot, engage, cancel;
+        readonly Button scan, scanSystem, plot, engage, cancel, fold, holdFold;
         readonly Toggle pathsToggle, moonsToggle, signalsToggle;
         readonly List<string> survey;
         readonly double galaxyScale;
@@ -133,6 +174,8 @@ namespace MassiveArmy.Planetary
                 if (renderer == null) continue;
                 bool projected = part.name.StartsWith("Projection ", StringComparison.Ordinal);
                 renderer.sharedMaterial = projected ? hologram : steel;
+                // The dressed bridge models the table body; only the projection is drawn over it.
+                if (ship.HasDressedBridge) FitDressedBridge(part, renderer, projected, ref tableDisc);
                 if (projected) fittings.Add(renderer);
             }
 
@@ -148,18 +191,21 @@ namespace MassiveArmy.Planetary
             chartLines = new NavigationTableLines(table, Width * .5f, Height);
 
             panel = new VisualElement { name = "ship-navigation-station" };
+            var lettering = Resources.Load<UnityEngine.TextCore.Text.FontAsset>("MassiveArmy/UI/Fonts/Rajdhani SDF");
+            if (lettering != null) panel.style.unityFontDefinition = FontDefinition.FromSDFFont(lettering);
+            panel.style.fontSize = 16;
             panel.style.position = Position.Absolute;
             panel.style.top = 24;
             panel.style.right = 24;
             panel.style.width = 300;
             panel.style.paddingTop = panel.style.paddingBottom = 14;
             panel.style.paddingLeft = panel.style.paddingRight = 14;
-            panel.style.backgroundColor = new Color(.025f, .055f, .075f, .96f);
-            panel.style.color = new Color(.82f, .94f, 1);
+            panel.style.backgroundColor = new Color(.02f, .018f, .014f, .96f);
+            panel.style.color = new Color(1, .93f, .8f);
             panel.style.borderLeftWidth = 2;
             panel.style.borderLeftColor = Cyan;
             var title = AddLabel("FLIGHT NAVIGATION");
-            title.style.fontSize = 17;
+            title.style.fontSize = 21;
             title.style.unityFontStyleAndWeight = FontStyle.Bold;
             status = AddLabel("");
             selection = AddLabel("Select a body or signal");
@@ -170,7 +216,11 @@ namespace MassiveArmy.Planetary
             scanSystem = AddButton("Scan local system", StartSystemScan);
             plot = AddButton("Plot course", Plot);
             engage = AddButton("Engage autopilot", Engage);
-            cancel = AddButton("Cancel autopilot", () => { if (request == null) ship.ReleaseNavigationControl(); else request("navigation-cancel", null); });
+            cancel = AddButton("Cancel autopilot  [B]", () => { if (request == null) ship.ReleaseNavigationControl(); else request("navigation-cancel", null); });
+            fold = AddButton("Fold here", Fold);
+            fold.style.display = DisplayStyle.None;
+            holdFold = AddButton("Keep wormhole open", HoldFold);
+            holdFold.style.display = DisplayStyle.None;
             AddButton("Focus selection", () => Focus(selected));
             centreOnShip = AddButton("Centre on ship", CentreOnShip);
             AddButton("System overview", () => { overviewSystem = selected < 0 ? -1 : ship.NavigationCatalogue.Nodes[selected].system; Focus(-1); });
@@ -190,6 +240,8 @@ namespace MassiveArmy.Planetary
             panel.style.display = DisplayStyle.None;
             root.Add(panel);
             announcementText = new Label { pickingMode = PickingMode.Ignore };
+            if (lettering != null) announcementText.style.unityFontDefinition = FontDefinition.FromSDFFont(lettering);
+            announcementText.style.fontSize = 17;
             announcementText.style.position = Position.Absolute;
             announcementText.style.alignSelf = Align.Center;
             announcementText.style.bottom = 120;
@@ -210,6 +262,7 @@ namespace MassiveArmy.Planetary
         {
             table.localRotation = ship.PilotLocalRotation;
             table.localPosition = ship.NavigationTablePosition();
+            table.localScale = ship.Assembly != null && ship.Assembly.Grid ? Vector3.one * GridScale : Vector3.one;
         }
 
         void NewMarker(Mesh mesh)
@@ -295,6 +348,16 @@ namespace MassiveArmy.Planetary
             refreshAt = 0;
         }
 
+        /// <summary>The camera position over the table, in table units. A grid deck is one cell high, so
+        /// the eye comes in along its line of sight until it is under the ceiling.</summary>
+        internal static Vector3 InsideDeck(Vector3 tableEye, float height, float scale)
+        {
+            const float Rise = 1.2f;
+            var target = new Vector3(0, height, 0);
+            float highest = Rise / scale;
+            return tableEye.y <= highest ? tableEye : Vector3.Lerp(target, tableEye, (highest - height) / (tableEye.y - height));
+        }
+
         internal bool TickCamera()
         {
             if (!Open)
@@ -316,9 +379,10 @@ namespace MassiveArmy.Planetary
                 refreshAt = 0;
             }
             var tableEye = planetViewOpen ? GlobeEyeAtZoom(globeZoom) : TableCameraEye;
-            var eye = table.localPosition + table.localRotation * tableEye;
             float height = planetViewOpen ? GlobeCentre.y : MapHeight;
-            var look = Quaternion.LookRotation(table.localPosition + table.localRotation * Vector3.up * height - eye, Vector3.up);
+            if (ship.Assembly != null && ship.Assembly.Grid) tableEye = InsideDeck(tableEye, height, table.localScale.y);
+            var eye = table.localPosition + table.localRotation * Vector3.Scale(table.localScale, tableEye);
+            var look = Quaternion.LookRotation(table.localPosition + table.localRotation * Vector3.up * (height * table.localScale.y) - eye, Vector3.up);
             var t = Mathf.SmoothStep(0, 1, (Time.unscaledTime - enteredAt) / .38f);
             ship.PresentNavigationCamera(Vector3.Lerp(fromEye, eye, t), Quaternion.Slerp(fromRotation, look, t));
             HandlePointer();
@@ -449,6 +513,29 @@ namespace MassiveArmy.Planetary
             refreshAt = 0;
         }
 
+        void Fold()
+        {
+            if (ship.Fold.Charging) { if (request != null) request("navigation-fold-release", null); else ship.CancelFold(); }
+            else if (selected >= 0)
+            {
+                string id = ship.NavigationCatalogue.Nodes[selected].stableId;
+                if (request != null) request("navigation-fold", id);
+                else if (!ship.EngageFold(id, out notice)) { }
+                else notice = null;
+            }
+            refreshAt = 0;
+        }
+
+        void HoldFold()
+        {
+            bool hold = !ship.HoldsFolds;
+            if (request != null) request("navigation-fold-hold", hold ? "on" : "off"); else ship.HoldFolds(hold);
+            refreshAt = 0;
+        }
+
+        /// <summary>Shows a server's refusal, which is otherwise hidden behind the table.</summary>
+        internal void Tell(string message) { if (Open) { notice = message; refreshAt = 0; } }
+
         void Engage()
         {
             if (request != null) { if (plan.destination != null) request("navigation-engage", plan.destination); return; }
@@ -478,7 +565,7 @@ namespace MassiveArmy.Planetary
             reveal = Mathf.MoveTowards(reveal, ship.CockpitPowered ? 1 : 0, Time.unscaledDeltaTime * 1.7f);
             zoom = Mathf.Lerp(zoom, zoomTarget, 1 - Mathf.Exp(-Time.unscaledDeltaTime * 9));
             foreach (var fitting in fittings)
-                Style(fitting, fitting.name == "Projection surface" ? new Color(.08f, .48f, .7f, .17f) : Cyan, 0,
+                Style(fitting, fitting.name == "Projection surface" ? (ship.HasDressedBridge ? DressedGlass : new Color(.08f, .48f, .7f, .17f)) : Cyan, 0,
                     fitting.name == "Projection surface" ? 1 : 0);
             var state = ship.Navigation;
             if (state.phase != previousPhase)
@@ -551,7 +638,7 @@ namespace MassiveArmy.Planetary
             for (int i = 0; i < galaxy.Nodes.Length; i++)
             {
                 var body = galaxy.Nodes[i];
-                if (body.kind == CelestialKind.Barycentre || body.kind == CelestialKind.BlackHole || !showMoons && body.kind == CelestialKind.Moon) continue;
+                if (body.kind == CelestialKind.Barycentre || body.kind == CelestialKind.BlackHole && !body.Visitable || !showMoons && body.kind == CelestialKind.Moon) continue;
                 if (focus == -3 && body.kind != CelestialKind.Star && (!routeChart || i != routeBody && i != originBody)
                     || focus == -1 && system >= 0 && body.system != system) continue;
                 if (!Known(galaxy, i) && (!showSignals || focus != -3 && !Located(i)
@@ -580,7 +667,7 @@ namespace MassiveArmy.Planetary
                 bool known = Known(galaxy, node);
                 var body = galaxy.Nodes[node];
                 bool active = state.Active && state.destination == body.stableId;
-                float size = focus == -3 ? .046f : body.kind == CelestialKind.Star ? .085f :
+                float size = focus == -3 ? .046f : body.kind == CelestialKind.Star || known && body.Anomaly ? .085f :
                     !known ? .045f : .047f + .025f * Mathf.Clamp01((float)(body.radius / 200000));
                 marker.renderer.transform.localScale = Vector3.one * (node == hovered ? size * 1.2f : size);
                 var tint = node == hovered ? Color.white : active ? Green : node == selected || !known ? Amber : Cyan;
@@ -805,6 +892,15 @@ namespace MassiveArmy.Planetary
             plot.SetEnabled(selected >= 0 && (Known(galaxy, selected) || Located(selected)) && !state.EnRoute);
             engage.SetEnabled(plan.destination != null && !state.EnRoute);
             cancel.SetEnabled(state.Active);
+            var core = ship.FoldCore;
+            fold.style.display = core != null && core.Fitted ? DisplayStyle.Flex : DisplayStyle.None;
+            holdFold.style.display = fold.style.display;
+            holdFold.text = ship.Held.open ? "Close wormhole" : ship.HoldsFolds ? "Keep wormhole open: on" : "Keep wormhole open: off";
+            holdFold.SetEnabled(!ship.Fold.open && !(ship.Held.open && ship.HeldClosed));
+            fold.text = ship.Fold.Charging ? "Release fold charge" : "Fold here";
+            fold.SetEnabled(ship.Fold.Charging || !ship.Fold.Active && selected >= 0 && (Known(galaxy, selected) || Located(selected)) &&
+                ship.FoldRefusal(galaxy.Nodes[selected].stableId) == null);
+            if (core != null && core.Fitted) status.text += "\nFold core · " + ship.FoldStatus;
             UpdatePlanetControls(galaxy, state, localSystem);
         }
 
@@ -813,9 +909,12 @@ namespace MassiveArmy.Planetary
             if (!Known(galaxy, node))
                 return Name(galaxy, node) + (Located(node) ? $"\nLocated · ~{Math.Round(distance / 10000) * 10:N0} km" : "\nUnidentified · scan to locate");
             var body = galaxy.Nodes[node];
-            string type = body.kind == CelestialKind.Star ? body.stellarClass.ToString() : body.kind.ToString();
+            string type = body.kind == CelestialKind.Star ? body.stellarClass.ToString() : body.Visitable ? "Black hole" : body.Mouth ? "Wormhole" : body.White ? "White hole" : body.kind.ToString();
             string description = $"{body.name} · {type}\n{distance / 1000:N0} km away · radius {body.radius / 1000:N1} km" +
-                $"\nMass {body.Mass:E2} kg · gravity {body.SurfaceGravity:0.00} m/s²";
+                (body.Mouth ? "\nLeads to " + (Known(galaxy, body.partner) ? galaxy.Nodes[body.partner].name + " · " + galaxy.Nodes[galaxy.Nodes[body.partner].parent].name : "an uncharted system") + $"\nCrossing keeps your speed · no warp inside {body.radius * Wormhole.WarpLimit / 1000:N0} km" :
+                body.White ? "\nThrows out what falls into " + (Known(galaxy, body.passage) ? galaxy.Nodes[body.passage].name : "a black hole") + "\nNothing can enter it" :
+                body.Visitable ? (body.passage < 0 ? "" : "\nWay through: over either pole, with a fold core\nLeads to " + (Known(galaxy, body.passage) ? galaxy.Nodes[galaxy.Nodes[body.passage].parent].name : "an uncharted system")) + $"\nMass of {BlackHole.SolarMasses(body.radius):N0} Suns · last stable orbit {body.radius * BlackHole.LastOrbit / 1000:N0} km\nNo warp inside {body.radius * BlackHole.WarpLimit / 1000:N0} km" :
+                $"\nMass {body.Mass:E2} kg · gravity {body.SurfaceGravity:0.00} m/s²");
             if (body.parent >= 0 && body.meanMotion > 0)
             {
                 double speed = (galaxy.Current[node].velocity - galaxy.Current[body.parent].velocity).Magnitude;
@@ -892,6 +991,7 @@ namespace MassiveArmy.Planetary
             ArmyLifetime.Destroy(globeMaterial);
             chartLines.Dispose();
             ArmyLifetime.Destroy(table.gameObject);
+            ArmyLifetime.Destroy(tableDisc);
         }
     }
 }

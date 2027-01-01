@@ -8,7 +8,17 @@ namespace MassiveArmy.Planetary
     internal static class PlanetNavigationSensors
     {
         internal static double Range(GalaxyModel galaxy, int node, bool identify) =>
-            galaxy.Settings.navigationSensorRange * (double)Mathf.Max(1, galaxy.WorldScale) * (galaxy.Nodes[node].kind == CelestialKind.Star ? 32 : 1) * (identify ? .65 : 1);
+            galaxy.Settings.navigationSensorRange * (double)Mathf.Max(1, galaxy.WorldScale) * (galaxy.Nodes[node].kind == CelestialKind.Star || galaxy.Nodes[node].Anomaly ? 32 : 1) * (identify ? .65 : 1);
+
+        /// <summary>Everyone aboard learns where a wormhole came out.</summary>
+        internal static bool ChartMouth(GalaxyModel galaxy, int node, List<string> survey)
+        {
+            var body = galaxy.Nodes[node];
+            if (survey.Contains(body.IdentifiedKey)) return false;
+            if (!survey.Contains(body.LocatedKey)) survey.Add(body.LocatedKey);
+            survey.Add(body.IdentifiedKey);
+            return true;
+        }
 
         internal static bool SystemSurveyed(GalaxyModel galaxy, int system, List<string> survey) =>
             system >= 0 && survey?.Contains(galaxy.Nodes[galaxy.SystemNodes[system]].SystemSurveyKey) == true;
@@ -16,9 +26,9 @@ namespace MassiveArmy.Planetary
         internal static bool Known(GalaxyModel galaxy, int node, List<string> survey)
         {
             var body = galaxy.Nodes[node];
-            return node == galaxy.PlanetNodes[0] || body.system == 0 && body.kind == CelestialKind.Star ||
+            return node == galaxy.PlanetNodes[0] || body.system == 0 && (body.kind == CelestialKind.Star || body.Anomaly) ||
                 survey?.Contains(body.IdentifiedKey) == true ||
-                (body.planet >= 0 || body.kind == CelestialKind.Star) && SystemSurveyed(galaxy, body.system, survey);
+                (body.planet >= 0 || body.kind == CelestialKind.Star || body.Anomaly) && SystemSurveyed(galaxy, body.system, survey);
         }
 
         internal static bool CompleteSystemScan(GalaxyModel galaxy, int system, Double3 position, List<string> survey)
@@ -35,14 +45,21 @@ namespace MassiveArmy.Planetary
         ShipNavigationStation navigationStation;
         internal bool NavigationTableOpen => navigationStation?.Open == true;
         internal bool HasNavigationTable => navigationStation != null;
+        internal bool HasDressedBridge => hullMaterial != null && assembly != null && (assembly.Grid ? assembly.blueprint.parts.Exists(p => p.part == "navroom") : dressingMaterial != null);
         internal static readonly Vector3 NavigationTabletop = new Vector3(2.6f, .25f, 2.6f);
         internal static readonly Vector3 NavigationSupport = new Vector3(.78f, 1.17f, .85f);
         internal static Vector3 NavigationTablePosition(MassiveArmy.Industrial.ShipModuleRecord cockpit)
         {
             var rotation = cockpit == null ? Quaternion.identity : Quaternion.Euler(0, cockpit.pose.yaw, 0);
-            return Local(PilotInteractionPoint(cockpit)) + rotation * new Vector3(-2.55f,.06f,-3.15f);
+            return Local(PilotInteractionPoint(cockpit)) + rotation * new Vector3(0,.06f,-4.2f);
         }
-        internal Vector3 NavigationTablePosition() => NavigationTablePosition(PilotModule);
+        internal static Vector3 NavigationTablePosition(MassiveArmy.Industrial.ShipAssembly layout)
+        {
+            if (layout == null || !layout.Grid) return NavigationTablePosition(layout?.Cockpit);
+            var table = layout.Deck.navigationTable;
+            return new Vector3((float)table.x, (float)table.y, (float)table.z);
+        }
+        internal Vector3 NavigationTablePosition() => assembly != null && assembly.Grid ? NavigationTablePosition(assembly) : NavigationTablePosition(PilotModule);
 
         internal void AttachNavigationTable(VisualElement root, List<string> survey, Action save,
             Action<string,string> request = null, Action<string,Vector3> requestLanding = null)
@@ -72,13 +89,14 @@ namespace MassiveArmy.Planetary
             var body = model.Nodes[node];
             return simulationOnly || !world.IsSurvival || body.kind == CelestialKind.Barycentre ||
                 node == model.NodeFor(SimulationDefinition) || node == model.PlanetNodes[0] ||
-                body.system == 0 && body.kind == CelestialKind.Star || navigationStation?.Known(model, node) == true;
+                body.system == 0 && (body.kind == CelestialKind.Star || body.Anomaly) || navigationStation?.Known(model, node) == true;
         }
 
         internal void AnnounceNavigationArrival(string message) => world.SurvivalNotice = message;
         internal bool OpenNavigationTable() => navigationStation?.Begin() == true;
         internal ShipNavigationStation.OpenSession CaptureNavigationTable() => navigationStation?.CaptureOpenSession();
         internal void ResumeNavigationTable(ShipNavigationStation.OpenSession session) => navigationStation?.ResumeOpenSession(session);
+        internal void TellNavigationTable(string message) => navigationStation?.Tell(message);
         internal void CloseNavigationTable() => navigationStation?.Close();
         internal bool TickNavigationCamera() => navigationStation?.TickCamera() == true;
         internal bool NavigationObserverAboard => world.NetworkPresentation ? ReferenceEquals(world.ShipForValidation, this) :

@@ -30,6 +30,11 @@ aware upsampling compares the represented depth footprint rather than only its
 nearest corner, avoiding complete tap rejection on steep faces while retaining
 thin-foreground occlusion. Each weather draw establishes viewport/clipping state.
 
+**Outline against the night sky (`survival-78`).** A reduced-resolution sample that straddles an edge is integrated only as far as
+the nearer side. Sky pixels beside it took that value, got almost no air, and showed the raw nebula as a bright line round trees,
+ships and the horizon. `DepthWeight` now all but ignores a sample that stopped well short of the pixel. Sky with no sample of its own,
+such as gaps between leaves, takes the nearest open sky instead. `PlanetAirValidation.CheckSilhouettes` compares it with open sky.
+
 ## Regressions and scope
 
 RTX 3070 Direct3D 12 GPU regressions used the saved L-locked orbital attitude,
