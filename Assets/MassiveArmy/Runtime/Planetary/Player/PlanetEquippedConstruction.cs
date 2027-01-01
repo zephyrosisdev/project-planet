@@ -12,7 +12,7 @@ namespace MassiveArmy.Planetary {
             if(!closing&&Keyboard.current?.escapeKey.wasPressedThisFrame==true&&!PersonalMenuOpen&&(RespawnPlacementActive||IndustrialPlacementActive||EquippedBuildingModule(out _))){PersonalInventory.EquippedSlot=-1;item=null;slot=-1;}
             if(!IsFirstPerson||IsDriving||IndustrialDriving){equippedConstructionItem=null;equippedConstructionSlot=-2;CancelRespawnPlacement();industry?.StopConstructionTools();return;}
             if(item==equippedConstructionItem&&slot==equippedConstructionSlot)return;
-            equippedConstructionItem=item;equippedConstructionSlot=slot;if(item!=null&&item!="wire-tool")shipyard?.CancelTool();CancelRespawnPlacement();industry?.StopConstructionTools();
+            equippedConstructionItem=item;equippedConstructionSlot=slot;CancelRespawnPlacement();industry?.StopConstructionTools();
             if(LocalPlayerDead||!IsFirstPerson||IndustrialDriving||item==null)return;
             if(IndustrialWorld.RespawnItem(item)){respawnView??=new RespawnPointView(this);respawnView.Begin(item);return;}
             if(IndustrialCatalog.MachineForItem(item,out var machine)){industry.EquipMachine(machine);return;}
@@ -24,7 +24,7 @@ namespace MassiveArmy.Planetary {
     internal sealed partial class PlanetIndustry {
         internal void UseProtectionItem(string item)=>Execute(Command(item=="radiation-suit"?"protection":"treat"));
         internal void EquipMachine(string machine){palette=Array.IndexOf(buildNames,machine);if(palette<0)return;placingPile=false;placementArmed=true;placementTurn=0;placementInputReady=Time.unscaledTimeAsDouble+.15;nextPlacement=0;}
-        internal void EquipConnectionTool(string item){if(world.BuildingPolicyError!=null){message=world.BuildingPolicyError;return;}if(item=="wire-tool"&&world.PlayerForValidation.AttachedToShip){world.BeginShipWiring();return;}if(item=="stockpile-marker"){placingPile=true;placementArmed=true;placementInputReady=Time.unscaledTimeAsDouble+.15;nextPlacement=0;}else StartCableTool(item=="conveyor-planner"?"belt":item=="wire-tool"?"power":"water");}
+        internal void EquipConnectionTool(string item){if(world.BuildingPolicyError!=null){message=world.BuildingPolicyError;return;}if(item=="wire-tool"&&world.PlayerForValidation.AttachedToShip){message="Lay the ship's conduits in the ship designer [F6]";return;}if(item=="stockpile-marker"){placingPile=true;placementArmed=true;placementInputReady=Time.unscaledTimeAsDouble+.15;nextPlacement=0;}else StartCableTool(item=="conveyor-planner"?"belt":item=="wire-tool"?"power":"water");}
     }
 }
 

@@ -55,7 +55,7 @@ namespace MassiveArmy.Planetary {
                 float[] reference=CaptureMode(Vector4.zero,Vector4.zero,"before",out var baseline);
                 const float ultra=1;
                 float orbitScale=PlanetWeatherRenderer.ScreenRenderScale(ultra,1,width,height);
-                test.Check(PlanetWeatherRenderer.ScreenRenderScale(ultra,1,2050,1080)==1&&orbitScale>.85f&&orbitScale<1&&
+                test.Check(PlanetWeatherRenderer.ScreenRenderScale(ultra,1,2050,1080)==1&&orbitScale>.85f&&orbitScale<=1&&PlanetWeatherRenderer.ScreenRenderScale(ultra,1,3840,2160)<.75f&&
                     PlanetWeatherRenderer.ScreenRenderScale(ultra,.1f,width,height)==.75f&&
                     PlanetWeatherRenderer.ScreenRenderScale(.5f,.1f,width,height)==.5f,"Weather resolution follows projected area within a pixel budget");
                 test.Setup(width,height,orbitScale);
@@ -260,6 +260,8 @@ namespace MassiveArmy.Planetary {
                 }
                 finally{DestroyImmediate(occluder);}
 
+                test.CheckSilhouettes(body.radius);
+
                 // Full-resolution compositing has no weighted upsample. A bad
                 // radiance or transmission pixel must still preserve the scene.
                 var invalid=new Texture2D(size,size,TextureFormat.RGBAFloat,false,true);
@@ -295,6 +297,58 @@ namespace MassiveArmy.Planetary {
                 DestroyImmediate(body);
                 DestroyImmediate(host);
             }
+        }
+        /// <summary>Sky beside a tree, a hull or the horizon must look like open sky. Reduced-resolution air samples that
+        /// straddle an edge stop at the nearer side, and once left the sky pixels there undimmed: a bright outline at night.</summary>
+        void CheckSilhouettes(float radius)
+        {
+            const int size=96;
+            foreach(float scale in new[]{.75f,.5f})
+            {
+                Setup(size,size,scale);
+                material.SetFloat("_WeatherHasScaledDistance",0);
+                material.SetFloat("_WeatherRadius",radius);
+                material.SetVector("_WeatherAtmosphere",new Vector4(10000/radius,.9f,0,0));
+                material.SetVector("_WeatherCloud",Vector4.zero);
+                // A small piece of a 1440-line picture, so the sky changes from pixel to pixel as little as it does in play.
+                material.SetVector("_WeatherView",new Vector4(1,Mathf.Tan(30*Mathf.Deg2Rad)*size/1440,1,0));
+                // Reversed depth with the far plane at infinity: eye distance is .1 / depth.
+                material.SetVector("_WeatherDepthProjection",new Vector4(0,.1f,1,0));
+                Pose(Vector3.up*(1+10/radius),new Vector3(0,.05f,1),new Vector3(0,.2f,1));
+                var random=new System.Random(7);var near=new float[size*size];
+                for(int y=0;y<size;y++)for(int x=0;x<size;x++)
+                {
+                    int up=size-1-y;bool ground=up<31,hull=x<30&&up<52+x/3,leaves=x>55&&x<85&&up<80&&random.NextDouble()<.45;
+                    near[y*size+x]=ground||hull||leaves?.1f/(leaves?40:60):0;
+                }
+                var shape=new Texture2D(size,size,TextureFormat.RFloat,false,true);
+                try
+                {
+                    Color[] Render(float[] depths)
+                    {
+                        shape.SetPixelData(depths,0);shape.Apply(false);
+                        material.SetTexture("_WeatherLocalDepth",shape);material.SetTexture("_WeatherSceneDepth",shape);
+                        Draw();
+                        var read=AsyncGPUReadback.Request(target,0,TextureFormat.RGBAFloat);read.WaitForCompletion();CheckRead(read);
+                        return read.GetData<Color>().ToArray();
+                    }
+                    var open=Render(new float[size*size]);var seen=Render(near);
+                    double worst=0,solid=0;int sky=0,wrong=0;
+                    for(int i=0;i<seen.Length;i++)
+                    {
+                        double level=open[i].r+open[i].g+open[i].b,apart=Math.Abs(seen[i].r-open[i].r)+Math.Abs(seen[i].g-open[i].g)+Math.Abs(seen[i].b-open[i].b);
+                        if(near[i]>0){solid=Math.Max(solid,apart/level);continue;}
+                        sky++;worst=Math.Max(worst,apart/level);// Sky borrowed from a little way off, deep in leaves, may be a shade out. An outline is out by nearly everything.
+                        if(apart>level*.2)wrong++;
+                    }
+                    string result=$"Silhouettes at {scale} scale: {wrong} of {sky} sky pixels wrong, worst {worst*100:F0}%, solid pixels differ from sky by up to {solid*100:F0}%";
+                    UnityEngine.Debug.Log(result);
+                    Check(solid>.3,"The silhouette test needs air that shows · "+result);
+                    Check(wrong==0,"Sky beside an edge must match open sky · "+result);
+                }
+                finally{DestroyImmediate(shape);}
+            }
+            Setup(32,32,1);
         }
         void ReleaseBatchResources()
         {

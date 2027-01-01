@@ -112,6 +112,23 @@ namespace MassiveArmy.Industrial {
             }
         }
 
+        // The server journals about 200 KB per second for one player, and every start replays
+        // the whole journal. Fold it into the snapshot by size as well as by the hourly save.
+        internal long JournalCheckpointBytes=64L<<20;
+        // Spaces out checkpoints of a fast-growing journal and retries after a failed one.
+        internal const double JournalCheckpointInterval=60;
+        double nextJournalCheckpointAt;
+
+        /// <summary>Begins a checkpoint when the journal is too long, including one inherited from earlier sessions.</summary>
+        public bool CheckpointLongJournal(double now){
+            if(path==null)return false;
+            lock(gate){
+                if(disposed||pendingCheckpoint!=null||journal.Position<JournalCheckpointBytes||now<nextJournalCheckpointAt)return false;
+                nextJournalCheckpointAt=now+JournalCheckpointInterval;
+                return BeginCheckpoint();
+            }
+        }
+
         long WaitForCheckpoint(){
             var checkpoint=pendingCheckpoint;
             pendingCheckpoint=null;

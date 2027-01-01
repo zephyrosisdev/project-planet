@@ -25,6 +25,7 @@ namespace MassiveArmy.Planetary
         public string clearanceBody;
         public Double3 warpEntryOffset, warpExitOffset;
         public bool clearanceUsed, landingWarpApproach, landingWarpAttempted, landingOverheadUsed, smoothWarp;
+        public int clearanceHops;
         internal bool SurfaceLanding => landingDirection.sqrMagnitude > .5f;
         internal double WarpPeakRate => smoothWarp ? SmoothWarpPeakRate : OriginalWarpPeakRate;
         internal double WarpSpeedFraction(double progress)
@@ -47,7 +48,7 @@ namespace MassiveArmy.Planetary
         internal GalaxyModel NavigationCatalogue => FlightGalaxy;
 
         double NavigationThrust => (simulationOnly ? simulationLimits.boostAcceleration : 160) * ShipThrustScale;
-        double NavigationWarpSpeed => (simulationOnly ? simulationLimits.warpSpeed : CruiseSpeed) *
+        double NavigationWarpSpeed => WarpFault != null ? 0 : (simulationOnly ? simulationLimits.warpSpeed : CruiseSpeed) *
             (NavigationSettings.navigationScaleWarpWithWorld ? Math.Max(1, FlightGalaxy.WorldScale) : 1);
         GalaxyDefinition NavigationSettings => FlightGalaxy.Settings;
         static Double3 Unit(Double3 value) => value * (1 / Math.Max(1e-9, value.Magnitude));
@@ -77,10 +78,11 @@ namespace MassiveArmy.Planetary
             var target = galaxy.Current[node];
             int reference = galaxy.NodeFor(SimulationDefinition);
             return PlanetOrbit.Calculate(NavigationPosition(reference) - target.position,
-                NormalFlightVelocity + galaxy.Current[reference].velocity - target.velocity, galaxy.Nodes[node].mu);
+                NormalFlightVelocity + galaxy.Current[reference].velocity - target.velocity,
+                galaxy.Nodes[node].EffectiveMu((NavigationPosition(reference) - target.position).Magnitude));
         }
 
-        double NavigationBoundary(int index, bool warp, bool contactOnly = false)
+        internal double NavigationBoundary(int index, bool warp, bool contactOnly = false)
         {
             var node = FlightGalaxy.Nodes[index];
             if (node.kind == CelestialKind.Barycentre) return 0;
@@ -91,6 +93,10 @@ namespace MassiveArmy.Planetary
                 return body.radius + Math.Max(Math.Max(body.ReliefBound, body.oceanHeight), !contactOnly && body.hasAtmosphere ? body.AtmosphereCeiling : 0)
                     + (warp ? NavigationSettings.navigationWarpClearance : 100);
             }
+            // The mouth being flown to is not an obstacle; any other is.
+            if (node.Mouth) return warp ? node.radius * Wormhole.WarpLimit : index == navigationNode && navigation.Active ? 0 : node.radius * 1.5;
+            if (node.White) return node.radius * (warp ? WhiteHole.WarpLimit : 2) + 100;
+            if (node.Visitable) return node.radius * (warp ? BlackHole.WarpLimit : BlackHole.AutopilotFloor) + 100;
             return node.radius * (node.kind == CelestialKind.BlackHole ? 3 : 1.15)
                 + (warp ? NavigationSettings.navigationWarpClearance : 100);
         }
@@ -220,7 +226,7 @@ namespace MassiveArmy.Planetary
             reason = "Destination unavailable";
             var galaxy = FlightGalaxy;
             int target = FindNavigationNode(id);
-            if (target < 0 || galaxy.Nodes[target].mu <= 0 || galaxy.Nodes[target].kind == CelestialKind.BlackHole) return false;
+            if (target < 0 || galaxy.Nodes[target].mu <= 0 || galaxy.Nodes[target].kind == CelestialKind.BlackHole && !galaxy.Nodes[target].Visitable) return false;
             int reference = galaxy.NodeFor(SimulationDefinition);
             if (reference < 0) return false;
             reason = "Undock before engaging navigation";
@@ -249,9 +255,13 @@ namespace MassiveArmy.Planetary
             }
             double radius = shell + Math.Max(NavigationSettings.navigationOrbitMargin, galaxy.Nodes[target].radius * .06);
             radius = Math.Max(radius, Math.Sqrt(gravityParameter / (NavigationThrust * .38)));
+            if (galaxy.Nodes[target].Visitable)
+                radius = galaxy.Nodes[target].radius + Math.Max(galaxy.Nodes[target].radius * (BlackHole.ParkingOrbit - 1), Math.Sqrt(gravityParameter / (NavigationThrust * .38)));
+            if (galaxy.Nodes[target].Mouth) { radius = galaxy.Nodes[target].radius * Wormhole.Approach; observation = false; }
+            if (galaxy.Nodes[target].White) { radius = galaxy.Nodes[target].radius * WhiteHole.Thrown; observation = true; }
             if (observation) radius += Math.Max(10000, galaxy.Nodes[target].radius * .25);
             var targetRadial = Unit(here - destination);
-            if ((!observation || galaxy.Nodes[target].planet >= 0) && (galaxy.Strongest(destination + targetRadial * radius, galaxy.Current, out double tidalShare, out _) != target
+            if (!galaxy.Nodes[target].Mouth && (!observation || galaxy.Nodes[target].planet >= 0 || galaxy.Nodes[target].Visitable) && (galaxy.Strongest(destination + targetRadial * radius, galaxy.Current, out double tidalShare, out _) != target
                 || tidalShare < .9))
             {
                 reason = "No stable orbit within the ship's current thrust envelope";
@@ -262,10 +272,16 @@ namespace MassiveArmy.Planetary
                 && distance >= NavigationSettings.navigationWarpDistance * (double)Mathf.Max(1, galaxy.WorldScale)
                 && conventional > NavigationSettings.navigationChargeSeconds + distance / NavigationWarpSpeed * 1.5 + 45;
 
+            if (WarpFault != null && conventional > 7200)
+            {
+                reason = "Too far without warp · " + WarpFault;
+                return false;
+            }
             plan = new ShipNavigationState {
                 destination = id, origin = galaxy.Nodes[reference].stableId, observation = observation, hybrid = hybrid, radius = radius,
                 phase = hybrid ? NavigationPhase.Departure : NavigationPhase.Approach,
-                estimate = conventional, entry = here
+                estimate = conventional, entry = here,
+                message = !hybrid && WarpFault != null ? "Conventional flight · " + WarpFault : null
             };
             if (hybrid)
             {
@@ -358,8 +374,13 @@ namespace MassiveArmy.Planetary
                 var departure = entry - navigationEphemeris[departureBody].position;
                 // A corridor can miss the collision sphere and still dive steeply
                 // toward the planet. Leave the near-body region above the horizon.
-                if (departure.Magnitude < NavigationBoundary(departureBody, true) * 2
-                    && CruiseDot(Unit(departure), Unit(exit - entry)) < .04) return false;
+                double keepOut = NavigationBoundary(departureBody, true) * 2;
+                var heading = Unit(exit - entry);
+                if (departure.Magnitude < keepOut && CruiseDot(Unit(departure), heading) < .04) return false;
+                // AdvanceNavigationWarp aborts a jump that descends inside this shell,
+                // including one that starts outside it, so refuse it here too.
+                double closing = -CruiseDot(departure, heading);
+                if (closing > 0 && CruiseDot(departure, departure) - closing * closing < keepOut * keepOut) return false;
             }
             return CommitWarpLeg(entry, exit, start, duration, NavigationWarpLeg.Destination, -1, ref plan);
         }
@@ -371,7 +392,7 @@ namespace MassiveArmy.Planetary
             double charge = NavigationSettings.navigationChargeSeconds;
             var launch = here + velocity * charge;
             if (PlanNextWarp(launch, start + charge, ref navigation) ||
-                !navigation.clearanceUsed && TryPlanClearanceHop(navigationNode, reference, launch, start + charge, ref navigation, out _))
+                TryPlanClearanceHop(navigationNode, reference, launch, start + charge, ref navigation, out _))
             {
                 SetNavigationPhase(NavigationPhase.Alignment);
                 return true;
@@ -503,6 +524,11 @@ namespace MassiveArmy.Planetary
                 return true;
             }
 
+            if (navigation.phase <= NavigationPhase.Charging && (navigation.hybrid || navigation.landingWarpApproach) && WarpFault != null)
+            {
+                CancelNavigation("Autopilot stopped · " + WarpFault, true);
+                return false;
+            }
             double capability = NavigationThrust;
             var radial = here - targetState.position;
             double distance = radial.Magnitude;
@@ -558,7 +584,7 @@ namespace MassiveArmy.Planetary
                         SetNavigationPhase(NavigationPhase.Charging);
                     else if (navigation.phase == NavigationPhase.Charging && alignmentError > 5.7f)
                         SetNavigationPhase(NavigationPhase.Alignment);
-                    if (navigation.phase == NavigationPhase.Charging && navigation.phaseTime >= NavigationSettings.navigationChargeSeconds)
+                    if (navigation.phase == NavigationPhase.Charging && navigation.phaseTime >= NavigationSettings.navigationChargeSeconds && WarpReady)
                     {
                         if (!PlanNextWarp(here, Math.Max(0, endTime - dt), ref navigation, preserveClearance: true))
                         {
@@ -587,8 +613,15 @@ namespace MassiveArmy.Planetary
                 double offset = distance - navigation.radius;
                 double radialSpeed = Math.Min(NavigationSettings.navigationApproachSpeed,
                     Math.Min(Math.Sqrt(capability * .7 * Math.Abs(offset)), Math.Abs(offset) / 3));
-                desired -= outward * (Math.Sign(offset) * radialSpeed);
-                if (!navigation.observation || node.planet >= 0)
+                if (node.Mouth)
+                {
+                    // Straight at the middle and through. CrossWormholes ends the course on the other side.
+                    double run = Math.Max(0, distance - node.radius);
+                    desired -= outward * Math.Min(NavigationSettings.navigationApproachSpeed, 150 + Math.Sqrt(capability * .7 * run));
+                }
+                else desired -= outward * (Math.Sign(offset) * radialSpeed);
+                if (node.Mouth) { }
+                else if (!navigation.observation || node.planet >= 0 || node.Visitable)
                 {
                     if (navigation.plane.Magnitude < .5)
                     {
@@ -598,19 +631,19 @@ namespace MassiveArmy.Planetary
                         navigation.plane = Unit(plane);
                     }
                     var tangent = Unit(Double3.Cross(navigation.plane, outward));
-                    double circularSpeed = Math.Sqrt(node.mu / Math.Max(1, distance));
+                    double circularSpeed = Math.Sqrt(node.EffectiveMu(distance) / Math.Max(1, distance));
                     double blend = Math.Max(0, 1 - Math.Abs(offset) / (navigation.radius * .18));
                     desired += tangent * (circularSpeed * blend);
                     desiredAcceleration -= outward * (circularSpeed * circularSpeed * blend * blend / Math.Max(1, distance));
-                    var orbit = PlanetOrbit.Calculate(radial, relativeVelocity, node.mu);
+                    var orbit = PlanetOrbit.Calculate(radial, relativeVelocity, node.EffectiveMu(distance));
                     bool stable = orbit.Valid && orbit.Bound && orbit.Eccentricity <= .025
                         && orbit.Periapsis > NavigationBoundary(navigationNode, false) + 100
                         && Math.Abs(offset) < navigation.radius * .025
                         && galaxy.Strongest(here, navigationEphemeris, out var share, out _) == navigationNode && share >= .9;
                     bool arrived = VerifyNavigation(stable, dt, orbit, navigation.observation ? "Observation orbit established" : "Stable orbit established");
-                    if (arrived && node.planet >= 0)
+                    if (arrived && (node.planet >= 0 || node.Visitable))
                     {
-                        BeginOrbitHold(radial, relativeVelocity, node.radius, node.mu, navigationNode);
+                        BeginOrbitHold(radial, relativeVelocity, node.radius, node.EffectiveMu(distance), navigationNode);
                         if (navigation.observation)
                             LockObservationAttitude(radial, relativeVelocity);
                     }
@@ -652,15 +685,6 @@ namespace MassiveArmy.Planetary
             var heading = WarpHeading(here, source, target);
             if (!navigation.SurfaceLanding || heading.Magnitude <= .01) return DepartureAttitude(heading);
             return Quaternion.FromToRotation(pose.rotation * Vector3.forward, Unit(heading).Float) * pose.rotation;
-        }
-
-        internal void ResumeArrivalOrbitHold()
-        {
-            var galaxy = FlightGalaxy;
-            int target = FindNavigationNode(navigation.destination);
-            if (navigation.phase == NavigationPhase.Arrived && navigation.arrival.Bound && target >= 0 && galaxy.Nodes[target].planet >= 0
-                && galaxy.NodeFor(SimulationDefinition) == target)
-                BeginOrbitHold(pose.position, pose.linearVelocity, galaxy.Nodes[target].radius, galaxy.Nodes[target].mu, target);
         }
 
         Quaternion DepartureAttitude(Double3 heading)

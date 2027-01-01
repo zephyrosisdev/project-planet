@@ -11,9 +11,9 @@ namespace MassiveArmy.Planetary
     internal sealed partial class ShipNavigationStation
     {
         const string ChartControls = "Drag to pan · Right drag to rotate\nScroll to zoom · Double click to focus";
-        const float GlobeRadius = .56f;
+        internal const float GlobeRadius = .56f;
         const float GlobeDollyLimit = 2.6f, MaxGlobeDetail = 2048;
-        static readonly Vector3 GlobeCentre = new Vector3(0, .66f, 0);
+        internal static readonly Vector3 GlobeCentre = new Vector3(0, .66f, 0);
         static Vector3 GlobeFacing => (TableCameraEye - GlobeCentre).normalized;
         static readonly int PreviewSurface = Shader.PropertyToID("_PreviewSurface"),
             PreviewReveal = Shader.PropertyToID("_PreviewReveal"), GlobeProjection = Shader.PropertyToID("_GlobeProjection");
@@ -169,10 +169,17 @@ namespace MassiveArmy.Planetary
             direction = default;
             if (globe == null || !globe.enabled) return false;
             var ray = camera.ScreenPointToRay(cursor);
-            var toTable = Quaternion.Inverse(table.localRotation);
-            var start = toTable * (ship.RenderToLocal(ray.origin) - table.localPosition) - GlobeCentre;
-            var forward = toTable * (Quaternion.Inverse(ship.Rotation) * ray.direction);
+            OntoTable(table, ship.RenderToLocal(ray.origin), Quaternion.Inverse(ship.Rotation) * ray.direction, out var start, out var forward);
             return TryPickGlobeSurface(start, forward, globe.transform.localRotation, out direction, displayedGlobeScale);
+        }
+
+        /// <summary>Takes a ray in ship space into the table's own units, about the middle of the globe.</summary>
+        internal static void OntoTable(Transform table, Vector3 origin, Vector3 direction, out Vector3 start, out Vector3 forward)
+        {
+            var toTable = Quaternion.Inverse(table.localRotation);
+            float scale = table.localScale.x;
+            start = toTable * (origin - table.localPosition) / scale - GlobeCentre;
+            forward = toTable * direction;
         }
 
         internal static bool TryPickGlobeSurface(Vector3 start, Vector3 forward, Quaternion rotation, out Vector3 direction, float detailScale = 1)

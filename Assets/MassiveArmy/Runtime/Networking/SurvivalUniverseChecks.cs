@@ -129,6 +129,55 @@ namespace MassiveArmy.Networking {
 
     public sealed partial class SurvivalNetworkSession
     {
+        // Every way an owner can stop the autopilot, in each part of a course.
+        static void CheckAutopilotCancel(SurvivalNetworkSession session, IndustrialWorld world, SurvivalPlayerRecord player, Peer peer,
+            SurvivalShipState ship, ShipAssembly layout, Action<bool,string> check)
+        {
+            layout.Refit();
+            var galaxy = session.universe.Galaxy;
+            var target = galaxy.Nodes[galaxy.SystemNodes[1]];
+            var table = PlanetSpacecraft.NavigationTablePosition(layout);
+            var home = session.universe.Definition(1);
+            var place = new Double3(0, home.radius * 40, 0);
+            foreach (var phase in new[] { NavigationPhase.Departure, NavigationPhase.Warp, NavigationPhase.Approach, NavigationPhase.HoldingObservation })
+                foreach (bool seated in new[] { false, true })
+                {
+                    ship.landed = ship.autoFlight = false;
+                    ship.pilot = seated ? player.actor : 0;
+                    player.controlledShip = seated ? ship.entity : 0;
+                    ship.pose = new FramePose { body = 1, x = place.x, y = place.y, z = place.z };
+                    var course = new ShipNavigationState { destination = target.stableId, origin = target.stableId, phase = phase, hybrid = true, observation = true,
+                        radius = 5e7, estimate = 1000, warpDuration = 100, warpProgress = phase == NavigationPhase.Approach ? 1 : .2, departureRadius = place.Magnitude };
+                    ship.physics = JsonUtility.ToJson(new PlanetShipSimulationSnapshot { navigation = course, warpCharge = 1, pose = new SpacePose { position = place, rotation = Quaternion.identity } });
+                    peer.motion = new SurvivalMotion { actor = 1, epoch = 4, interior = !seated, ship = ship, pose = new FramePose { body = 1, frame = ship.entity, x = table.x + .6, y = table.y - .95, z = table.z - 1.4 } };
+                    session.GetShipSimulation(ship, layout, session.surfaces[1].Definition);
+                    string error = null;
+                    if (seated)
+                    {
+                        var held = JsonUtility.FromJson<SurvivalInput>(JsonUtility.ToJson(new SurvivalInput { sequence = 1, epoch = 4, brake = true }));
+                        var queue = new SurvivalInputQueue();
+                        if (!queue.Enqueue(held, 1, 30, 4)) error = "input refused";
+                        session.DriveServerShip(peer, queue.Next(false), 1 / 30f);
+                    }
+                    else error = session.ApplyNavigationAction(peer, new SurvivalAction { entity = ship.entity, kind = "navigation-cancel" });
+                    var now = session.GetShipSimulation(ship, layout, session.surfaces[1].Definition).ship.Navigation;
+                    check(error == null && now.phase == NavigationPhase.Cancelled && !ship.navigating,
+                        $"Autopilot in {phase} can be cancelled {(seated ? "with the brake from the seat" : "at the table")}: {error ?? now.phase + " " + now.message}");
+                }
+            // Away from the table, and for someone who does not own the ship.
+            ship.pilot = 0; player.controlledShip = 0;
+            var walking = JsonUtility.FromJson<PlanetShipSimulationSnapshot>(ship.physics);
+            walking.navigation = new ShipNavigationState { destination = target.stableId, origin = target.stableId, phase = NavigationPhase.Approach, hybrid = true, observation = true, radius = 5e7, estimate = 1000, warpProgress = 1 };
+            ship.physics = JsonUtility.ToJson(walking);
+            peer.motion = new SurvivalMotion { actor = 1, epoch = 4, interior = true, ship = ship, pose = new FramePose { body = 1, frame = ship.entity, x = table.x, y = table.y, z = table.z + 60 } };
+            var stop = new SurvivalAction { entity = ship.entity, kind = "navigation-cancel" };
+            var stranger = new Peer { record = world.multiplayer.players[1], motion = peer.motion };
+            check(session.ApplyNavigationAction(stranger, stop) != null, "Only the owner can cancel the autopilot");
+            check(session.ApplyNavigationAction(peer, new SurvivalAction { entity = ship.entity, kind = "navigation-system-scan" }) != null, "Everything but cancelling still needs the table");
+            check(session.ApplyNavigationAction(peer, stop) == null && session.GetShipSimulation(ship, layout, session.surfaces[1].Definition).ship.Navigation.phase == NavigationPhase.Cancelled,
+                "The owner can cancel the autopilot from anywhere aboard");
+        }
+
         internal static void RunSystemSurveyChecks(Action<bool,string> check, SurvivalUniverse server, SurvivalUniverse client)
         {
             var host = new GameObject("System survey authority fixture");
@@ -194,6 +243,7 @@ namespace MassiveArmy.Networking {
             }
             finally
             {
+                CheckAutopilotCancel(session, world, player, peer, ship, layout, check);
                 session.DisposeShipSimulations();
                 session.universe = null;
                 session.authority = null;

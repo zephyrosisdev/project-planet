@@ -75,7 +75,7 @@ namespace MassiveArmy.Networking {
             state.maximumSpeed=(float)(machine.definition=="truck"?Config.vehicleSpeed:Config.workVehicleSpeed)*(1-.4f*(float)machine.input.Used/Math.Max(1,machine.input.capacity));
             state.fueled=machine.enabled&&machine.integrity>0&&(authority.World.creativeMode||machine.progress>0);
             StepSettlementVehicle(peer.record.actor,state,machine.definition,surfaces[state.pose.body],input,dt,authority.World.machines,true);
-            machine.pose=state.pose;peer.motion.vehicleDefinition=machine.definition;FollowVehicle(peer.motion,state,input);
+            CrossVehicleBay(peer,state);machine.pose=state.pose;peer.motion.vehicleDefinition=machine.definition;FollowVehicle(peer.motion,state,input);
         }
         void StepUnoccupiedVehicles(float dt){
             foreach(var state in authority.World.multiplayer.vehicles){if(state.driver!=0)continue;var machine=authority.World.Machine(state.entity);if(machine==null||machine.haul?.active==true)continue;

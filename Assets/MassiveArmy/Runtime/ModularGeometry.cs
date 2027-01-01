@@ -12,8 +12,11 @@ namespace MassiveArmy {
         internal void TransformVertices(int first,Vector3 origin,Quaternion rotation){
             for(int i=first;i<positions.Count;i++){positions[i]=origin+rotation*positions[i];normals[i]=rotation*normals[i];}
         }
+        internal void Append(ModularGeometry other){int first=positions.Count;positions.AddRange(other.positions);normals.AddRange(other.normals);uv.AddRange(other.uv);colours.AddRange(other.colours);foreach(int index in other.indices)indices.Add(first+index);}
         public void Clear(){positions.Clear();normals.Clear();uv.Clear();colours.Clear();indices.Clear();}
         public void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color colour){int first=positions.Count;var n=Vector3.Cross(b-a,c-a).normalized;positions.Add(a);positions.Add(b);positions.Add(c);positions.Add(d);for(int i=0;i<4;i++){normals.Add(n);colours.Add(colour);}uv.Add(Vector2.zero);uv.Add(Vector2.right);uv.Add(Vector2.one);uv.Add(Vector2.up);indices.Add(first);indices.Add(first+1);indices.Add(first+2);indices.Add(first);indices.Add(first+2);indices.Add(first+3);}
+        /// <summary>A quad with its own texture rectangle, for lettering.</summary>
+        internal void Glyph(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Rect page,Color colour){int first=positions.Count;Quad(a,b,c,d,colour);uv[first]=new Vector2(page.xMin,page.yMax);uv[first+1]=new Vector2(page.xMax,page.yMax);uv[first+2]=new Vector2(page.xMax,page.yMin);uv[first+3]=new Vector2(page.xMin,page.yMin);}
         public void Triangle(Vector3 a,Vector3 b,Vector3 c,Color colour){int first=positions.Count;var n=Vector3.Cross(b-a,c-a).normalized;positions.Add(a);positions.Add(b);positions.Add(c);for(int i=0;i<3;i++){normals.Add(n);colours.Add(colour);}uv.Add(Vector2.zero);uv.Add(Vector2.right);uv.Add(Vector2.one);indices.Add(first);indices.Add(first+1);indices.Add(first+2);}
         public void Box(Vector3 centre,Vector3 size,Color colour,Quaternion? rotation=null){var q=rotation??Quaternion.identity;var h=size*.5f;
             foreach(var n in BoxNormals){var u=Mathf.Abs(n.y)>.5f?Vector3.right:Vector3.Cross(Vector3.up,n);var v=Vector3.Cross(n,u);Vector3 P(float x,float y)=>centre+q*Vector3.Scale(n+u*x+v*y,h);Quad(P(-1,-1),P(1,-1),P(1,1),P(-1,1),colour);}}

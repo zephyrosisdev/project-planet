@@ -50,6 +50,8 @@ namespace MassiveArmy {
             networkPlanetPreparation=StartCoroutine(PrepareNetworkPlanetFrames(world));
         }
         internal bool HasPreparedNetworkPlanet=>preparedNetworkPlanet!=null;
+        /// <summary>Body loaded and waiting to be entered, or 0.</summary>
+        internal int ReadyNetworkPlanet=>preparedNetworkPlanet!=null&&preparedNetworkPlanet.Ready?preparedNetworkPlanet.definition.bodyId:0;
         System.Collections.IEnumerator PrepareNetworkPlanetFrames(Planetary.PlanetDevelopment world){
             var steps=world.InitializeOverFrames();
             while(true){

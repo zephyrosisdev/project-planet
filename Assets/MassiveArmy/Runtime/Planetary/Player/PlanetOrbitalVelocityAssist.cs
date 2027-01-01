@@ -22,8 +22,20 @@ namespace MassiveArmy.Planetary {
         }
         void BeginOrbitHold(Double3 radial,Double3 velocity,double bodyRadius,double mu,int node){
             var tangent=CircularVelocityTarget(radial,velocity,pose.rotation*Vector3.forward,pose.rotation*Vector3.right,mu);orbitHoldNormal=Double3.Cross(radial,tangent);orbitHoldNormal*=1/Math.Max(1e-12,orbitHoldNormal.Magnitude);
-            OrbitalVelocityHoldRadius=radial.Magnitude;orbitHoldBodyRadius=bodyRadius;orbitHoldNode=node;OrbitalVelocityHoldEnabled=true;
+            OrbitalVelocityHoldRadius=radial.Magnitude;orbitHoldBodyRadius=bodyRadius;orbitHoldNode=node;if(node>=0)instrumentPlanet=node;OrbitalVelocityHoldEnabled=true;
             SetFlightAssistance(false);nextOrbitRefresh=0;galaxyPrediction?.Invalidate();
+        }
+        /// <summary>Holding an orbit round a star, or round the balance point of a pair of them.</summary>
+        internal bool HoldingStar{get{
+            var model=FlightGalaxy;if(!OrbitalVelocityHoldEnabled||model==null||orbitHoldNode<0||orbitHoldNode>=model.Nodes.Length)return false;
+            var kind=model.Nodes[orbitHoldNode].kind;return kind==CelestialKind.Star||kind==CelestialKind.Barycentre;
+        }}
+        /// <summary>Keeps a held orbit when the ship passes to another planet's frame. Bodies keep their places in the catalogue.</summary>
+        internal void CopyOrbitHoldFrom(PlanetSpacecraft other){
+            if(!other.OrbitalVelocityHoldEnabled)return;
+            SetFlightAssistance(false);
+            OrbitalVelocityHoldEnabled=true;OrbitalVelocityHoldRadius=other.OrbitalVelocityHoldRadius;orbitHoldBodyRadius=other.orbitHoldBodyRadius;orbitHoldNode=other.orbitHoldNode;orbitHoldNormal=other.orbitHoldNormal;orbitHoldBoost=other.orbitHoldBoost;
+            if(orbitHoldNode>=0)instrumentPlanet=orbitHoldNode;nextInstrumentReference=0;nextOrbitRefresh=0;galaxyPrediction?.Invalidate();
         }
         void StopOrbitalVelocityHold(){if(!OrbitalVelocityHoldEnabled)return;OrbitalVelocityHoldEnabled=false;OrbitalVelocityAssistActive=false;OrbitalVelocityHoldRadius=0;nextOrbitRefresh=0;galaxyPrediction?.Invalidate();}
         internal OrbitHoldForecast OrbitHoldPrediction=>new OrbitHoldForecast{enabled=OrbitalVelocityHoldEnabled&&OrbitalVelocityAssistActive,node=orbitHoldNode,radius=OrbitalVelocityHoldRadius,acceleration=(orbitHoldBoost?OrbitalVelocityAssistBoostAcceleration:OrbitalVelocityAssistAcceleration)*ShipThrustScale,heading=pose.rotation*Vector3.forward,right=pose.rotation*Vector3.right,planeNormal=orbitHoldNormal};
@@ -60,14 +72,17 @@ namespace MassiveArmy.Planetary {
             radial=relativeVelocity=new Double3();radius=mu=0;name="";
             if(Landed||Docked||Docking||AutoFlightActive){OrbitalVelocityAssistStatus="Unavailable while landed, docking or in automatic flight";return false;}
             FlightReference(out radial,out relativeVelocity,out radius,out name);
-            var body=SimulationDefinition;mu=body.gravitationalParameter;var model=FlightGalaxy;var bodies=simulationOnly?simulationBodies:world?.SystemRuntime?.Bodies;
-            if(model!=null&&instrumentPlanet>=0){var node=model.Nodes[instrumentPlanet];mu=node.mu;if(node.planet>=0&&bodies!=null&&node.planet<bodies.Length)body=bodies[node.planet];}
+            bool hole=false;var body=SimulationDefinition;mu=body.gravitationalParameter;var model=FlightGalaxy;var bodies=simulationOnly?simulationBodies:world?.SystemRuntime?.Bodies;
+            if(model!=null&&instrumentPlanet>=0){var node=model.Nodes[instrumentPlanet];mu=node.EffectiveMu(radial.Magnitude);hole=node.Visitable;if(node.planet>=0&&bodies!=null&&node.planet<bodies.Length)body=bodies[node.planet];}
             double altitude=radial.Magnitude-radius;
+            if(HoldingStar){if(altitude>radius*.15&&mu>0)return true;OrbitalVelocityAssistStatus="Too close to "+name;return false;}
             // Acquisition can briefly lose altitude while building tangential speed.
             // Keep an engaged hold running down to terrain clearance so crossing
             // the engagement altitude by centimetres does not switch it off.
             double minimum=OrbitalVelocityHoldEnabled?Math.Max(body.ReliefBound+20,0):MinimumOrbitHoldAltitude(body);
-            if(altitude<minimum||radial.Magnitude>radius*21||mu<=0){OrbitalVelocityAssistStatus=altitude<minimum?$"Climb to {Distance(minimum)} around {name}":"Move into planetary orbital range";return false;}return true;
+            // Below the last stable orbit there is nothing to hold.
+            if(hole)minimum=radius*(BlackHole.LastOrbit-1);
+            if(altitude<minimum||radial.Magnitude>radius*(hole?60:21)||mu<=0){OrbitalVelocityAssistStatus=altitude<minimum?$"Climb to {Distance(minimum)} around {name}":"Move into planetary orbital range";return false;}return true;
         }
         void ApplyOrbitalVelocityAssist(float dt,bool boost,ref Vector3 thrust){
             EndCruise();if(!OrbitReference(out var radial,out var relativeVelocity,out _,out double mu,out string name)){StopOrbitalVelocityHold();return;}

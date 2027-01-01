@@ -1,7 +1,7 @@
 # Multiplayer checks
 
 Current source uses protocol 26, session-probe marker 26 and load-probe marker 3.
-Builds use content `survival-42` and server save version 17. Both peers need matching
+Builds use content `survival-80` and server save version 19. Both peers need matching
 network content and the terrain generation carried in the world definition.
 Native recall checks cover owner-only admission, occupied/docked/cross-planet
 rejection, dry-ground requests, bounded flight outside AOI, reconstruction from

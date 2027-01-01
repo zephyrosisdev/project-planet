@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using UnityEngine;
 namespace MassiveArmy.Planetary
 {
-    public enum CelestialKind { BlackHole,Barycentre,Star,Planet,Moon,Asteroid,Artificial }
+    public enum CelestialKind { BlackHole,Barycentre,Star,Planet,Moon,Asteroid,Artificial,Wormhole,WhiteHole }
     public enum StellarClass { RedDwarf,YellowDwarf,BlueStar,RedGiant,WhiteDwarf }
-    public sealed class CelestialBody
+    public sealed partial class CelestialBody
     {
         string identity;
         public string stableId
@@ -31,6 +31,8 @@ namespace MassiveArmy.Planetary
         public string name;
         public CelestialKind kind;
         public StellarClass stellarClass;
+        /// <summary>A barycentre pulls nothing itself; this is what its stars pull with together.</summary>
+        public double starMu;
         public double mu,radius,semiMajor,eccentricity,phase,meanMotion;
         public Quaternion plane=Quaternion.identity;
         public Color colour=Color.white;
@@ -42,6 +44,12 @@ namespace MassiveArmy.Planetary
         public readonly GalaxyDefinition Settings;
         public readonly CelestialBody[] Nodes;
         public readonly int[] PlanetNodes,SystemNodes;
+        /// <summary>Black holes a ship can visit, one per system at most.</summary>
+        public readonly int[] HoleNodes;
+        /// <summary>Wormhole mouths. Each names its partner, which is always in another system.</summary>
+        public readonly int[] MouthNodes;
+        /// <summary>White holes, one for each of HoleNodes and always in another system.</summary>
+        public readonly int[] WhiteNodes;
         public readonly CelestialState[] Current;
         public readonly Vector3 HomeSunDirection;
         public UniversePosition Origin {get;private set;}
@@ -78,6 +86,7 @@ namespace MassiveArmy.Planetary
                     var colour=type==StellarClass.RedDwarf?new Color(1,.3f,.12f):type==StellarClass.RedGiant?new Color(1,.52f,.2f):type==StellarClass.BlueStar?new Color(.4f,.65f,1):type==StellarClass.WhiteDwarf?new Color(.8f,.9f,1):new Color(1,.88f,.58f);
                     nodes.Add(new CelestialBody{id=index,parent=bary,system=s,name=(s==0?"Home":("S"+s))+" "+(k==0?"A":"B"),kind=CelestialKind.Star,stellarClass=type,colour=colour,mu=mu,radius=radius*local.RuntimeSizeMultiplier,semiMajor=binary?separation*(k==0?massB:massA)/total:0,meanMotion=n,phase=phase+k*Math.PI});sources.Add(index);
                 }
+                nodes[bary].starMu=total;
                 double first=Math.Max(settings.systemOrbitRadius,separation*12);
                 for(int p=0;p<perSystem;p++){
                     int pi=defs.Count,index=nodes.Count;var d=s==0&&p==0?home:UnityEngine.Object.Instantiate(home);
@@ -91,6 +100,38 @@ namespace MassiveArmy.Planetary
                 }
                 systemSources[s]=sources.ToArray();foreach(int i in sources)systemMass[s]+=nodes[i].mu;
             }
+            // Appended last and seeded apart, so every older body keeps its place, id and identity.
+            var holes=new List<int>();var bare=(double[])systemMass.Clone();
+            uint SystemSeed(int s){uint seed=unchecked((uint)nameSeed*2654435761u^(uint)(s+1)*2246822519u);seed^=seed>>15;seed=unchecked(seed*3266489917u);return seed^seed>>13;}
+            for(int s=0;s<systems;s++){
+                uint seed=SystemSeed(s);
+                if(s!=0&&seed%8!=0)continue;
+                double k=local.RuntimeSizeMultiplier,a=Math.Max(settings.systemOrbitRadius,Math.Max(500000,settings.binarySeparation)*12)*Math.Pow(1.7,perSystem);
+                int index=nodes.Count;double turn=(seed>>8&1023)/1024.0*Math.PI*2;
+                nodes.Add(new CelestialBody{id=index,parent=SystemNodes[s],system=s,name=HoleNames[(seed>>18)%HoleNames.Length],kind=CelestialKind.BlackHole,colour=new Color(1,.6f,.28f),mu=1.78e14*k*k,radius=200000*k,semiMajor=a,meanMotion=Math.Sqrt(systemMass[s]/(a*a*a)),phase=turn,plane=Quaternion.Euler(((seed>>4&15)-7.5f)*.6f,0,((seed>>12&15)-7.5f)*.6f)});
+                holes.Add(index);systemSources[s]=new List<int>(systemSources[s]){index}.ToArray();systemExtent[s]=Math.Max(systemExtent[s],a);
+            }
+            HoleNodes=holes.ToArray();
+            // Wormholes come after the holes for the same reason. A mouth shares the hole's orbit from the far side
+            // of the star, so the two never meet. Home always has one; an eighth as many again as there are systems follow.
+            var mouths=new List<int>();var order=new List<int>();for(int s=1;s<systems;s++)order.Add(s);
+            uint Rank(int s)=>unchecked((SystemSeed(s)^0x9e3779b9u)*2246822519u);order.Sort((a,b)=>Rank(a)!=Rank(b)?Rank(a).CompareTo(Rank(b)):a.CompareTo(b));order.Insert(0,0);
+            for(int pair=0;pair<1+systems/8&&pair*2+1<systems;pair++)for(int end=0;end<2;end++){
+                int s=order[pair*2+end],index=nodes.Count;uint seed=SystemSeed(s);
+                double k=local.RuntimeSizeMultiplier,r=400*k,a=Math.Max(settings.systemOrbitRadius,Math.Max(500000,settings.binarySeparation)*12)*Math.Pow(1.7,perSystem);
+                nodes.Add(new CelestialBody{id=index,parent=SystemNodes[s],partner=end==0?index+1:index-1,system=s,name=MouthNames[(SystemSeed(0)+(uint)pair)%MouthNames.Length]+(end==0?" Gate":" Reach"),kind=CelestialKind.Wormhole,colour=new Color(.62f,.86f,1),mu=r*r,radius=r,semiMajor=a,meanMotion=Math.Sqrt(bare[s]/(a*a*a)),phase=((seed>>8&1023)/1024.0+.5)*Math.PI*2,plane=Quaternion.Euler(((seed>>4&15)-7.5f)*.6f,0,((seed>>12&15)-7.5f)*.6f)});
+                mouths.Add(index);systemSources[s]=new List<int>(systemSources[s]){index}.ToArray();systemMass[s]+=nodes[index].mu;systemExtent[s]=Math.Max(systemExtent[s],a);
+            }
+            MouthNodes=mouths.ToArray();
+            // White holes are newer still, so they follow the mouths. Each keeps a quarter turn from both, in a system with no black hole if there is one.
+            var whites=new List<int>();var exits=new List<int>(order);exits.Remove(0);exits.Reverse();
+            foreach(int hole in holes){
+                int from=nodes[hole].system,s=exits.Find(x=>x!=from&&!holes.Exists(h=>nodes[h].system==x));if(s==0)s=exits.Find(x=>x!=from);if(s==0)continue;exits.Remove(s);
+                int index=nodes.Count;uint seed=SystemSeed(s);double a=Math.Max(settings.systemOrbitRadius,Math.Max(500000,settings.binarySeparation)*12)*Math.Pow(1.7,perSystem),r=nodes[hole].radius;
+                nodes.Add(new CelestialBody{id=index,parent=SystemNodes[s],passage=hole,system=s,name=nodes[hole].name+" Dawn",kind=CelestialKind.WhiteHole,colour=new Color(.86f,.94f,1),mu=WhiteHole.Push*r*r,radius=r,semiMajor=a,meanMotion=Math.Sqrt(bare[s]/(a*a*a)),phase=((seed>>8&1023)/1024.0+.25)*Math.PI*2,plane=Quaternion.Euler(((seed>>4&15)-7.5f)*.6f,0,((seed>>12&15)-7.5f)*.6f)});
+                nodes[hole].passage=index;whites.Add(index);systemSources[s]=new List<int>(systemSources[s]){index}.ToArray();systemExtent[s]=Math.Max(systemExtent[s],a);
+            }
+            WhiteNodes=whites.ToArray();
             Nodes=nodes.ToArray();foreach(var node in Nodes)node.stableId=$"{nameSeed}:celestial:{node.id}";PlanetNodes=indices.ToArray();planets=defs.ToArray();Current=new CelestialState[Nodes.Length];scratch=new CelestialState[Nodes.Length];
             HomeSunDirection=(startingSunDirection??new Vector3(1,.12f,1.3f)).normalized;
             Evaluate(0,Current);var homeOffset=Current[PlanetNodes[0]].position-Current[SystemNodes[0]].position;
@@ -99,6 +140,23 @@ namespace MassiveArmy.Planetary
             Evaluate(0,Current);Origin=home.position.Add(Current[PlanetNodes[0]].position*-1);
             for(int i=0;i<planets.Length;i++)planetLookup.Add(planets[i].bodyId,PlanetNodes[i]);
             Publish(0,planets);
+        }
+        static readonly string[] MouthNames={"Vesper","Halcyon","Orison","Tamar","Solace","Kestrel","Marrow","Lodestar"};
+        static readonly string[] HoleNames={"Sable","The Kiln","Umbra","The Anvil","Lantern","Hollow Crown","The Mill","Cinder Gate"};
+        /// <summary>The visitable hole within the given number of its own radii, and the offset from it.</summary>
+        internal bool NearHole(Double3 position,CelestialState[] states,double radii,out int hole,out Double3 offset){
+            foreach(int i in HoleNodes){offset=position-states[i].position;if(offset.Magnitude<=Nodes[i].radius*radii){hole=i;return true;}}
+            hole=-1;offset=default;return false;
+        }
+        bool NearAnomaly(Double3 position,CelestialState[] states,double radii,out int node,out Double3 offset){
+            if(NearHole(position,states,radii,out node,out offset))return true;
+            foreach(int i in MouthNodes){offset=position-states[i].position;if(offset.Magnitude<=Nodes[i].radius*radii){node=i;return true;}}
+            return NearWhite(position,states,radii,out node,out offset);
+        }
+        /// <summary>The white hole within the given number of its own radii, and the offset from it.</summary>
+        internal bool NearWhite(Double3 position,CelestialState[] states,double radii,out int node,out Double3 offset){
+            foreach(int i in WhiteNodes){offset=position-states[i].position;if(offset.Magnitude<=Nodes[i].radius*radii){node=i;return true;}}
+            node=-1;offset=default;return false;
         }
         public int NodeFor(PlanetDefinition body)=>planetLookup.TryGetValue(body.bodyId,out int index)?index:-1;
         internal double NavigationSystemExtent(int system) => systemExtent[system];
@@ -133,7 +191,18 @@ namespace MassiveArmy.Planetary
         }
         public void Publish(double time,PlanetDefinition[] planets){Time=time;Evaluate(time,Current);for(int p=0;p<planets.Length;p++){var state=Current[PlanetNodes[p]];planets[p].position=Origin.Add(state.position);planets[p].velocity=state.velocity;}}
         public Double3 Acceleration(Double3 position,CelestialState[] states){
-            Double3 Force(int i){var d=states[i].position-position;double r=Math.Max(Nodes[i].radius,d.Magnitude);return d*(Nodes[i].mu/Math.Max(1,r*r*r));}
+            var result=FieldAt(position,states);
+            // Bodies ride fixed orbits, so a hole does not quite fall as the field says it should. Ships near one
+            // are given the same difference, or that mismatch would slowly pull every orbit out of round.
+            if(NearAnomaly(position,states,60,out int hole,out var offset)){
+                double near=Math.Min(1,(60-offset.Magnitude/Nodes[hole].radius)/20);
+                result+=(states[hole].acceleration-FieldAt(states[hole].position,states))*near;
+            }
+            return result;
+        }
+        Double3 FieldAt(Double3 position,CelestialState[] states){
+            // Planets do not feel a hole, so its pull ends well short of them. Otherwise it would drag ships out of orbit there.
+            Double3 Force(int i){var d=states[i].position-position;var node=Nodes[i];if(node.White){double m=Math.Max(1,d.Magnitude);return d*(-WhiteHole.Outward(node.radius,m)/m);}if(node.Visitable){double m=Math.Max(1,d.Magnitude);return d*(node.GravityAt(m)*BlackHole.Reach(node.radius,m)/m);}double r=Math.Max(node.radius,d.Magnitude);return d*(node.mu/Math.Max(1,r*r*r));}
             Double3 result=Force(0);
             for(int s=0;s<SystemNodes.Length;s++){
                 var d=states[SystemNodes[s]].position-position;double r=Math.Max(1,d.Magnitude),extent=systemExtent[s];
@@ -158,10 +227,10 @@ namespace MassiveArmy.Planetary
             if(endStates!=null)Array.Copy(scratch,endStates,scratch.Length);
         }
         public double SafeStep(Double3 p,CelestialState[] states){double h=600;
-            for(int i=0;i<Nodes.Length;i++){if(Nodes[i].mu<=0)continue;double r=Math.Max(Nodes[i].radius,(states[i].position-p).Magnitude);h=Math.Min(h,.025*Math.Sqrt(r*r*r/Nodes[i].mu));}return Math.Max(.01,h);
+            for(int i=0;i<Nodes.Length;i++){if(Nodes[i].mu<=0)continue;double r=Nodes[i].TimescaleDistance((states[i].position-p).Magnitude);h=Math.Min(h,.025*Math.Sqrt(r*r*r/Nodes[i].mu));}return Math.Max(.01,h);
         }
         // Local dynamical influence (mu/r^3), rather than uniform acceleration shared by the whole system.
         public int Strongest(Double3 p,CelestialState[] states,out double share,out int second){double sum=0,best=-1,next=-1;int index=0;second=0;
-            for(int i=0;i<Nodes.Length;i++){if(Nodes[i].mu<=0)continue;double r=Math.Max(Nodes[i].radius,(states[i].position-p).Magnitude),g=Nodes[i].mu/(r*r*r);sum+=g;if(g>best){next=best;second=index;best=g;index=i;}else if(g>next){next=g;second=i;}}share=best/Math.Max(1e-30,sum);return index;}
+            for(int i=0;i<Nodes.Length;i++){if(Nodes[i].mu<=0)continue;double r=Nodes[i].TimescaleDistance((states[i].position-p).Magnitude),g=Nodes[i].mu/(r*r*r);sum+=g;if(g>best){next=best;second=index;best=g;index=i;}else if(g>next){next=g;second=i;}}share=best/Math.Max(1e-30,sum);return index;}
     }
 }

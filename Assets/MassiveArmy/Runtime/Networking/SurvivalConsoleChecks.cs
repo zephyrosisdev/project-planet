@@ -9,6 +9,81 @@ namespace MassiveArmy.Networking
 {
     public sealed partial class SurvivalNetworkSession
     {
+        static void RunShipConsoleChecks(SurvivalNetworkSession session, IndustrialAuthority store, Peer peer, SurvivalPlayerRecord record, Action<bool, string> check)
+        {
+            var world = store.World;
+            var actor = world.Actor(record.actor);
+            world.multiplayer ??= new SurvivalSessionState();
+            var assembly = ShipModules.Starter(actor.id);
+            assembly.id = 700;
+            assembly.Refit();
+            world.ships.Add(assembly);
+            var ship = new SurvivalShipState { entity = 700, owner = actor.id, landed = true, rotationW = 1, rearOpen = true, pose = new FramePose { body = 1, y = 10000 } };
+            world.multiplayer.ships.Add(ship);
+            actor.pose = new FramePose { body = 1, x = 90, y = 9992 };
+            const string Order = "ship random warship medium military 5";
+            long revision = assembly.revision;
+            bool Refused(string order) => session.ExecuteConsole(peer, order, out _) != null && assembly.revision == revision;
+
+            var stranger = new Peer { record = new SurvivalPlayerRecord { actor = actor.id, identity = "someone-else" } };
+            check(session.ExecuteConsole(stranger, Order, out _) != null && assembly.revision == revision, "Only a listed admin can change a ship from the console");
+            check(!AllowedIndustrial.Contains("ship-design"), "A client cannot send the ship design command itself");
+            check(Refused("ship random battlestar") && Refused("ship"), "Unknown ship words change nothing");
+            ship.landed = false;
+            check(Refused(Order), "A flying ship cannot be replaced");
+            ship.landed = true;
+            ship.pilot = actor.id;
+            check(Refused(Order), "A ship with a pilot cannot be replaced");
+            ship.pilot = 0;
+            var passenger = new SurvivalPlayerRecord { actor = 99, identity = "passenger", attachedShip = 700 };
+            world.multiplayer.players.Add(passenger);
+            check(Refused(Order), "A ship with someone aboard cannot be replaced");
+            world.multiplayer.players.Remove(passenger);
+            actor.pose = new FramePose { body = 1, x = 4, y = 9992 };
+            check(Refused(Order), "Nobody can be caught inside the new hull");
+            actor.pose = new FramePose { body = 1, x = 90, y = 9992 };
+            var bag = new RespawnPoint { id = 5, owner = actor.id, pose = new FramePose { body = 1, frame = 700 } };
+            world.respawnPoints.Add(bag);
+            check(Refused(Order), "A ship holding a respawn point cannot be replaced");
+            world.respawnPoints.Remove(bag);
+            string error = session.ExecuteConsole(peer, Order, out var feedback);
+            check(error == null && assembly.revision > revision && !ship.rearOpen && feedback.Contains("warship medium military 5") && ShipGenerator.Faults(assembly.blueprint).Count == 0,
+                "An admin's landed, empty ship becomes the one asked for " + error);
+            check(session.ExecuteConsole(peer, "ship starter", out _) == null && assembly.blueprint.stock == ShipDesigns.StockVersion, "The starting ship can be put back from the console");
+            // The designer: an owner sends a design code, and the server trusts none of it.
+            var guest = new Peer { record = new SurvivalPlayerRecord { actor = actor.id, identity = "someone-else" } };
+            string Refit(string code, out string said) { guest.nextRefit = 0; return session.RefitShip(guest, code, out said); }
+            var board = new ShipDesigner(ShipGenerator.Create(new ShipBrief(ShipRole.Scout, ShipSize.Medium, ShipStyle.Frontier, 3)));
+            board.Rename("Night heron");
+            var trim = board.Design.parts.Find(p => p.part == "antenna" || p.part == "light" || p.part == "fin" || p.part == "wing");
+            check(trim != null && board.Remove(trim.id) == null, "The test design is changed by hand");
+            string order = ShipDesignCode.Write(board.Finished());
+            revision = assembly.revision;
+            check(Refit(null, out _) != null && Refit("starter", out _) != null && Refit(order.Substring(0, order.Length - 30), out _) != null && assembly.revision == revision, "Only a whole design code changes a ship, not a console brief");
+            var hollow = new ShipDesigner(board.Design);
+            hollow.Remove(hollow.Design.parts.Find(p => p.part == "cockpit").id);
+            check(Refit(ShipDesignCode.Write(hollow.Design), out _)?.Contains("cockpit") == true && assembly.revision == revision, "The server refuses a ship that cannot fly, whatever the client thinks");
+            ship.landed = false;
+            check(Refit(order, out _) != null && assembly.revision == revision, "A flying ship cannot be redesigned");
+            ship.landed = true;
+            var neighbour = ShipModules.Starter(77);
+            neighbour.id = 701;
+            neighbour.Refit();
+            world.ships.Add(neighbour);
+            var parked = new SurvivalShipState { entity = 701, owner = 77, landed = true, rotationW = 1, pose = new FramePose { body = 1, x = 9, y = 10000 } };
+            world.multiplayer.ships.Add(parked);
+            check(Refit(order, out _)?.Contains("Another ship") == true, "A new hull cannot grow through a ship parked beside it");
+            parked.pose = new FramePose { body = 1, x = 80, y = 10000 };
+            error = Refit(order, out feedback);
+            check(error == null && assembly.blueprint.name == "Night heron" && feedback.Contains("Night heron") && assembly.blueprint.parts.Count == board.Design.parts.Count, "Any owner can redesign their own ship without being an admin " + error);
+            check(session.RefitShip(guest, order, out _) != null, "Redesigns are rate limited");
+            check(neighbour.blueprint.stock == ShipDesigns.StockVersion, "Nobody else's ship changes");
+            world.multiplayer.ships.Remove(parked);
+            world.ships.Remove(neighbour);
+            world.multiplayer.ships.Remove(ship);
+            world.ships.Remove(assembly);
+        }
+
         internal static void RunConsoleChecks(Action<bool, string> check)
         {
             var defaults = ReadServerConfig("{}");
@@ -68,6 +143,11 @@ namespace MassiveArmy.Networking
                     "Repeating god restores vulnerability");
                 check(session.ExecuteConsole(peer, "world save", out var feedback) == null && feedback.Contains("queued"),
                     "An allowlisted player can queue a world checkpoint");
+                check(System.Threading.SpinWait.SpinUntil(store.CompleteCheckpoint, TimeSpan.FromSeconds(10)), "The first checkpoint finishes");
+                RunShipConsoleChecks(session, store, peer, record, check);
+                System.Threading.SpinWait.SpinUntil(store.CompleteCheckpoint, TimeSpan.FromSeconds(10));
+                session.nextWorldSaveAt = 0;
+                session.ExecuteConsole(peer, "world save", out _);
                 double hourly = session.nextWorldSaveAt;
                 check(hourly >= 3600 && session.ExecuteConsole(peer, "world save", out _) != null,
                     "A manual checkpoint schedules the next hourly save and rejects concurrent requests");
@@ -79,6 +159,12 @@ namespace MassiveArmy.Networking
                 check(session.nextWorldSaveAt == hourly + 3600 &&
                     System.Threading.SpinWait.SpinUntil(store.CompleteCheckpoint, TimeSpan.FromSeconds(10)),
                     "The deadline queues one checkpoint and schedules the next real-time hour");
+                store.PersistSurvivorState(actor.id);
+                store.JournalCheckpointBytes = 1;
+                session.UpdateWorldSave(hourly + 1);
+                check(session.nextWorldSaveAt == hourly + 3601 &&
+                    System.Threading.SpinWait.SpinUntil(store.CompleteCheckpoint, TimeSpan.FromSeconds(10)),
+                    "A journal past its size limit is checkpointed before the hourly deadline");
             }
             finally
             {

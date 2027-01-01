@@ -21,7 +21,7 @@
 #include "PlanetRadiance.hlsl"
 #include "PlanetSkyFill.hlsl"
 
-float3 PlanetObjectLight(float4 pixel,float3 world,float3 normal,float3 albedo,float smoothness,float3 emission,float skyScale=1)
+float3 PlanetObjectLight(float4 pixel,float3 world,float3 normal,float3 albedo,float smoothness,float3 emission,float skyScale=1,float metallic=0)
 {
     float3 rws=GetCameraRelativePositionWS(world);
     float3 view=PlanetSafeDirection(GetWorldSpaceNormalizeViewDir(rws),float3(0,0,1));
@@ -33,6 +33,7 @@ float3 PlanetObjectLight(float4 pixel,float3 world,float3 normal,float3 albedo,f
     ZERO_INITIALIZE(SurfaceData,surface);
     surface.materialFeatures=MATERIALFEATUREFLAGS_LIT_STANDARD;
     surface.baseColor=albedo;
+    surface.metallic=metallic;
     surface.normalWS=surface.geomNormalWS=normal;
     surface.tangentWS=normalize(cross(abs(normal.y)>.95?float3(1,0,0):float3(0,1,0),normal));
     surface.perceptualSmoothness=smoothness;

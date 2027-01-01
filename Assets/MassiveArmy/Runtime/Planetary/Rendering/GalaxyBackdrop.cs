@@ -42,7 +42,7 @@ namespace MassiveArmy.Planetary
             material.SetTexture("_CloudView", cloudView);
         }
 
-        static RenderTexture MakeTexture(int width, int height, int depth, string name)
+        internal static RenderTexture MakeTexture(int width, int height, int depth, string name)
         {
             var texture = new RenderTexture(width, height, 0, RenderTextureFormat.ARGBHalf)
             {
@@ -107,6 +107,34 @@ namespace MassiveArmy.Planetary
             lastForward = forward;
             lastWarp = warp;
             ViewCount++;
+        }
+
+        /// <summary>Draws the backdrop into one face of a sky cube, with no warp and full visibility.</summary>
+        internal void DrawFace(CommandBuffer cmd, MaterialPropertyBlock face, RenderTexture clouds, UniversePosition observer, Matrix4x4 vp, Vector3 right, Vector3 up, Vector3 forward, int size, float starScale)
+        {
+            face.SetMatrix("_SkyVP", vp);
+            face.SetVector("_SkyCamera", Vector4.zero);
+            face.SetVector("_SkyRight", right);
+            face.SetVector("_SkyUp", up);
+            face.SetVector("_SkyScreen", new Vector4(1, 1, size, size));
+            face.SetFloat("_StarBrightness", galaxy.Settings.backgroundStarBrightness * starScale);
+            face.SetFloat("_NebulaBrightness", galaxy.Settings.nebulaBrightness);
+            if (Ready && galaxy.Settings.nebulae && galaxy.Settings.nebulaBrightness > 0)
+            {
+                var position = (observer.RelativeTo(galaxy.Origin) * (1 / Math.Max(1, galaxy.Settings.galaxyRadius))).Float;
+                cmd.SetComputeVectorParam(baker, "_Observer", position);
+                cmd.SetComputeVectorParam(baker, "_RayRight", right);
+                cmd.SetComputeVectorParam(baker, "_RayUp", up);
+                cmd.SetComputeVectorParam(baker, "_RayForward", forward);
+                cmd.SetComputeVectorParam(baker, "_CelestialWarp", Vector4.zero);
+                cmd.SetComputeTextureParam(baker, viewKernel, "_NebulaDensity", density);
+                cmd.SetComputeTextureParam(baker, viewKernel, "_CloudView", clouds);
+                cmd.DispatchCompute(baker, viewKernel, clouds.width / 8, clouds.height / 8, 1);
+                face.SetTexture("_CloudView", clouds);
+                cmd.DrawProcedural(Matrix4x4.identity, material, 0, MeshTopology.Triangles, 3, 1, face);
+            }
+            if (StarCount > 0 && galaxy.Settings.backgroundStarBrightness > 0)
+                cmd.DrawProcedural(Matrix4x4.identity, material, 1, MeshTopology.Triangles, 6, StarCount, face);
         }
 
         internal void Draw(CommandBuffer cmd)

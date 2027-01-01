@@ -9,6 +9,8 @@ namespace MassiveArmy.Industrial {
         public bool eva;public double evaVelocityX,evaVelocityY,evaVelocityZ,evaSuitX,evaSuitY,evaSuitZ;
         public long evaBoardReadyTick;
         public List<string> navigationSurvey=new List<string>();
+        /// <summary>Black holes passed through; see Worldline.</summary>
+        public string worldline="";
         public int shipSeat=-1;public bool initialSpawnPending,interiorWalking;public FramePose interiorPose;
         public float pitch; public long controlledEntity,controlledShip,attachedShip,pendingVehicleExit,lastActionSequence,nextUseTick,nextGatherTick,nextAttackTick; public uint acknowledgedInput;
     }
@@ -73,7 +75,7 @@ namespace MassiveArmy.Industrial {
     [Serializable] public sealed class SurvivalRegistration {public SurvivalPlayerRecord player;public string worldId,instanceId;public int seed;}
     [Serializable] public sealed class SurvivalServerConfig {
         public string AuthenticationProfile(){using(var hash=System.Security.Cryptography.SHA256.Create())return "server_"+BitConverter.ToString(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(instanceId))).Replace("-","").Substring(0,23);}
-        public const int Protocol=26;public const string Content="survival-42";
+        public const int Protocol=26;public const string Content="survival-80";
         public bool hungerEnabled=true;
         public bool thirstEnabled=true;
         public string[] adminPlayerIds=Array.Empty<string>();
@@ -120,14 +122,14 @@ namespace MassiveArmy.Industrial {
     }
     [Serializable] public struct SurvivalInput {
         public uint sequence;public long epoch;public float x,y,z,roll,lookX,lookY;
-        public uint walkHeading; // Optional quantized body-space camera heading. Zero uses relative look.
-        public bool cumulativeLook;public double totalLookX,totalLookY;public bool jump,brake,boost,toggleAssist,toggleGear,toggleLock,toggleOrbit,cruise,matchOrbit;
+        public uint walkHeading; // Optional quantized camera heading. Bit 30 marks one; bit 31 says it is along the deck, not in body space. Zero uses relative look.
+        public bool cumulativeLook;public double totalLookX,totalLookY;public bool jump,brake,boost,toggleAssist,toggleGear,toggleLights,toggleLock,toggleOrbit,cruise,matchOrbit;
         public bool Valid=>sequence!=0&&SurvivalServerConfig.Finite(x)&&SurvivalServerConfig.Finite(y)&&SurvivalServerConfig.Finite(z)&&SurvivalServerConfig.Finite(roll)&&SurvivalServerConfig.Finite(lookX)&&SurvivalServerConfig.Finite(lookY)&&Math.Abs(x)<=1&&Math.Abs(y)<=1&&Math.Abs(z)<=1&&Math.Abs(roll)<=1&&Math.Abs(lookX)<=180&&Math.Abs(lookY)<=180&&
-            (!cumulativeLook||Math.Abs(totalLookX)<=1e10&&Math.Abs(totalLookY)<=1e10)&&(walkHeading==0||walkHeading>>30==1);
-        public SurvivalInput Substep(int index){var input=this;if(index>0){input.lookX=input.lookY=0;input.jump=input.toggleAssist=input.toggleGear=input.toggleLock=input.toggleOrbit=input.matchOrbit=false;}return input;}
+            (!cumulativeLook||Math.Abs(totalLookX)<=1e10&&Math.Abs(totalLookY)<=1e10)&&(walkHeading==0||(walkHeading&1u<<30)!=0);
+        public SurvivalInput Substep(int index){var input=this;if(index>0){input.lookX=input.lookY=0;input.jump=input.toggleAssist=input.toggleGear=input.toggleLights=input.toggleLock=input.toggleOrbit=input.matchOrbit=false;}return input;}
         public void MergeEdges(SurvivalInput earlier){
             jump|=earlier.jump;matchOrbit|=earlier.matchOrbit;
-            toggleAssist^=earlier.toggleAssist;toggleGear^=earlier.toggleGear;
+            toggleAssist^=earlier.toggleAssist;toggleGear^=earlier.toggleGear;toggleLights^=earlier.toggleLights;
             toggleLock^=earlier.toggleLock;toggleOrbit^=earlier.toggleOrbit;
         }
     }
@@ -157,7 +159,7 @@ namespace MassiveArmy.Industrial {
                 return held;
             }
             // Lost packets must not leave jump/look edges or a stuck movement key.
-            held.jump=held.toggleAssist=held.toggleGear=held.toggleLock=held.toggleOrbit=held.matchOrbit=false;held.lookX=held.lookY=0;
+            held.jump=held.toggleAssist=held.toggleGear=held.toggleLights=held.toggleLock=held.toggleOrbit=held.matchOrbit=false;held.lookX=held.lookY=0;
             if(++stale>6){held.x=held.y=held.z=held.roll=0;held.boost=held.cruise=held.matchOrbit=false;held.brake=brakeOnLoss;}return held;
         }
         public void Clear(){hasPending=false;pending=held=default;stale=0;lookX=lookY=0;}

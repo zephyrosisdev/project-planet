@@ -20,6 +20,7 @@ namespace MassiveArmy.EditorTools {
         public static void PlaytestServer(string output)=>Build(true,output:output);
         public static void GraphicsProbeClient()=>Build(false,true);
         public static void WeatherTraceClient()=>Build(false,false,true);
+        public static void ShipFrameProbeClient()=>Build(false,output:"TestResults/ShipPerformance/Client/ShipFrameProbe.exe",define:"SURVIVAL_SHIP_FRAME_PROBE");
         public static void NaturePresentationClients(){GraphicsProbeClient();WeatherTraceClient();}
         public static void PresentationClients(){GraphicsProbeClient();Client();}
         public static void MultiplayerPresentationValidation(){Server();GraphicsProbeClient();Client();}
@@ -27,7 +28,7 @@ namespace MassiveArmy.EditorTools {
         public static void TestClockProbeBuild(){Server();GraphicsProbeClient();}
         public static void ShipRecallValidation(){Server();GraphicsProbeClient();WeatherTraceClient();}
         public static void ShipLandingPresentationValidation(){Server();WeatherTraceClient();}
-        static void Build(bool server,bool graphicsProbe=false,bool weatherTrace=false,string output=null){
+        static void Build(bool server,bool graphicsProbe=false,bool weatherTrace=false,string output=null,string define=null){
             var worldPreset=MassiveArmy.Planetary.SurvivalWorldPreset.Load();
             const BuildTarget target=BuildTarget.StandaloneWindows64;
             if(!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Standalone,target))throw new InvalidOperationException("Install Windows Build Support for this Unity editor");
@@ -53,7 +54,7 @@ namespace MassiveArmy.EditorTools {
             try{report=BuildPipeline.BuildPlayer(new BuildPlayerOptions{
                 scenes=new[]{server?serverScene:"Assets/Scenes/MassiveBattle.unity"},locationPathName=output,target=target,
                 subtarget=(int)(server?StandaloneBuildSubtarget.Server:StandaloneBuildSubtarget.Player),options=BuildOptions.None,
-                extraScriptingDefines=graphicsProbe?new[]{"SURVIVAL_GRAPHICS_PROBE"}:weatherTrace?new[]{"SURVIVAL_WEATHER_TRACE"}:Array.Empty<string>()
+                extraScriptingDefines=define!=null?new[]{define}:graphicsProbe?new[]{"SURVIVAL_GRAPHICS_PROBE"}:weatherTrace?new[]{"SURVIVAL_WEATHER_TRACE"}:Array.Empty<string>()
             });}finally{DedicatedBuildActive=false;}
             if(report.summary.result!=BuildResult.Succeeded)throw new InvalidOperationException("Build failed: "+report.summary.result+"; errors="+report.summary.totalErrors);
             string probeMarker=Path.Combine(Path.GetDirectoryName(output),"session-probe.version");
@@ -63,7 +64,7 @@ namespace MassiveArmy.EditorTools {
             if(graphicsProbe)File.WriteAllText(Path.Combine(Path.GetDirectoryName(output),"graphics-probe-only"),"Survival diagnostic fixture only. Offline army/RTS compute kernels omitted. Not a release, RTS, capacity or performance acceptance build. See SurvivalServerShaderFilter.RetiredRtsShaders for the exact exclusion list.");
             File.WriteAllText(Path.Combine(Path.GetDirectoryName(output),"survival-only"),"Offline survival and multiplayer. RTS/army modes and their stress benchmarks are retired.");
             File.WriteAllText(Path.Combine(Path.GetDirectoryName(output),"world-preset.example.json"),JsonUtility.ToJson(worldPreset,true));
-            if (!graphicsProbe && !weatherTrace)
+            if (!graphicsProbe && !weatherTrace && define == null)
                 InstallLaunchers(Path.GetDirectoryName(output), server);
             Debug.Log("Built "+Path.GetFullPath(output));
         }

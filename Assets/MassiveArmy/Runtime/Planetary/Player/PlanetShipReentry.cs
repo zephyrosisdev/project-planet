@@ -38,6 +38,7 @@ namespace MassiveArmy.Planetary {
             FlightReference(out _,out var velocity,out _,out _);var flow=Quaternion.Inverse(pose.rotation)*velocity.Float.normalized;
             reentryVfx.SetFloat("EmissionRate",Mathf.Lerp(60,1600,intensity));reentryVfx.SetFloat("Intensity",intensity);reentryVfx.SetFloat("Heat",reentry.heat);reentryVfx.SetVector3("FlowDirection",flow.sqrMagnitude>.1f?flow:Vector3.forward);reentryVfx.SetVector3("HalfExtents",new Vector3(28,7,46));
         }
+        internal void CopyFoldFrom(PlanetSpacecraft other){fold=other.fold;held=other.held;crossing=other.crossing;Passages=other.Passages;LastMouth=other.LastMouth;}
         internal void CopyReentryStateFrom(PlanetSpacecraft other){reentry=other.reentry;ReleaseReentryView();}
         internal void ReleaseReentryView(){if(reentryVfx!=null){reentryVfx.gameObject.SetActive(false);ArmyLifetime.Destroy(reentryVfx.gameObject);}reentryVfx=null;reentryViewFrame=-1;}
     }

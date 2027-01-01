@@ -89,20 +89,49 @@ namespace MassiveArmy.Networking
         {
             ship = authority.World.multiplayer.ships.Find(candidate => candidate.entity == entity && candidate.owner == peer.record.actor);
             assembly = ship == null ? null : authority.World.Ship(ship.owner);
-            var cockpit = assembly?.modules.Find(module => module.definition == "cockpit");
+            var cockpit = assembly?.Cockpit;
             return ship != null && cockpit?.powered == true && peer.record.attachedShip == entity && peer.motion.interior
                 && peer.motion.vehicle == null && ship.pilot == 0
-                && (SurvivalVehicleSimulation.Position(peer.motion.pose) - new Double3(PlanetSpacecraft.NavigationTablePosition(cockpit))).Magnitude <= 5;
+                && (SurvivalVehicleSimulation.Position(peer.motion.pose) - new Double3(PlanetSpacecraft.NavigationTablePosition(assembly))).Magnitude <= 5;
+        }
+
+        /// <summary>Stopping never depends on where the owner stands or whether the table has power.</summary>
+        string CancelAutopilot(Peer peer, long entity)
+        {
+            var ship = authority.World.multiplayer.ships.Find(candidate => candidate.entity == entity && candidate.owner == peer.record.actor);
+            if (ship == null || peer.record.attachedShip != entity) return "Only the owner aboard can cancel the autopilot";
+            var simulation = GetShipSimulation(ship, authority.World.Ship(ship.owner), surfaces[ship.pose.body].Definition);
+            simulation.ship.ReleaseNavigationControl();
+            CaptureShip(ship, simulation);
+            return null;
+        }
+
+        bool AutopilotCancellable => predicted?.ship?.navigating == true && predicted.ship.owner == ActorId;
+
+        void AutopilotInput()
+        {
+            if (!AutopilotCancellable || ChatInputCaptured || !Application.isFocused ||
+                UnityEngine.InputSystem.Keyboard.current?.bKey.wasPressedThisFrame != true ||
+                ClientMenuOpen && clientNavigationCraft?.NavigationTableOpen != true) return;
+            Submit(new SurvivalAction { kind = "navigation-cancel", entity = predicted.ship.entity });
         }
 
         string ApplyNavigationAction(Peer peer, SurvivalAction action)
         {
+            if (action.kind == "navigation-cancel") return CancelAutopilot(peer, action.entity);
             if (!TryNavigationStation(peer, action.entity, out var ship, out var assembly))
                 return "Use the navigation table aboard your ship";
             var simulation = GetShipSimulation(ship, assembly, surfaces[ship.pose.body].Definition);
-            if (action.kind == "navigation-cancel")
+            if (action.kind == "navigation-fold-hold")
             {
-                simulation.ship.ReleaseNavigationControl();
+                if (simulation.ship.FoldCore?.Fitted != true) return "No fold core fitted";
+                simulation.ship.HoldFolds(action.item == "on");
+                CaptureShip(ship, simulation);
+                return null;
+            }
+            if (action.kind == "navigation-fold-release")
+            {
+                if (!simulation.ship.CancelFold()) return "The core has nothing to release";
                 CaptureShip(ship, simulation);
                 return null;
             }
@@ -124,7 +153,7 @@ namespace MassiveArmy.Networking
             }
 
             int target = simulation.ship.FindNavigationNode(action.item);
-            if (target < 0 || galaxy == null || galaxy.Nodes[target].mu <= 0 || galaxy.Nodes[target].kind == CelestialKind.BlackHole)
+            if (target < 0 || galaxy == null || galaxy.Nodes[target].mu <= 0 || galaxy.Nodes[target].kind == CelestialKind.BlackHole && !galaxy.Nodes[target].Visitable)
                 return "Signal unavailable";
             var node = galaxy.Nodes[target];
             bool known = PlanetNavigationSensors.Known(galaxy, target, survey);
@@ -142,6 +171,12 @@ namespace MassiveArmy.Networking
                 return null;
             }
 
+            if (action.kind == "navigation-fold")
+            {
+                string refusal = FoldAction(simulation.ship, ship, node, known, located);
+                if (refusal == null) CaptureShip(ship, simulation);
+                return refusal;
+            }
             if (!known && !located) return "Locate the signal before plotting a course";
             if (ship.dockedStation != 0) return "Undock before engaging autopilot";
             if (node.planet >= 0 && !universe.Owns(universe.Bodies[node.planet].bodyId, Config.instanceId))

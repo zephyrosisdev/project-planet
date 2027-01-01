@@ -86,11 +86,6 @@ Shader "MassiveArmy/Planet weather" {
   [unroll]for(int y=0;y<2;y++)[unroll]for(int x=0;x<2;x++){float d=Eye(_WeatherLocalDepth.Load(int3(min(p+int2(x,y)*max(int2(0,0),last-p),limit),0)));nearest=min(nearest,d);farthest=max(farthest,d);}
  }
  float NearDepth(int2 halfPixel){float nearest,farthest;DepthFootprint(halfPixel,nearest,farthest);return nearest;}
- float DepthWeight(int2 halfPixel,float current){
-  float nearest,farthest;DepthFootprint(halfPixel,nearest,farthest);
-  float difference=max(nearest-current,current-farthest);
-  return exp(-max(0,difference)/max(.5,current*.01));
- }
  float CopyDepth(V i):SV_Target{return SceneDepth(int2(i.position.xy));}
  float2 RoomRange(float3 inverseRay,float3 low,float3 high){
   float3 a=(low-_WeatherCabinEye.xyz)*inverseRay,b=(high-_WeatherCabinEye.xyz)*inverseRay;
@@ -117,6 +112,40 @@ Shader "MassiveArmy/Planet weather" {
   float3 ray=WeatherDisplayRay(pixel,_WeatherFullSize.xy);
   return eyeDepth<=(CabinExit(ray)+.1)*max(.001,dot(ray,_WeatherForward));
  }
+ float DepthWeight(int2 halfPixel,float current){
+  float nearest,farthest;DepthFootprint(halfPixel,nearest,farthest);
+  float difference=max(nearest-current,current-farthest),weight=exp(-max(0,difference)/max(.5,current*.01));
+  // Integrate stops at the nearest depth, except past a cabin's own frames. A tap that stopped well short
+  // of this pixel holds too little air for it, so it counts only when there is nothing better.
+  [branch]if(_WeatherCabinEye.w>.5){
+   float3 ray=WeatherDisplayRay(halfPixel+.5,_WeatherHalfSize.xy);
+   if(nearest<=(CabinExit(ray)+.1)*max(.001,dot(ray,_WeatherForward)))nearest=farthest;
+  }
+  return weight*max(.001,exp(-max(0,current-nearest)/max(.5,current*.05)));
+ }
+ // Depth-aware average of the reduced-resolution weather around a full-resolution pixel. False if nothing there fits.
+ bool Upsample(int2 pixel,float current,out float4 light,out float3 transmission){
+  float2 hp=(pixel+.5)*_WeatherHalfSize.xy/_WeatherFullSize.xy-.5;int2 base=(int2)floor(hp),last=int2(_WeatherHalfSize.xy)-1;float2 f=frac(hp);
+  light=0;transmission=0;float total=0;
+  [unroll]for(int y=0;y<2;y++)[unroll]for(int x=0;x<2;x++){int2 at=clamp(base+int2(x,y),int2(0,0),last);
+   float weight=(x?f.x:1-f.x)*(y?f.y:1-f.y)*DepthWeight(at,current);
+   light+=_WeatherIntegrated.Load(int3(at,0))*weight;transmission+=_WeatherTransmission.Load(int3(at,0)).rgb*weight;total+=weight;
+  }
+  // Sky in a gap between leaves may have no tap of its own. Open sky a few taps away is far closer
+  // to it than the air in front of a leaf, which would leave it as a bright speck.
+  [branch]if(current>=1e15&&total<.02){
+   // Outward in a spiral, stopping at the second find, which is usually close: dense leaves cover a lot of screen.
+   float4 wideLight=0;float3 wideTransmission=0;float wide=0;
+   [loop]for(int k=1;k<=96&&wide<2;k++){
+    float s,c;sincos(k*2.39996,s,c);int2 at=clamp((int2)round(hp+float2(c,s)*(sqrt(k)*1.25+k*.06)),int2(0,0),last);
+    [branch]if(NearDepth(at)>=1e15){wideLight+=_WeatherIntegrated.Load(int3(at,0));wideTransmission+=_WeatherTransmission.Load(int3(at,0)).rgb;wide++;}
+   }
+   if(wide>0){light=wideLight;transmission=wideTransmission;total=wide;}
+  }
+  // Never fall back to a background-cloud sample on a thin foreground silhouette.
+  if(total<=1e-8||!isfinite(total)||!all(isfinite(light))||!all(isfinite(transmission)))return false;
+  light/=total;transmission/=total;return true;
+ }
  bool Sphere(float3 ray,float radius,out float2 range){float along=dot(ray,_WeatherCentre);float3 side=_WeatherCentre-ray*along;float disc=radius*radius-dot(side,side);range=0;if(disc<0)return false;float root=sqrt(disc);range=float2(along-root,along+root);return range.y>0;}
  #include "PlanetWeatherDensity.hlsl"
  float AirCloudSunlight(float3 p,float viewToSun);
@@ -140,7 +169,7 @@ Shader "MassiveArmy/Planet weather" {
   return shape.x*.58*.575*_WeatherCloud.y*_WeatherAtmosphere.w*remaining/max(.12,dot(up,_WeatherSun));
  }
  float CloudOpticalDepth(float3 p){return CloudOpticalDepthAt(p,saturate(WeatherLayer(p)),float3(-1,0,0));}
- float3 CloudLight(float3 p,float layer,float3 ray,float3 shape){
+ float3 CloudLight(float3 p,float layer,float3 ray,float3 shape,float density){
   float3 up=normalize(p);
   float sunHeight=dot(up,_WeatherSun);
   float day=Day(p),sun=day*(.16+.84*saturate(sunHeight)),mu=dot(ray,_WeatherSun);
@@ -148,6 +177,10 @@ Shader "MassiveArmy/Planet weather" {
   [branch]if(_WeatherLighting.x<=0)return simple;
   float contrast=_WeatherCloudLod.y>0?max(.5,_WeatherCloudLod.y):1.65;
   float tau=CloudOpticalDepthAt(p,layer,shape),direct=exp(-tau*contrast);
+  // Thin cloud lets the sun straight through. The cached column is coarse enough to
+  // hang a neighbouring bank's shadow over wisps, which made them read as dirty grey.
+  float thin=1-smoothstep(.01,.16,density);
+  direct=lerp(direct,1,thin*.75);
   // Forward scattering plus a broad, attenuated multiple-scattering approximation.
   float anisotropy=clamp(_WeatherLightEffects.x,0,.85);
   float phase=(1-anisotropy*anisotropy)/pow(max(.02,1+anisotropy*anisotropy-2*anisotropy*mu),1.5);
@@ -155,16 +188,19 @@ Shader "MassiveArmy/Planet weather" {
   phase=lerp(phase,1,interior*.6);
   // Scattered light travels farther than the direct beam through a bank.
   // Keep the broad bounce visible in thick cloud without blowing out tops.
-  float multiple=saturate(_WeatherLightEffects.y)*interior*exp(-tau*.115)*1.45;
-  float energy=direct*(.45+.55*min(4,phase))+multiple;
+  // Three orders of bounced light, each weaker but reaching much deeper.
+  float bounce=saturate(_WeatherLightEffects.y);
+  float multiple=bounce*interior*(exp(-tau*.115)*1.45+exp(-tau*.035)*.45+exp(-tau*.008)*.18);
+  float energy=direct*(.45+.55*min(4,phase))+multiple+thin*.3;
   // Contrast belongs in the shadow response, not an overall exposure reduction:
   // most daylight cloud surfaces stay white, with dense pockets dropping to grey.
-  float ambient=clamp(_WeatherLightEffects.z,.02,.6)*lerp(.66,1,smoothstep(.13,.68,layer));
+  float ambient=min(.8,clamp(_WeatherLightEffects.z,.02,.6)*lerp(.66,1,smoothstep(.13,.68,layer))+bounce*.16);
   // Sunlit cloud tops also receive diffuse skylight and reflected light from
   // neighbouring clouds. Keep the darker relief on the leeward sides.
   float daylightTop=smoothstep(.02,.35,sunHeight)*smoothstep(.04,.5,-dot(up,ray));
   ambient=lerp(ambient,max(ambient,.64),daylightTop);
   float shade=lerp(ambient,1.12,smoothstep(.02,_WeatherStormNorth.w>0?.66:.38,energy));
+  shade=lerp(shade,max(shade,1.2),thin);
   float3 sunlight=_WeatherSunColour;
   [branch]if(_AirScattering.x>.5)sunlight*=AirSunTransmission(up,max(0,length(p)-1));
   float3 scattered=_WeatherCloudColour*(.012+sunlight*day*shade);
@@ -232,8 +268,38 @@ Shader "MassiveArmy/Planet weather" {
  // Keep a small amount of night-time transmission for city lights. This
  // affects cloud extinction only; existing opaque depth still bounds the ray.
  float4 FinishCloud(float4 cloud,float3 p,float surfaceReadability){
+  // Veils and fringes scatter more brightly per unit of cover than solid banks do.
+  float veil=1-saturate(cloud.a);cloud.rgb*=1+.55*veil*veil;
   float cap=min(lerp(1,.88,1-Day(p)),lerp(1,.60,surfaceReadability));
   return cloud*min(1,cap/max(.00001,cloud.a));
+ }
+  // Rounded billows measured in metres in all three directions. Weather shape is a column
+ // over the surface, so without them cloud edges hang as vertical streaks.
+ float CloudBillows(float3 p,float density,float pixel,float spacing,out float relief){
+  relief=1;
+  float strength=(1-smoothstep(90,420,pixel))*saturate(1-_WeatherDetailNoiseLod);
+  [branch]if(strength<=0||density<=0)return density;
+  float3 metres=WeatherPoint(p)*_WeatherRadius;
+  float footprint=max(pixel,spacing*.5),largeLod=max(0,log2(max(1,footprint/750)));
+  float large=WeatherNoiseAt(metres/1500,largeLod);
+  float small=WeatherNoiseAt(metres/520+31.7,max(0,log2(max(1,footprint/260))));
+  // A second tap toward the sun: billows are bright on the side that faces it.
+  float toward=WeatherNoiseAt((metres+WeatherPoint(_WeatherSun)*650)/1500,largeLod);
+  relief=1+clamp((large-toward)*.9,-.32,.2)*strength;
+  float bite=smoothstep(.3,.72,large*.62+small*.38)*.75*strength*(1-saturate(density));
+  return saturate((density-bite)/max(.05,1-bite))*(1+.3*strength);
+ }
+ // Weather shape is sampled by direction. Nudging that direction differently at each
+ // height bends the columns, which otherwise hang from every edge as straight streaks.
+ float3 BentCloudDirection(float3 p,float pixel){
+  float3 up=normalize(p);
+  float strength=(1-smoothstep(90,420,pixel))*saturate(1-_WeatherDetailNoiseLod);
+  [branch]if(strength<=0)return up;
+  float3 metres=WeatherPoint(p)*_WeatherRadius/1300;
+  float lod=max(0,log2(max(1,pixel/650)));
+  float3 bend=float3(WeatherNoiseAt(metres+7.3,lod),WeatherNoiseAt(metres+19.1,lod),WeatherNoiseAt(metres+41.9,lod))-.5;
+  bend-=up*dot(bend,up);
+  return normalize(up+bend*(1500*strength/_WeatherRadius));
  }
  float4 Clouds(float3 ray,float begin,float stop,float jitter,float surfaceReadability){
   if(_WeatherCloud.w<.5)return 0;float bottom=1+_WeatherAtmosphere.z,top=bottom+_WeatherAtmosphere.w;float2 outer,inner;
@@ -268,7 +334,7 @@ Shader "MassiveArmy/Planet weather" {
        mask*distance*.58*(columnShape.z-columnShape.y)*(1+CloudInterior(1,mask)*_WeatherDetailMotion.w);
    float farAlpha=1-exp(-opticalDepth*_WeatherCloud.y*.575);
    float lightLayer=_WeatherStormNorth.w>0?lerp(columnShape.y,columnShape.z,.72):.65;
-   farCloud=float4(CloudLight(middlePoint,lightLayer,ray,columnShape)*farAlpha,farAlpha);
+   farCloud=float4(CloudLight(middlePoint,lightLayer,ray,columnShape,farDensity)*farAlpha,farAlpha);
   }
   [branch]if(_WeatherCloud.z<=.001)return FinishCloud(farCloud,middlePoint,surfaceReadability);
   // Reduce marching and noise bandwidth when a body occupies less of the view.
@@ -280,7 +346,7 @@ Shader "MassiveArmy/Planet weather" {
   [loop]for(int i=0;i<samples;i++){
    float path=(i+jitter)*step,t=start+path+(path>=first?gap:0);float3 p=ray*t-_WeatherCentre;float layer=CloudLayerAlongRay(ray,t);
    float3 localShape=columnShape;
-   [branch]if(!singleColumn)localShape=CloudShape(normalize(p),angularPixel);
+   [branch]if(!singleColumn)localShape=CloudShape(BentCloudDirection(p,angularPixel*_WeatherRadius),angularPixel);
    float halfWidth=abs(dot(normalize(p),ray))*step*.5/max(1e-8,_WeatherAtmosphere.w);
    float vertical=CloudVerticalFiltered(layer,localShape,halfWidth);
    float cover=localShape.x;if(cover<.001||vertical<.001)continue;// Use the existing mip chain to integrate sub-pixel/sub-step detail.
@@ -300,7 +366,9 @@ Shader "MassiveArmy/Planet weather" {
     float localDensity=CloudDensityFromErosion(vertical,cover,CloudInterior(vertical,cover),erosion,1);
     density=lerp(density,localDensity,_WeatherAdaptiveDetail.x);
    }
-   float a=1-exp(-density*_WeatherCloud.y*step);colour+=transmission*a*CloudLight(p,layer,ray,localShape);transmission*=1-a;if(transmission<.015)break;
+   float relief;density=CloudBillows(p,density,angularPixel*_WeatherRadius,step*_WeatherRadius,relief);
+   if(density<=0)continue;
+   float a=1-exp(-density*_WeatherCloud.y*step);colour+=transmission*a*relief*CloudLight(p,layer,ray,localShape,density);transmission*=1-a;if(transmission<.015)break;
   }
   return FinishCloud(_WeatherCloud.z>=.999?float4(colour,1-transmission):lerp(farCloud,float4(colour,1-transmission),_WeatherCloud.z),middlePoint,surfaceReadability);
  }
@@ -336,7 +404,11 @@ Shader "MassiveArmy/Planet weather" {
   // High is 3/4 and overrides can vary. A fixed x2 samples unrelated depth.
   float2 depthRatio=_WeatherFullSize.xy/max(1,_WeatherHalfSize.xy);
   int2 pixel=clamp(int2(i.position.xy*depthRatio),int2(0,0),int2(_WeatherFullSize.xy)-1);float forward=max(.001,dot(displayRay,_WeatherForward));
-  float stop=min(NearDepth(int2(i.position.xy))/forward,ScaledOccluder(pixel,forward));
+  float nearest,farthest;DepthFootprint(int2(i.position.xy),nearest,farthest);
+  // A half-resolution sample straddling a window frame must still integrate the view outside,
+  // or the sky pixels along the frame are left unshaded. Composition rejects the cabin pixels.
+  if(_WeatherCabinEye.w>.5&&nearest<=(CabinExit(displayRay)+.1)*forward)nearest=farthest;
+  float stop=min(nearest/forward,ScaledOccluder(pixel,forward));
   float shadow=GroundCloudShadow(ray,stop);
   end=min(end,stop/_WeatherRadius);
   float surfaceReadability=0;
@@ -401,12 +473,8 @@ Shader "MassiveArmy/Planet weather" {
    float4 colour=_WeatherIntegrated.Load(int3(i.position.xy,0));
    return all(isfinite(colour))?float4(PlanetSafeRadiance(colour.rgb,0),saturate(colour.a)):0;
   }
-  float2 hp=(pixel+.5)*_WeatherHalfSize.xy/_WeatherFullSize.xy-.5;int2 base=(int2)floor(hp);float2 f=frac(hp);float4 colour=0;float total=0;
-  [unroll]for(int y=0;y<2;y++)[unroll]for(int x=0;x<2;x++){int2 at=clamp(base+int2(x,y),int2(0,0),int2(_WeatherHalfSize.xy)-1);
-   float weight=(x?f.x:1-f.x)*(y?f.y:1-f.y)*DepthWeight(at,current);colour+=_WeatherIntegrated.Load(int3(at,0))*weight;total+=weight;
-  // Never fall back to a background-cloud sample on a thin foreground silhouette.
-  }if(total<=1e-5||!isfinite(total)||!all(isfinite(colour)))return 0;
-  return float4(max(0,colour.rgb/total),saturate(colour.a/total));
+  float4 light;float3 transmission;
+  return Upsample(pixel,current,light,transmission)?float4(max(0,light.rgb),saturate(light.a)):0;
  }
  float4 CompositeTransmission(V i):SV_Target{
   int2 atPixel=int2(i.position.xy);float current=1e20;
@@ -418,11 +486,8 @@ Shader "MassiveArmy/Planet weather" {
    float4 light=_WeatherIntegrated.Load(pixel);
    return all(isfinite(transmission))&&all(isfinite(light))?float4(saturate(transmission),1):1;
   }
-  float2 hp=(atPixel+.5)*_WeatherHalfSize.xy/_WeatherFullSize.xy-.5;int2 base=(int2)floor(hp);float2 f=frac(hp);float3 transmission=0;float total=0;
-  [unroll]for(int y=0;y<2;y++)[unroll]for(int x=0;x<2;x++){int2 at=clamp(base+int2(x,y),int2(0,0),int2(_WeatherHalfSize.xy)-1);
-   float weight=(x?f.x:1-f.x)*(y?f.y:1-f.y)*DepthWeight(at,current);transmission+=_WeatherTransmission.Load(int3(at,0)).rgb*weight;total+=weight;
-  }if(total<=1e-5||!isfinite(total)||!all(isfinite(transmission)))return 1;
-  return float4(saturate(transmission/total),1);
+  float4 light;float3 transmission;
+  return Upsample(atPixel,current,light,transmission)?float4(saturate(transmission),1):1;
  }
  float4 TraceGrid(V i):SV_Target{
   int2 at=min(int2(i.position.xy*(_WeatherHalfSize.xy/float2(64,36))),int2(_WeatherHalfSize.xy)-1);

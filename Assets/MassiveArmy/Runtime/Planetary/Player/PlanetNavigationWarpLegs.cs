@@ -6,6 +6,7 @@ namespace MassiveArmy.Planetary
     public sealed partial class PlanetSpacecraft
     {
         static readonly double[] ClearanceHopDistances = { .45, 1.2, 2.5 };
+        const int MaximumClearanceHops = 3;
 
         double WarpTravelTime(double distance, bool landing) =>
             Math.Max(landing ? 3 : 1, distance / NavigationWarpSpeed *
@@ -117,7 +118,9 @@ namespace MassiveArmy.Planetary
             ref ShipNavigationState plan, out double onwardTime)
         {
             onwardTime = 0;
-            if (plan.clearanceUsed || NavigationWarpSpeed <= 0) return false;
+            // A further hop is allowed once one has been flown, rather than skirting the planet.
+            if (plan.clearanceUsed && (plan.clearanceHops == 0 || plan.clearanceHops >= MaximumClearanceHops) ||
+                NavigationWarpSpeed <= 0) return false;
             var galaxy = FlightGalaxy;
             int landingBody = plan.landingWarpApproach ? target : -1;
             double contactBoundary = NavigationBoundary(reference, false, true);
@@ -173,6 +176,7 @@ namespace MassiveArmy.Planetary
             var plan = navigation;
             plan.landingWarpApproach = true;
             plan.clearanceUsed = false;
+            plan.clearanceHops = 0;
             plan.landingOverheadUsed = false;
             var centre = navigationEphemeris[navigationNode].position;
             var launch = centre + radial + velocity * NavigationSettings.navigationChargeSeconds;
@@ -197,6 +201,7 @@ namespace MassiveArmy.Planetary
             {
                 case NavigationWarpLeg.Clearance:
                     navigation.clearanceUsed = true;
+                    navigation.clearanceHops++;
                     navigation.warpProgress = 0;
                     navigation.message = "Clear of departure boundary · aligning for the next warp";
                     SetNavigationPhase(NavigationPhase.Departure);

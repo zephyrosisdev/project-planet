@@ -74,7 +74,7 @@ namespace MassiveArmy.Planetary
             // Reserve native sampling for large cloud disks, even on Ultra.
             // The pixel budget applies to presets; explicit overrides bypass it.
             float promoted=screenFraction>=.60f?1:screenFraction>=.30f?.75f:Mathf.Min(.75f,configured);
-            float budget=Mathf.Min(1,Mathf.Sqrt(3000000f/Mathf.Max(1,(float)w*h)));
+            float budget=Mathf.Min(1,Mathf.Sqrt(3700000f/Mathf.Max(1,(float)w*h)));
             return Mathf.Min(promoted,budget);
         }
         float CloudScreenFraction(Camera camera,UniversePosition observer)

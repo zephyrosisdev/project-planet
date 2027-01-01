@@ -37,7 +37,7 @@ namespace MassiveArmy.Networking {
                 for(int i=0;i<1500;i++){
                     actor.pose.x=i*.001;session.peers[1].motion.pose=actor.pose;other.pose.x=5+(i%5)*.1;session.peers[2].motion.pose=other.pose;
                     Capture();
-                    if(session.PrivateStateReady&&session.visible.ContainsKey(5606)&&session.peers[1].large==null)break;
+                    if(session.PrivateStateReady&&session.visible.ContainsKey(5605)&&session.visible.ContainsKey(5606)&&session.peers[1].large==null)break;
                 }
                 check(frames>2&&chunks>2&&alwaysBounded&&partial,"Oversized private state and public layouts use multiple actually budgeted snapshot frames");
                 check(session.privateSnapshot?.respawnPoints.Count==128&&session.latest.self.inventory.Count("iron-bar")==37,"Complete private state reconstructs exact inventory and all respawn metadata");

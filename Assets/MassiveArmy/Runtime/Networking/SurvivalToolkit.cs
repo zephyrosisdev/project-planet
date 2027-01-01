@@ -1,3 +1,4 @@
+using MassiveArmy.Planetary;
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -64,9 +65,12 @@ namespace MassiveArmy.Networking {
                 },DrawNetworkToolkit,()=>Online);
                 networkToolkit.Attach();
             }
+            Filmed(networkToolkit);
             int mode=(inventoryOpen?1:0)|(industryOpen?2:0)|(networkMenu?4:0)|(ChatInputCaptured?8:0)|(latest.self.health<=0?16:0);
             if(ClientBaseline||mode!=toolkitMode||Time.unscaledTimeAsDouble>=nextToolkitRefresh){toolkitMode=mode;nextToolkitRefresh=Time.unscaledTimeAsDouble+.1;networkToolkit.Tick();}TickOnlineInventory();
         }
-        void DisposeNetworkToolkit(){droidMenuOpen=false;nextDroidTick=0;DisposeBlueprint();networkConsole?.Dispose();networkConsole=null;consoleRequests.Clear();DisposeOnlineInventory();networkUi?.Dispose();networkUi=null;networkToolkit?.Dispose();networkToolkit=null;}
+        /// <summary>The cinematic view clears the screen until a menu is opened.</summary>
+        void Filmed(RtsUiController ui){if(ui?.Root==null)return;var show=ShipCinema.On&&!ClientMenuOpen?DisplayStyle.None:DisplayStyle.Flex;if(ui.Root.style.display!=show)ui.Root.style.display=show;}
+        void DisposeNetworkToolkit(){droidMenuOpen=false;nextDroidTick=0;DisposeBlueprint();networkConsole?.Dispose();networkConsole=null;shipDesigner?.Dispose();shipDesigner=null;refitRequest=0;consoleRequests.Clear();DisposeOnlineInventory();networkUi?.Dispose();networkUi=null;networkToolkit?.Dispose();networkToolkit=null;}
     }
 }
